@@ -875,8 +875,12 @@ const executors = {
   async screenshot({ tabId, fullPage, selector, timeoutMs }) {
     const tab = tabOf(tabId)
     const wc = tab.view.webContents
-    await waitIdle(wc, timeoutMs || 10000)
-    const shot = await withSurface(tab, () => screenshot(wc, !!fullPage, selector || ''))
+    /* 先挂上屏再等加载：等待期间视图就在合成首帧，避免等完才挂、挂上
+       立刻截又撞上"未合成"（首截必超时、重试秒过的根因）。 */
+    const shot = await withSurface(tab, async () => {
+      await waitIdle(wc, timeoutMs || 10000)
+      return screenshot(wc, !!fullPage, selector || '')
+    })
     return { result: JSON.stringify(tabState(tab.id)), images: shot.images, note: shot.note || '' }
   },
 
