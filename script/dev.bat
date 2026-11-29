@@ -1,11 +1,11 @@
 @echo off
 rem dev: debug script
-rem chain: frontend build -> copy dist to core/web/dist -> go build (release/dev/) -> npm run start
+rem chain: frontend build -> copy dist to core/web/dist -> go build (release/dev/) -> restart core -> npm run start
 rem release/dev is the local dev folder: build output AND runtime data live there
-rem 用法：script\dev.bat [--version 1.0.0]  （--version 覆盖本次构建的版本号，
-rem      测版本检查用；只进构建产物，version.yaml 与工作区不动）
+rem usage: script\dev.bat [--version 1.0.0]  (--version overrides the build
+rem       version for this run only; version.yaml and working tree untouched)
 setlocal EnableExtensions
-rem 打开 modeldump（每次模型请求全量输入的打印，进终端与 data/logs/）；正式版不设即关闭
+rem enable model dump (print full model input per request to terminal and data/logs/); release builds leave it unset
 set "EZ_MODEL_DUMP=1"
 cd /d "%~dp0.."
 set "ROOT=%cd%"
@@ -14,7 +14,7 @@ set "DEV_VERSION="
 :parse
 if "%~1"=="" goto parsed
 if /i "%~1"=="--version" goto take_version
-echo [dev] 未知参数: %~1
+echo [dev] unknown argument: %~1
 exit /b 1
 :take_version
 set "DEV_VERSION=%~2"
@@ -23,7 +23,7 @@ goto parse
 :parsed
 
 if not defined DEV_VERSION goto no_ver
-echo [dev] 版本覆盖: v%DEV_VERSION% （仅本次构建产物，version.yaml 不动）
+echo [dev] version override: v%DEV_VERSION% (build artifact only, version.yaml untouched)
 copy /y "%ROOT%\core\frontend\package.json" "%ROOT%\core\frontend\package.json.devbak" >nul
 node -e "const fs=require('fs');const p='core/frontend/package.json';const j=JSON.parse(fs.readFileSync(p,'utf8'));j.version='v'+process.argv[1];fs.writeFileSync(p,JSON.stringify(j,null,2)+'\n')" %DEV_VERSION%
 :no_ver
@@ -50,6 +50,12 @@ cd cli
 go build -o ..\release\dev\ezharness.exe .
 if errorlevel 1 exit /b 1
 cd ..
+
+echo [dev] starting core...
+set "EZHARNESS_ROOT=%ROOT%\release\dev"
+"%ROOT%\release\dev\ezharness.exe" stop >nul 2>&1
+"%ROOT%\release\dev\ezharness.exe" server --detach
+if errorlevel 1 exit /b 1
 
 echo [dev] starting desktop...
 cd desktop
