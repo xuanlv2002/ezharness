@@ -2,7 +2,7 @@
   import { onMount } from 'svelte'
   import pkg from '../package.json'
   import { store } from './lib/store.svelte'
-  import { pinEditing, pinFeedback, pinFeedbackFlash, pinRedo, pinUndo, pinboardBusy, reloadPinboard } from './lib/pinboard.svelte'
+  import { pinEditing, pinRedo, pinUndo, pinboardBusy, reloadPinboard } from './lib/pinboard.svelte'
   import { filePane } from './lib/filePaneState'
   import Sidebar from './components/Sidebar.svelte'
   import TitleBar from './components/TitleBar.svelte'
@@ -64,6 +64,7 @@
       }
       ez?.popout?.onSignal((name: string, value: string) => {
         if (name === 'file') store.fileFocus = value
+        else if (name === 'dir') store.dirFocus = value
         else if (name === 'draft') store.fileDraftSrc = value
         else if (name === 'term') store.termFocus = value
       })
@@ -100,7 +101,7 @@
     window.addEventListener('ez-auth-expired', onAuthExpired)
     void store.bootstrap().catch((e) => {
       console.error('bootstrap 失败', e)
-      store.lastStatus = `启动失败：${(e as Error).message}`
+      store.showToast(`启动失败：${(e as Error).message}`, 'err')
     })
     // 窗口重新聚焦时刷新（skill/MCP 可能在别的窗口或本机文件系统被改；
     // 后台分支的运行/审批状态不经当前 SSE，聚焦时拉取）
@@ -132,7 +133,7 @@
     const label = redo ? pinRedo() : pinUndo()
     if (!label) return
     e.preventDefault()
-    pinFeedbackFlash(`${redo ? '已重做' : '已撤销'}：${label}`)
+    store.showToast(`${redo ? '已重做' : '已撤销'}：${label}`)
   }
 
   // 当前页面同步给 store（顶栏工具键判断抽屉可不可见用）
@@ -153,6 +154,11 @@
 </script>
 
 <svelte:window onkeydown={onPinUndoKey} />
+
+<!-- 全局提示：所有页面的复制/保存/失败反馈只在这里出现，不挤动布局 -->
+{#if store.toastText}
+  <div class="app-toast" class:err={store.toastKind === 'err'}>{store.toastText}</div>
+{/if}
 
 {#if petView}
   <AssistantPet />
@@ -219,27 +225,26 @@
   <a href="https://github.com/xuanlv2002/ezloop" target="_blank" rel="noreferrer">powered by ezloop</a>
 </footer>
 
-{#if pinFeedback.text}
-  <div class="undo-toast">{pinFeedback.text}</div>
-{/if}
 {/if}
 
 <style>
-  /* 便签撤销/重做结果浮条：底部居中，1.6s 自隐 */
-  .undo-toast {
+  /* 全局提示：标题栏左上角的纯文本，不占页面布局；超长省略 */
+  .app-toast {
     position: fixed;
-    left: 50%;
-    bottom: 30px;
-    z-index: 4000;
-    padding: 5px 14px;
-    border-radius: 8px;
-    background: var(--bg-invert, #1f1b16);
-    color: var(--fg-invert, #fff);
+    top: 7px;
+    left: 14px;
+    z-index: 5000;
+    max-width: min(320px, 40vw);
+    color: var(--muted);
     font-size: var(--font-size-ui);
     white-space: nowrap;
-    transform: translateX(-50%);
+    overflow: hidden;
+    text-overflow: ellipsis;
     pointer-events: none;
-    box-shadow: 0 8px 24px rgb(0 0 0 / 22%);
+    animation: float-in var(--dur-fast) var(--ease-out) both;
+  }
+  .app-toast.err {
+    color: var(--danger);
   }
   /* 弹出窗口的单工具布局：撑满（padding 对齐抽屉 body） */
   .popout-pane {

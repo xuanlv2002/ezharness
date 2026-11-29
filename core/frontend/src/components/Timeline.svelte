@@ -481,20 +481,24 @@
         onLoadEarlier={() => void loadEarlier()}
       />
     {/if}
-    {#if store.retryInfo}
-      <div class="thinking retry" title={store.retryInfo.err}>
-        <span class="tdot"></span>模型请求失败（{store.retryInfo.err.slice(0, 80) || '未知原因'}），第 {store.retryInfo.attempt}/{store.retryInfo.maxAttempts} 次重试{(store.retryInfo.delayMs / 1000).toFixed(1)}s 后…{iterLabel}
-      </div>
-    {:else if store.wrapPhase}
-      <div class="thinking wrap">
-        <span class="tdot"></span>已达迭代上限，正在总结收尾（不再调用工具）…{iterLabel}
-      </div>
-    {:else if modelPhase || store.lastTool}
-      <div class="thinking"><span class="tdot"></span>{store.lastTool
-          ? `⚙ ${store.lastTool} 执行中…`
-          : modelPhase === 'gen'
-            ? '模型输出中…'
-            : '模型思考中…'}{iterLabel}</div>
+    <!-- 运行提示只有这一处：整轮期间常驻同一行，只换「正在做什么」的描述，
+         不再随工具起落显隐（输入框上方的重复提示已去掉，避免布局跟着跳）。 -->
+    {#if store.busy}
+      {#if store.retryInfo}
+        <div class="thinking retry" title={store.retryInfo.err}>
+          <span class="tdot"></span>执行中{iterLabel} · 模型请求失败（{store.retryInfo.err.slice(0, 80) || '未知原因'}），第 {store.retryInfo.attempt}/{store.retryInfo.maxAttempts} 次重试{(store.retryInfo.delayMs / 1000).toFixed(1)}s 后…
+        </div>
+      {:else if store.wrapPhase}
+        <div class="thinking wrap">
+          <span class="tdot"></span>执行中{iterLabel} · 已达迭代上限，正在总结收尾（不再调用工具）…
+        </div>
+      {:else}
+        <div class="thinking"><span class="tdot"></span>执行中{iterLabel} · {store.lastTool
+            ? `正在运行 ${store.lastTool}`
+            : modelPhase === 'gen'
+              ? '正在生成工具参数…'
+              : '正在思考…'}</div>
+      {/if}
     {/if}
     {#if empty}
       <div class="empty">
@@ -778,7 +782,7 @@
   .thinking.retry .tdot {
     background: #d29922;
   }
-  /* 软收尾提示：蓝色（区别于常规思考） */
+  /* 软收尾提示：墨色强调（区别于常规思考） */
   .thinking.wrap {
     color: var(--accent);
   }

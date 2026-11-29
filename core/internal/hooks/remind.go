@@ -373,6 +373,9 @@ func (h *Remind) OnEnd(_ context.Context, state *types.LoopState) error {
 	fmt.Fprintf(&b, "\n运行时长：%s", humanDur(time.Since(state.StartedAt))) // EndedAt 在 endHooks 全部跑完后才设置
 	fmt.Fprintf(&b, "\n结束时间：%s", time.Now().Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(&b, "\n结束原因：%s", FriendlyStop(string(state.StopReason)))
+	if u := state.Usage; u.PromptTokens+u.CompletionTokens > 0 {
+		fmt.Fprintf(&b, "\n本轮用量：%d→%d tokens（缓存 %d）", u.PromptTokens, u.CompletionTokens, u.CachedTokens)
+	}
 	if state.LastError != nil {
 		fmt.Fprintf(&b, "\n错误详情：%s", oneLine(state.LastError.Error(), 300))
 	}

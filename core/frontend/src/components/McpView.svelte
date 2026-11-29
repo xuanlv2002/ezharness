@@ -8,7 +8,6 @@
   let servers = $state<McpServerView[]>([])
   let loaded = $state(false)
   let saving = $state(false)
-  let message = $state('')
   let adding = $state(false)
   let draft = $state(emptyDraft())
   let editing = $state(false)
@@ -91,7 +90,7 @@
       const { servers: ss } = await api.getMcp()
       servers = ss ?? []
     } catch {
-      message = 'MCP 数据加载失败（后端不可达）'
+      store.showToast('MCP 数据加载失败（后端不可达）', 'err')
     }
     loaded = true
   })
@@ -121,12 +120,11 @@
   /* 启停/添加/编辑按条保存，下一轮热加载生效 */
   async function saveServer(s: McpServerView) {
     saving = true
-    message = ''
     try {
       await api.saveMcpServer(toFile(s))
-      message = '已保存，下一轮生效'
+      store.showToast('已保存，下一轮生效')
     } catch (e) {
-      message = `保存失败：${(e as Error).message}`
+      store.showToast(`保存失败：${(e as Error).message}`, 'err')
     } finally {
       saving = false
     }
@@ -135,12 +133,11 @@
   /* 删除按名字提交，后端顺带关闭该 server 的页面会话 */
   async function deleteServer(s: McpServerView) {
     saving = true
-    message = ''
     try {
       await api.deleteMcpServer(s.name)
-      message = '已保存，下一轮生效'
+      store.showToast('已保存，下一轮生效')
     } catch (e) {
-      message = `保存失败：${(e as Error).message}`
+      store.showToast(`保存失败：${(e as Error).message}`, 'err')
     } finally {
       saving = false
     }
@@ -269,7 +266,6 @@
      metadataUrl 来自 401（发现授权服务器用）。 */
   async function authorize(s: McpServerView, metadataUrl = '') {
     authBusy = s.name
-    message = ''
     stopAuthPoll()
     authModal = { server: s.name, opened: false, err: '' }
     try {
@@ -324,7 +320,6 @@
   /* connect 建立（或复用）页面会话，成功即展开工具清单。 */
   async function connect(s: McpServerView) {
     connecting = s.name
-    message = ''
     try {
       const { tools } = await api.connectMcp(s.name)
       /* 工具行 keyed by name：server 端重名/空名工具去重，防重复 key 崩渲染 */
@@ -339,10 +334,10 @@
         // 自动检测到需 OAuth：翻出认证入口并直接发起授权（无需用户预先配置）
         s.oauth = true
         s.authorized = false
-        message = `该服务需要 OAuth 认证：${s.name}`
+        store.showToast(`该服务需要 OAuth 认证：${s.name}`)
         void authorize(s, e.metadataUrl)
       } else {
-        message = `连接失败：${(e as Error).message}`
+        store.showToast(`连接失败：${(e as Error).message}`, 'err')
       }
     }
     connecting = ''
@@ -491,9 +486,6 @@
         </button>
       </span>
     </div>
-    {#if message}
-      <p class="msg">{message}</p>
-    {/if}
     {#if editing}
       <div class="edit-form">
         <input type="text" placeholder="描述（agent 经 mcp_list 发现用）" bind:value={editDraft.desc} />
@@ -572,16 +564,11 @@
   <div class="head">
     <div>
       <h1>MCP</h1>
-      <p class="lead">外部工具服务器——接入后 agent 获得对应能力。变更自动保存。</p>
     </div>
     {#if saving}
       <span class="saving">保存中…</span>
     {/if}
   </div>
-  {#if message}
-    <p class="msg">{message}</p>
-  {/if}
-
   <div class="grid">
     {#if !loaded}
       <p class="lead">加载中…</p>
@@ -797,11 +784,6 @@
   .saving {
     font-size: var(--font-size-ui);
     color: var(--faint);
-  }
-  .msg {
-    font-size: var(--font-size-ui);
-    color: var(--muted);
-    margin-top: -10px;
   }
   .add {
     align-self: flex-start;

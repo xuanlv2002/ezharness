@@ -790,7 +790,6 @@
 
 <div class="page">
   <h1>记忆</h1>
-  <p class="lead">agent 的记忆由三个文件夹构成，路径可在设置中配置。</p>
   {#if message}
     <p class="lead err">{message}</p>
   {/if}
@@ -1763,10 +1762,10 @@
   .mop.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .mop.primary:hover:not(:disabled) {
-    color: #fff;
+    color: var(--bg);
     filter: brightness(1.08);
   }
 
@@ -2168,7 +2167,7 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .btn.danger {
     background: #c0392b;

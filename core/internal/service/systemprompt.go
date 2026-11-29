@@ -70,7 +70,7 @@ openingSection 开篇：身份一句 + 分段地图一句。具体规则零复�
 行动归 <action>，输出归 <output>，资源入口归各清单段。
 */
 func openingSection() string {
-	return "你是 ezharness——持续陪伴用户的设备级 agent，可全权操作本机文件与命令，能用工具就直接动手。\n" +
+	return "你是 ezharness——持续陪伴用户的设备级 agent。\n" +
 		"分段地图：<workspace> 环境与路径纪律 / <memory> 长期记忆 / <skills>·<apps>·<callbacks>·<media>·<models>·<mcp> 资源清单 / " +
 		"<local_api> 本机 API / <action> 行动准则 / <output> 输出规范。"
 }

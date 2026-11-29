@@ -33,7 +33,7 @@
     try {
       await openAppWindow(a.name)
     } catch (err) {
-      store.lastStatus = `启动快应用失败：${(err as Error).message}`
+      store.showToast(`启动快应用失败：${(err as Error).message}`, 'err')
     }
     void loadAll(false).catch(() => {})
   }
@@ -46,7 +46,7 @@
       await api.pinApp(a.name)
       await loadAll()
     } catch (err) {
-      store.lastStatus = `操作失败：${(err as Error).message}`
+      store.showToast(`操作失败：${(err as Error).message}`, 'err')
     }
   }
 
@@ -61,7 +61,7 @@
       await api.uninstallApp(a.name)
       await loadAll()
     } catch (err) {
-      store.lastStatus = `卸载失败：${(err as Error).message}`
+      store.showToast(`卸载失败：${(err as Error).message}`, 'err')
     }
   }
 </script>
@@ -70,7 +70,6 @@
   <div class="head">
     <div>
       <h1>快应用</h1>
-      <p class="lead">agent 构建的快应用都在这里，一键启动；带后端的会在侧边栏终端里跑起来。</p>
     </div>
   </div>
 
@@ -169,11 +168,6 @@
     display: flex;
     flex-direction: column;
     gap: 14px;
-  }
-  /* 与对话/回调/便签同宽：快应用卡片网格放宽到 1080（管理页默认 624
-     太窄，卡片铺不开几列） */
-  .page > * {
-    max-width: min(1080px, 100%);
   }
   .head h1 {
     font-size: var(--font-size-page);

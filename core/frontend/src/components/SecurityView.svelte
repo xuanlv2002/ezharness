@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte'
   import { api, type ApproveLevel, type AuthSession, type OpenapiAuditEntry, type OpenapiToken } from '../lib/api'
+  import { store } from '../lib/store.svelte'
 
   /* 安全：agent 操作管控（一行一策略，键=工具名或"工具名:action"；三类名单 + 档位），保存即时生效 */
   type Level = ApproveLevel
@@ -126,7 +127,6 @@
   let rules = $state<RuleRow[]>([])
   let loaded = $state(false)
   let saving = $state(false)
-  let message = $state('')
   let newList = $state<Record<string, string>>({})
 
   const hasList = (lv: Level) => lv === 'black' || lv === 'white'
@@ -138,7 +138,7 @@
         .map((r) => ({ key: r.key, level: r.level, list: r.list ?? [], desc: descs[r.key] ?? '' }))
         .sort((a, b) => orderOf(a.key) - orderOf(b.key))
     } catch {
-      message = '策略加载失败（后端不可达）'
+      store.showToast('策略加载失败（后端不可达）', 'err')
     }
     loaded = true
     void loadCreds()
@@ -155,8 +155,6 @@
   const visibleAudit = $derived(auditExpanded ? audit : audit.slice(0, LIST_PREVIEW))
   let newOaName = $state('')
   let creatingOa = $state(false)
-  let copiedOa = $state('')
-  let credMsg = $state('')
 
   async function loadCreds(): Promise<void> {
     try {
@@ -165,20 +163,19 @@
       sessions = [...s.sessions].reverse()
       audit = a.entries
     } catch {
-      credMsg = '凭证信息加载失败'
+      store.showToast('凭证信息加载失败', 'err')
     }
   }
 
   async function createOa(): Promise<void> {
     if (creatingOa) return
     creatingOa = true
-    credMsg = ''
     try {
       await api.createOpenapiToken(newOaName.trim())
       newOaName = ''
       await loadCreds()
     } catch (e) {
-      credMsg = `生成失败：${(e as Error).message}`
+      store.showToast(`生成失败：${(e as Error).message}`, 'err')
     } finally {
       creatingOa = false
     }
@@ -189,7 +186,7 @@
       await api.revokeOpenapiToken(id)
       await loadCreds()
     } catch (e) {
-      credMsg = `吊销失败：${(e as Error).message}`
+      store.showToast(`吊销失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -198,14 +195,21 @@
       await api.revokeSession(id)
       await loadCreds()
     } catch (e) {
-      credMsg = `吊销失败：${(e as Error).message}`
+      store.showToast(`吊销失败：${(e as Error).message}`, 'err')
     }
   }
 
+  let copiedOa = $state('')
+
   async function copyText(val: string, mark: string): Promise<void> {
-    await navigator.clipboard.writeText(val).catch(() => {})
-    copiedOa = mark
-    setTimeout(() => (copiedOa = ''), 1500)
+    try {
+      await navigator.clipboard.writeText(val)
+      copiedOa = mark
+      setTimeout(() => (copiedOa = ''), 1500)
+      store.showToast('已复制')
+    } catch {
+      store.showToast('复制失败：剪贴板不可用', 'err')
+    }
   }
 
   const CLIENT_LABELS: Record<string, string> = { desktop: '桌面端', web: '浏览器', cli: '终端' }
@@ -222,12 +226,11 @@
   async function save() {
     if (!rules.length) return
     saving = true
-    message = ''
     try {
       await api.saveSecurity(rules.map(({ key, level, list }) => ({ key, level, list })))
-      message = '已保存，即时生效'
+      store.showToast('已保存，即时生效')
     } catch (e) {
-      message = `保存失败：${(e as Error).message}`
+      store.showToast(`保存失败：${(e as Error).message}`, 'err')
     } finally {
       saving = false
     }
@@ -350,7 +353,6 @@
 
 <div class="page">
   <h1>安全</h1>
-  <p class="lead">agent 拥有整台设备的权限——这里决定哪些操作需要先经你同意。</p>
 
   <section>
     <div class="section-head">
@@ -365,9 +367,6 @@
         <span class="saving">保存中…</span>
       {/if}
     </div>
-    {#if message}
-      <p class="msg">{message}</p>
-    {/if}
     {#if !loaded}
       <p class="hint">加载中…</p>
     {:else if !rules.length}
@@ -432,9 +431,6 @@
       </div>
       <button class="mini" onclick={() => void loadCreds()}>刷新</button>
     </div>
-    {#if credMsg}
-      <p class="msg">{credMsg}</p>
-    {/if}
     <div class="panel">
       <div class="create-row">
         <input type="text" bind:value={newOaName} placeholder="令牌名称，如 番茄钟后端" />
@@ -605,11 +601,6 @@
     flex: none;
     font-size: var(--font-size-ui);
     color: var(--faint);
-  }
-  .msg {
-    font-size: var(--font-size-ui);
-    color: var(--muted);
-    margin-top: -2px;
   }
   .group {
     display: flex;

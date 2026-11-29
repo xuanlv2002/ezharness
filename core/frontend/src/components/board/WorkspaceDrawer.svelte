@@ -29,12 +29,6 @@
     store.closeTermDrawer()
   }
 
-  /* 双击标题栏收起（点在按钮上不算；抽屉开着才够得到标题栏） */
-  function onHeadDbl(e: MouseEvent): void {
-    if (!open || (e.target as HTMLElement).closest('button')) return
-    store.closeTermDrawer()
-  }
-
   /* 拖拽脱离：拖出抽屉松手即在落点新建普通窗口（Windows 上临时窗口态会白屏，全程只用默认状态） */
   const ENTER = 8 // 越出抽屉边缘多少像素算进入脱离
   const EXIT = 16 // 拖回抽屉内多少像素算撤销（滞回，防边缘抖动）
@@ -68,7 +62,7 @@
   function beginDrag(e: PointerEvent) {
     if (!open || !drawerEl || drag) return
     const el = e.target as HTMLElement
-    if (!el.closest('header') || el.closest('button, input, textarea, [contenteditable]')) return
+    if (el.closest('button, input, textarea, [contenteditable]')) return
     drag = {
       pointerId: e.pointerId,
       originX: e.screenX - e.clientX, // 窗口屏幕原点（判定用 screenX/Y）
@@ -125,14 +119,15 @@
   let resizing = $state(false)
   let resize: { pointerId: number; startX: number; startChatW: number } | null = null
 
-  /* 开/关抽屉时：①把默认主列宽落成固定 px（默认公式含 42vw 随窗口缩放，
-  不落 px 的话拉窗口主列抽屉会一起变宽，主列应是不动锚点）；②进入 300ms
-  动画窗，width 过渡仅在此期间启用，平时宽度即时跟随窗口/侧栏变化 */
+  /* 开/关抽屉时：①首次打开把主列宽落成固定 480px（即主列最小宽度，
+  抽屉空间优先；落成 px 后拉窗口主列不再跟着变，是抽屉伸缩的锚点）；
+  ②进入 300ms 动画窗，width 过渡仅在此期间启用，平时宽度即时跟随窗口/
+  侧栏变化 */
   let animating = $state(false)
   $effect(() => {
     open
     if (open && !store.chatWidth) {
-      store.chatWidth = Math.round(Math.max(480, window.innerWidth * 0.42))
+      store.chatWidth = 480
     }
     animating = true
     const timer = setTimeout(() => (animating = false), 300)
@@ -188,7 +183,6 @@
   aria-label="工作区"
   bind:this={drawerEl}
   style={store.chatWidth ? `--chat-w-pref:${store.chatWidth}px` : ''}
-  onpointerdown={beginDrag}
   onpointermove={moveDrag}
   onpointerup={(e) => endDrag(e, true)}
   onpointercancel={(e) => endDrag(e, false)}
@@ -206,7 +200,7 @@
     ></div>
   {/if}
   <div class="inner">
-    <header title="按住拖出抽屉，成为独立窗口；双击收起" ondblclick={onHeadDbl}>
+    <div class="toolbar" title="按住拖出抽屉，成为独立窗口" onpointerdown={beginDrag}>
       <span class="grip" aria-hidden="true">
         <svg viewBox="0 0 16 16" fill="currentColor">
           <circle cx="5" cy="3" r="1.25" /><circle cx="11" cy="3" r="1.25" />
@@ -214,11 +208,7 @@
           <circle cx="5" cy="13" r="1.25" /><circle cx="11" cy="13" r="1.25" />
         </svg>
       </span>
-      <h3>{title}</h3>
       {#if tool === 'file'}
-        <!-- 目录面板开关紧跟标题放左侧：抽屉在屏幕右缘，原来贴最右一行
-        按钮离工作区太远（要跨半个屏幕去点）。树从标题栏正下方展开，
-        预览区里不再常驻一枚钮占一行（弹出独立窗没有标题栏，面板内自留） -->
         <button
           class="pop"
           class:active={explorerUI.open}
@@ -231,22 +221,20 @@
           </svg>
         </button>
       {/if}
-      <div class="actions">
-        <button class="pop" onclick={() => popOut()} title="弹出为独立窗口（也可按住头部拖出）">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M15 4h5v5" />
-            <path d="M20 4l-8 8" />
-            <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
-          </svg>
-        </button>
-        <button class="pop" onclick={() => store.closeTermDrawer()} title="收起抽屉（Esc / 双击标题栏）">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6 6l6 6-6 6" />
-            <path d="M13 6l6 6-6 6" />
-          </svg>
-        </button>
-      </div>
-    </header>
+      <button class="pop" onclick={() => popOut()} title="弹出为独立窗口（也可按住拖出）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 4h5v5" />
+          <path d="M20 4l-8 8" />
+          <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+        </svg>
+      </button>
+      <button class="pop" onclick={() => store.closeTermDrawer()} title="收起抽屉（Esc）">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M6 6l6 6-6 6" />
+          <path d="M13 6l6 6-6 6" />
+        </svg>
+      </button>
+    </div>
     <div class="body" class:treedocked={tool === 'file' && explorerUI.open}>
       <div class="pane" class:hidden={tool !== 'term'}>
         <TerminalTab active={open && tool === 'term'} />
@@ -262,7 +250,7 @@
 </aside>
 
 <style>
-  /* 中间线定主列宽（--chat-w，默认 42vw 保底 480），抽屉吃掉剩余全部
+  /* 中间线定主列宽（--chat-w，默认与最小宽度同为 480），抽屉吃掉剩余全部
   （100vw - 侧栏 - 主列）：窗口缩放时抽屉跟着伸缩、主列与中间线不动；
   抽屉保底 640：浏览器/终端/资源页都按这个下限布局，不允许再压 */
   .drawer {
@@ -270,7 +258,7 @@
     但「侧栏展开(176)+主列保底(480)+640」超视口时（壳 minWidth 1184 按
     收起侧栏算的，展开即溢出）抽屉必须让位——封顶到主列保底后的剩余，
     底线 280 保住头部弹出/收起钮在窗内，不再顶出窗外 */
-    --chat-w: min(var(--chat-w-pref, max(480px, 42vw)), calc(100vw - var(--sidebar-w, 64px) - 640px));
+    --chat-w: min(var(--chat-w-pref, 480px), calc(100vw - var(--sidebar-w, 64px) - 640px));
     --pane-w: min(
       max(640px, calc(100vw - var(--sidebar-w, 64px) - var(--chat-w))),
       max(280px, calc(100vw - var(--sidebar-w, 64px) - 480px))
@@ -317,35 +305,49 @@
   /* 内层恒宽（继承 --pane-w）：外层宽度过渡时内容不重排；窗口
   resize 时宽度变化随之更新，RO fit 跟随实际宽 */
   .inner {
+    position: relative;
     display: flex;
     flex-direction: column;
     width: var(--pane-w);
     height: 100%;
   }
-  /* 头部 = 紧凑单行标题 + 拖拽把手（按住拖出抽屉成独立窗口） */
-  header {
+  /* 悬浮工具条：不占布局高度，停在抽屉右上角；按住可拖出成为独立窗口 */
+  .toolbar {
+    position: absolute;
+    top: 5px;
+    right: 8px;
+    z-index: 50;
     display: flex;
     align-items: center;
-    gap: 8px;
-    flex: none;
-    padding: 6px 8px 6px 10px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg);
+    gap: 1px;
+    padding: 2px;
+    border: 1px solid var(--sel-border);
+    border-radius: 8px;
+    background: var(--bg-soft);
+    box-shadow: var(--shadow-1);
+    opacity: 0.85;
     cursor: grab;
     user-select: none;
+    transition: opacity var(--dur-fast) var(--ease-out);
   }
-  .drawer.dragging header {
+  .toolbar:hover,
+  .toolbar:focus-within {
+    opacity: 1;
+  }
+  .drawer.dragging .toolbar {
+    opacity: 1;
     cursor: grabbing;
   }
   .grip {
     flex: none;
     display: grid;
     place-items: center;
+    padding: 0 2px;
     color: var(--faint);
   }
   .grip svg {
-    width: 10px;
-    height: 10px;
+    width: 9px;
+    height: 9px;
   }
   /* 脱离中的光标幽灵：跟着指针的幽灵卡片（拖拽期不开窗口） */
   .ghost {
@@ -361,27 +363,6 @@
     font-size: var(--font-size-ui);
     font-weight: 600;
     box-shadow: 0 6px 20px rgb(0 0 0 / 18%);
-  }
-  /* 单行标题（用途说明不再占第二行）；操作按钮右对齐 */
-  h3 {
-    /* 标题按内容占宽（后面的目录开关才能紧跟标题落左侧），过长才收缩 */
-    flex: 0 1 auto;
-    min-width: 0;
-    max-width: 55%;
-    margin: 0;
-    font-size: var(--font-size-section);
-    font-weight: 600;
-    line-height: 1.2;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-  .actions {
-    flex: none;
-    display: flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
   }
   .pop {
     display: grid;
@@ -411,17 +392,21 @@
     width: 14px;
     height: 14px;
   }
+  .toolbar .pop {
+    width: 20px;
+    height: 20px;
+  }
   .body {
     flex: 1;
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 12px 12px 12px 16px;
+    padding: 6px;
     transition: padding 0.26s var(--ease-out); /* 与目录树收放同步 */
   }
-  /* 目录钉住：抽屉内容满铺（树/内容直接贴边），不再留一圈白缝 */
+  /* 目录钉住：树与内容各自成卡片，留白与其他工具页一致 */
   .body.treedocked {
-    padding: 0;
+    padding: 6px;
   }
   /* 工具页互斥显隐（pane 常驻保活——不进 {#if}） */
   .pane {

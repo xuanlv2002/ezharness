@@ -16,6 +16,7 @@
   import { DUE_COLOR, dueLevel } from '../../lib/pinDue'
   import { renderPinMarkdown, toggleTask } from '../../lib/pinMarkdown'
   import { compressPinImage, copyPinImage, hasImageFile, imageFiles } from '../../lib/pinImage'
+  import { store } from '../../lib/store.svelte'
   import PinRichEditor from './PinRichEditor.svelte'
   import PinSessionLinks from './PinSessionLinks.svelte'
 
@@ -168,8 +169,6 @@
   /* 编辑中的图片摆放草稿（没动过的图不落草稿，沿用卡上已存位置/默认位） */
   let editBoxes = $state<Record<string, ImgBox>>({})
   let selImg = $state('')
-  let imgMsg = $state('')
-  let imgMsgTimer: ReturnType<typeof setTimeout> | undefined
   let uploading = $state(0)
   let dropping = $state(false)
   let dropErr = $state('')
@@ -301,15 +300,9 @@
   }
 
   /* ── 复制图片：写系统剪贴板（PNG），复制后可直接粘到别的应用或再粘回卡面 ── */
-  function flashImgMsg(msg: string): void {
-    imgMsg = msg
-    clearTimeout(imgMsgTimer)
-    imgMsgTimer = setTimeout(() => (imgMsg = ''), 1600)
-  }
-
   async function copyImage(src: string, msg = '已复制图片'): Promise<boolean> {
     const r = await copyPinImage(src)
-    flashImgMsg(r.ok ? msg : r.msg)
+    store.showToast(r.ok ? msg : r.msg, r.ok ? 'ok' : 'err')
     return r.ok
   }
 
@@ -331,7 +324,7 @@
     const back = s.images.find((src) => !had.has(src))
     if (back) selImg = back
     else if (!editImages.includes(selImg)) selImg = editImages[0] ?? ''
-    flashImgMsg('已撤销')
+    store.showToast('已撤销')
   }
 
   async function cutImage(src: string): Promise<void> {
@@ -624,7 +617,6 @@
     removeResizeWindow()
     stopImgListeners()
     clearTimeout(dropErrTimer)
-    clearTimeout(imgMsgTimer)
   })
 </script>
 
@@ -781,7 +773,6 @@
     </div>
   {/if}
 
-  {#if imgMsg}<div class="imgmsg">{imgMsg}</div>{/if}
 </article>
 
 <style>
@@ -1028,21 +1019,6 @@
     background: var(--accent);
     cursor: nwse-resize;
     touch-action: none;
-  }
-  .imgmsg {
-    position: absolute;
-    left: 50%;
-    bottom: 8px;
-    z-index: 6;
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: var(--bg-invert);
-    color: var(--fg-invert);
-    font-size: var(--font-size-small);
-    white-space: nowrap;
-    transform: translateX(-50%);
-    pointer-events: none;
-    box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
   }
   .edit-err {
     flex: none;

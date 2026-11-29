@@ -99,7 +99,7 @@
       await openAppInside(a.name)
       onNavigate('app')
     } catch (err) {
-      store.lastStatus = `打开快应用失败：${(err as Error).message}`
+      store.showToast(`打开快应用失败：${(err as Error).message}`, 'err')
     }
   }
 </script>
@@ -268,12 +268,13 @@
     background: #e74c3c;
   }
   .nav:hover {
-    background: var(--line);
+    background: var(--hover-bg);
     color: var(--fg);
   }
   .nav.active {
-    background: var(--bg-invert);
-    color: var(--fg-invert);
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .label {
     font-size: var(--font-size-section);

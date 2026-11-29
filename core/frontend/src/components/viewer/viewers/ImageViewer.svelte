@@ -94,7 +94,7 @@
       store.bumpImg(p)
       return p
     } catch (e) {
-      store.lastStatus = `图片保存失败：${(e as Error).message}`
+      store.showToast(`图片保存失败：${(e as Error).message}`, 'err')
       return ''
     }
   }

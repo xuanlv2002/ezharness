@@ -20,20 +20,17 @@
   let coreStopped = $state(false)
   let coreOffline = $state(false)
   let coreBusy = $state(false)
-  let coreMsg = $state('')
 
   /* 上下文整理水位（模型窗口百分比；0 = 关闭自动整理，模型仍可主动调 trim_context 工具） */
   let percent = $state<number | ''>('')
   let origPercent = $state<number | null>(null)
   let origExtra = $state('')
   let savingThreshold = $state(false)
-  let thresholdMsg = $state('')
 
   /* 工作目录（terminal 默认执行目录；空 = 数据目录下 workspace/） */
   let workDir = $state('')
   let origWorkDir = $state('')
   let savingWorkDir = $state(false)
-  let workDirMsg = $state('')
 
   /* 托盘常驻（桌面端点关闭 = 最小化到托盘；关窗时实时读取，即改即生效） */
   let closeToTray = $state(false)
@@ -52,7 +49,6 @@
   /* 格式化配置文件：把后端全部配置 json 重写成规整结构，损坏的先备份 .bak
      再落默认值——修复手改/断电写坏的配置 */
   let formatting = $state(false)
-  let formatMsg = $state('')
 
   /* 调试模式（模型完整输入进日志；后端实时开关，即改即生效） */
   let debugMode = $state(false)
@@ -77,13 +73,11 @@
   let iters = $state<number | ''>('')
   let origIters = $state<number | null>(null)
   let savingIters = $state(false)
-  let itersMsg = $state('')
 
   /* 工具结果卸载阈值（字节；超过即卸载到文件只留摘要头，0 = 默认 4096，摘要头随阈值分档封顶 1KB，随 Reassemble 生效） */
   let offload = $state<number | ''>('')
   let origOffload = $state<number | null>(null)
   let savingOffload = $state(false)
-  let offloadMsg = $state('')
 
   /* 顶栏搜索跳转：滚动到对应分区（消费后清空锚点） */
   $effect(() => {
@@ -212,17 +206,16 @@
     )
     if (!ok) return
     formatting = true
-    formatMsg = ''
     try {
       const res = await api.formatAll()
       /* 配置回到默认（悬浮球默认开）：桌面壳的显隐随之复位 */
       ez?.pet?.setEnabled?.(true)
-      formatMsg = '正在格式化并重启服务…'
+      store.showToast('正在格式化并重启服务…')
       if (!(await followNewGeneration(res))) {
-        formatMsg = '格式化已完成，但等待新服务超时，请手动刷新页面'
+        store.showToast('格式化已完成，但等待新服务超时，请手动刷新页面', 'err')
       }
     } catch (e) {
-      formatMsg = `格式化失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`格式化失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       formatting = false
     }
@@ -234,7 +227,6 @@
 
   async function saveThreshold() {
     savingThreshold = true
-    thresholdMsg = ''
     try {
       // systemExtra 回传原值：保存接口是整体语义，缺省会清空
       await api.saveSettings({
@@ -242,9 +234,9 @@
         trimPercent: Math.min(Math.max(Number(percent) || 0, 0), 100),
       })
       origPercent = Math.min(Math.max(Number(percent) || 0, 0), 100)
-      thresholdMsg = '已保存（下一轮对话生效）'
+      store.showToast('已保存（下一轮对话生效）')
     } catch (e) {
-      thresholdMsg = `保存失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       savingThreshold = false
     }
@@ -252,15 +244,14 @@
 
   async function saveIters() {
     savingIters = true
-    itersMsg = ''
     try {
       const v = Math.min(Math.max(Number(iters) || 0, 0), 128)
       await api.saveSettings({ systemExtra: origExtra, maxIterations: v })
       iters = v
       origIters = v
-      itersMsg = '已保存（下个对话轮生效）'
+      store.showToast('已保存（下个对话轮生效）')
     } catch (e) {
-      itersMsg = `保存失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       savingIters = false
     }
@@ -268,15 +259,14 @@
 
   async function saveOffload() {
     savingOffload = true
-    offloadMsg = ''
     try {
       const v = Math.min(Math.max(Number(offload) || 0, 0), 1048576)
       await api.saveSettings({ systemExtra: origExtra, offloadThreshold: v })
       offload = v
       origOffload = v
-      offloadMsg = '已保存（下一轮对话生效）'
+      store.showToast('已保存（下一轮对话生效）')
     } catch (e) {
-      offloadMsg = `保存失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       savingOffload = false
     }
@@ -284,13 +274,12 @@
 
   async function saveWorkDir() {
     savingWorkDir = true
-    workDirMsg = ''
     try {
       await api.saveSettings({ systemExtra: origExtra, workDir: workDir.trim() })
       origWorkDir = workDir.trim()
-      workDirMsg = '已保存（下一轮对话生效）'
+      store.showToast('已保存（下一轮对话生效）')
     } catch (e) {
-      workDirMsg = `保存失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`保存失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       savingWorkDir = false
     }
@@ -352,12 +341,11 @@
   async function restartCore() {
     if (!ez?.core) return
     coreBusy = true
-    coreMsg = ''
     const r = await ez.core.restart()
     if (r?.ok) location.reload()
     else {
       coreBusy = false
-      coreMsg = `重启失败：${r?.error || '未知错误'}`
+      store.showToast(`重启失败：${r?.error || '未知错误'}`, 'err')
     }
   }
 
@@ -365,26 +353,24 @@
     if (!ez?.core) return
     if (!confirm('停止后本页立即失去连接；需要点击「启动 core」或重开桌面端才能恢复。确定停止？')) return
     coreBusy = true
-    coreMsg = ''
     const r = await ez.core.stop()
     coreBusy = false
     if (r?.ok) {
       coreStopped = true
-      coreMsg = 'core 已停止'
+      store.showToast('core 已停止')
     } else {
-      coreMsg = `停止失败：${r?.error || '未知错误'}`
+      store.showToast(`停止失败：${r?.error || '未知错误'}`, 'err')
     }
   }
 
   async function startCore() {
     if (!ez?.core) return
     coreBusy = true
-    coreMsg = ''
     const r = await ez.core.start()
     if (r?.ok) location.reload()
     else {
       coreBusy = false
-      coreMsg = `启动失败：${r?.error || '未知错误'}`
+      store.showToast(`启动失败：${r?.error || '未知错误'}`, 'err')
     }
   }
 </script>
@@ -424,9 +410,6 @@
         {restarting ? '重启中…' : '重启服务'}
       </button>
     {/if}
-    {#if coreMsg}
-      <p class="msg">{coreMsg}</p>
-    {/if}
   </section>
 
   <section id="set-server">
@@ -458,9 +441,6 @@
     >
       {savingThreshold ? '保存中…' : '保存水位'}
     </button>
-    {#if thresholdMsg}
-      <p class="msg">{thresholdMsg}</p>
-    {/if}
     <label class="field">
       <span title="0 = 默认 64，上限 128">单轮最大迭代次数</span>
       <input type="number" bind:value={iters} min="0" max="128" />
@@ -472,9 +452,6 @@
     >
       {savingIters ? '保存中…' : '保存迭代次数'}
     </button>
-    {#if itersMsg}
-      <p class="msg">{itersMsg}</p>
-    {/if}
     <label class="field">
       <span title="超过即卸载到文件、上下文只留摘要头；0 = 默认 4096，上限 1MB；摘要头默认 512 字节、随阈值放宽但封顶 1KB">工具结果卸载阈值/字节</span>
       <input type="number" bind:value={offload} min="0" max="1048576" />
@@ -486,9 +463,6 @@
     >
       {savingOffload ? '保存中…' : '保存卸载阈值'}
     </button>
-    {#if offloadMsg}
-      <p class="msg">{offloadMsg}</p>
-    {/if}
   </section>
 
   <section id="set-workdir">
@@ -511,9 +485,6 @@
     >
       {savingWorkDir ? '保存中…' : '保存'}
     </button>
-    {#if workDirMsg}
-      <p class="msg">{workDirMsg}</p>
-    {/if}
   </section>
 
   <section id="set-window">
@@ -638,9 +609,6 @@
           {formatting ? '格式化中…' : '格式化'}
         </button>
       </div>
-      {#if formatMsg}
-        <p class="msg">{formatMsg}</p>
-      {/if}
     {/if}
   </section>
 </div>
@@ -684,10 +652,6 @@
     height: 7px;
     border-radius: 50%;
     background: #e74c3c;
-  }
-  .msg {
-    font-size: var(--font-size-ui);
-    color: var(--muted);
   }
   .err {
     font-size: var(--font-size-ui);

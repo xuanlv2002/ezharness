@@ -4,6 +4,7 @@
 
   import { onMount } from 'svelte'
   import { api, type MediaConfig, type ModelEntry } from '../../lib/api'
+  import { store } from '../../lib/store.svelte'
 
   let { media = $bindable(null) }: { media?: MediaConfig | null } = $props()
 
@@ -42,7 +43,6 @@
   const SF_BASE = 'https://api.siliconflow.cn/v1'
 
   let saving = $state(false)
-  let msg = $state('')
 
   let form = $state<{ kind: Kind; idx: number } | null>(null)
   let draft = $state({ name: '', baseUrl: SF_BASE, apiKey: '', pairs: [] as HeaderPair[] })
@@ -54,7 +54,6 @@
   let qVid = $state<number | ''>('')
   let origQuota = $state('')
   let savingQuota = $state(false)
-  let quotaMsg = $state('')
   const quotaDirty = $derived(origQuota !== '' && origQuota !== `${qImg}/${qAud}/${qVid}`)
 
   onMount(async () => {
@@ -83,12 +82,11 @@
   async function save(): Promise<void> {
     if (!media) return
     saving = true
-    msg = ''
     try {
       await api.saveMedia(media)
-      msg = '已保存，下一轮生效'
+      store.showToast('已保存，下一轮生效')
     } catch (e) {
-      msg = `保存失败：${e instanceof Error ? e.message : String(e)}（agent 运行中请等本轮结束）`
+      store.showToast(`保存失败：${e instanceof Error ? e.message : String(e)}（agent 运行中请等本轮结束）`, 'err')
       /* 乐观改动作废：拉回后端当前配置，别让生成台用着没生效的模型 */
       try {
         const m = await api.getMedia()
@@ -156,7 +154,7 @@
     const name = draft.name.trim()
     const baseUrl = draft.baseUrl.trim()
     if (!name || !baseUrl) {
-      msg = '模型名与 API 端点不能为空'
+      store.showToast('模型名与 API 端点不能为空', 'err')
       return
     }
     const headers: Record<string, string> = {}
@@ -190,7 +188,6 @@
 
   async function saveQuota(): Promise<void> {
     savingQuota = true
-    quotaMsg = ''
     try {
       const clamp = (v: number | '') => Math.min(Math.max(Number(v) || 0, 0), 1000)
       await api.saveSettings({
@@ -203,9 +200,9 @@
       qAud = clamp(qAud)
       qVid = clamp(qVid)
       origQuota = `${qImg}/${qAud}/${qVid}`
-      quotaMsg = '已保存（立即生效，agent 工具与 OpenAPI 共用同一计数）'
+      store.showToast('已保存（立即生效，agent 工具与 OpenAPI 共用同一计数）')
     } catch (e) {
-      quotaMsg = `保存失败：${e instanceof Error ? e.message : String(e)}（agent 运行中请等本轮结束）`
+      store.showToast(`保存失败：${e instanceof Error ? e.message : String(e)}（agent 运行中请等本轮结束）`, 'err')
     } finally {
       savingQuota = false
     }
@@ -217,7 +214,6 @@
     <p>三类生成模型独立配置（media.json），同一类只启用一个；关闭该类开关后 agent 调用会返回“当前无此能力”。</p>
     {#if saving}<span class="saving">保存中…</span>{/if}
   </header>
-  {#if msg}<p class="msg">{msg}</p>{/if}
 
   {#each KINDS as k (k.key)}
     {@const active = activeOf(k.key)}
@@ -284,7 +280,6 @@
         {savingQuota ? '保存中…' : '保存限额'}
       </button>
     </div>
-    {#if quotaMsg}<p class="msg">{quotaMsg}</p>{/if}
   </section>
 </div>
 
@@ -345,7 +340,6 @@
     display: flex;
     flex-direction: column;
     gap: 0;
-    max-width: 980px;
   }
   .cfg-head {
     display: flex;
@@ -366,11 +360,6 @@
     flex: none;
     font-size: var(--font-size-small);
     color: var(--faint);
-  }
-  .msg {
-    margin: 0 0 10px;
-    font-size: var(--font-size-small);
-    color: var(--muted);
   }
   /* 分区之间只用一条细线，不再卡片套卡片 */
   .kind,
@@ -442,7 +431,7 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--bg);
     box-shadow: 0 1px 2px rgb(0 0 0 / 18%);
     transition: transform var(--dur-fast) var(--ease-out);
   }

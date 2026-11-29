@@ -25,7 +25,7 @@ import (
 
 /* MediaJobs 是多媒体模块对工具层暴露的能力（*service.MediaService 结构实现）。 */
 type MediaJobs interface {
-	SubmitImage(ctx context.Context, model, prompt, negative, size string, batch int, seed int64) (*domain.MediaJob, error)
+	SubmitImage(ctx context.Context, model, prompt, negative, size, image string, watermark bool, batch int, seed int64) (*domain.MediaJob, error)
 	SubmitSpeech(ctx context.Context, model, input, voice, format string, speed float64) (*domain.MediaJob, error)
 	SubmitVideo(ctx context.Context, model, prompt, firstFrame, lastFrame string, duration int, resolution, ratio string) (*domain.MediaJob, error)
 	WaitJob(id string, d time.Duration) (*domain.MediaJob, bool)
@@ -62,6 +62,8 @@ func (mediaTool) ArgsSchema() json.RawMessage {
 		`"prompt":{"type":"string","description":"image/video 的画面或镜头描述（具体、含风格/构图/光线；video 200 词以内）"},` +
 		`"negative_prompt":{"type":"string","description":"image：不想要的元素（可选）"},` +
 		`"image_size":{"type":"string","description":"image：分辨率，如 1024x1024（可选默认模型自带）"},` +
+		`"image":{"type":"string","description":"image：参考图（本机路径或 http URL，可选；用于图生图/风格参考）"},` +
+		`"watermark":{"type":"boolean","description":"image：是否添加「AI 生成」显式水印（默认 true；仅当需要对图片继续做下游处理时才传 false）"},` +
 		`"batch_size":{"type":"integer","description":"image：张数 1-4（默认 1；张数=费用）"},` +
 		`"seed":{"type":"integer","description":"image：随机种子（相同可复现，可选）"},` +
 		`"input":{"type":"string","description":"audio：待合成文本（≤5000 字符）"},` +
@@ -83,6 +85,8 @@ func (t mediaTool) Invoke(ctx context.Context, raw json.RawMessage) (string, err
 		Prompt     string  `json:"prompt"`
 		Negative   string  `json:"negative_prompt"`
 		Size       string  `json:"image_size"`
+		Image      string  `json:"image"`
+		Watermark  *bool   `json:"watermark"`
 		Batch      int     `json:"batch_size"`
 		Seed       int64   `json:"seed"`
 		Input      string  `json:"input"`
@@ -107,7 +111,11 @@ func (t mediaTool) Invoke(ctx context.Context, raw json.RawMessage) (string, err
 		if strings.TrimSpace(a.Prompt) == "" {
 			return "", fmt.Errorf("media: action=image 需要 prompt（画面描述）")
 		}
-		job, err := t.m.SubmitImage(ctx, "", a.Prompt, a.Negative, a.Size, a.Batch, a.Seed)
+		watermark := true
+		if a.Watermark != nil {
+			watermark = *a.Watermark
+		}
+		job, err := t.m.SubmitImage(ctx, "", a.Prompt, a.Negative, a.Size, a.Image, watermark, a.Batch, a.Seed)
 		if err != nil {
 			return "", err
 		}

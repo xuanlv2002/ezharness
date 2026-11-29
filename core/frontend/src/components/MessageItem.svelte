@@ -80,7 +80,9 @@
      播放器自己的点击不触发（onBodyClick 跳过 audio/video）。 */
   function fileChip(raw: string): string {
     const { path: p, line, endLine } = splitLineAnchor(raw)
-    const name = escHtml(fileBaseName(p))
+    /* 目录路径常带尾斜杠，fileBaseName 取不到名字——先去掉再取 */
+    const clean = p.replace(/[\\/]+$/, '')
+    const name = escHtml(fileBaseName(clean) || clean || p)
     const url = `/api/workspace/file?path=${encodeURIComponent(p)}`
     const attrs = (extra = '') =>
       `class="supper-url act fcard${extra}" data-supper-kind="file" data-supper-id="${escHtml(raw)}" role="button" tabindex="0" title="${escHtml(raw)}"`
@@ -91,6 +93,9 @@
       `<svg class="fico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
     const frow = (body: string, label: string) =>
       `<span class="frow">${icon(body)}<span class="fname">${name}</span><span class="fmeta">${label}</span></span>`
+    if (p !== clean) {
+      return `<span ${attrs(' doc dir')} data-ftype="dir"><span class="ftile">${icon(ICON_FOLDER)}</span><span class="fcol"><span class="fname">${name}</span><span class="fmeta">文件夹</span></span></span>`
+    }
     if (AUDIO_RE.test(p)) {
       return `<span ${attrs(' media')} data-ftype="audio">${frow(ICON_MUSIC, '音频')}<audio controls preload="metadata" src="${url}"></audio></span>`
     }
@@ -120,6 +125,10 @@
           const t = String(token.text ?? '')
           const b = escHtml(t)
           if (/^https?:\/\//i.test(t)) {
+            /* 指向 svg/gif 的链接直接给内嵌预览（矢量/动画保持原样） */
+            if (/\.(svg|gif)(?:[?#].*)?$/i.test(t)) {
+              return `<span class="supper-url imgurl"><img src="${b}" alt="" loading="lazy"><a href="${b}" data-supper-url="${b}">${b}</a></span>`
+            }
             return `<a class="supper-url" data-supper-url="${b}" href="${b}">${b}</a>`
           }
           /* 终端/快应用/浏览器的 chip 前缀统一用线框 SVG（不用 ▤▶▣ 文本符号） */
@@ -168,11 +177,12 @@
     } else if (kind === 'app') {
       /* 对话里的 app:// chip 走独立窗口（与快应用页启动一致）；只有左侧
          钉住菜单才在主窗口内嵌展示 */
-      openAppWindow(id).catch((err: unknown) => (store.lastStatus = `打开快应用失败：${(err as Error).message}`))
+      openAppWindow(id).catch((err: unknown) => (store.showToast(`打开快应用失败：${(err as Error).message}`, 'err')))
     } else if (kind === 'file') {
-      /* 资源页按类型路由（registry）：文本进编辑器、图片进画板、
-      html/pdf 有专属查看器、其余占位提示 */
-      store.openFileAt(id)
+      /* 文件夹优先在右侧资源抽屉定位；文件按类型路由（registry）：文本
+         进编辑器、图片进画板、html/pdf 有专属查看器、其余占位提示 */
+      if (el.dataset.ftype === 'dir') store.openDirAt(id)
+      else store.openFileAt(id)
     }
   }
 
@@ -302,6 +312,7 @@
         /* 路径上看不出目录（没有扩展名约定），meta 回了才换成文件夹卡 */
         if (m.dir) {
           card.classList.add('dir')
+          card.dataset.ftype = 'dir'
           const tile = card.querySelector<HTMLElement>('.ftile')
           if (tile) {
             tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_FOLDER}</svg>`
@@ -409,8 +420,9 @@
       await navigator.clipboard.writeText(text)
       copied = true
       setTimeout(() => (copied = false), 1500)
+      store.showToast('已复制')
     } catch {
-      /* 剪贴板不可用（非安全上下文等）静默 */
+      store.showToast('复制失败：剪贴板不可用', 'err')
     }
   }
 
@@ -421,15 +433,6 @@
 
 {#if role === 'user'}
   <div class="user enter-rise">
-    {#if onFork}
-      <button class="forkbtn" onclick={onFork} title="从这条消息分叉：复制到此为止的对话，开一条新分支继续">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" />
-              <path d="M6 7v10M18 9v2a4 4 0 0 1-4 4H8" />
-            </svg>
-            分叉
-          </button>
-    {/if}
     <div class="ucontent" class:cb={!!callback}>
       {#if callback}
         <div class="cbbar">
@@ -485,16 +488,27 @@
         </div>
       {/if}
       {#if text}
-        <div
-          class="bubble"
-          class:clipped={userClipped && !userExpanded}
-          class:unfolded={userExpanded}
-          bind:this={userBubbleEl}>{text}</div>
-        {#if userClipped}
-          <button class="more" onclick={() => (userExpanded = !userExpanded)}>
-            {userExpanded ? '收起' : '展开全文'}
-          </button>
-        {/if}
+        <div class="bubble" class:clipped={userClipped && !userExpanded} class:unfolded={userExpanded}>
+          <div class="bubbletext" bind:this={userBubbleEl}>{text}</div>
+        </div>
+      {/if}
+      {#if userClipped || onFork}
+        <div class="uactions">
+          {#if userClipped}
+            <button class="more" onclick={() => (userExpanded = !userExpanded)}>
+              {userExpanded ? '收起' : '展开全文'}
+            </button>
+          {/if}
+          {#if onFork}
+            <button class="forkbtn" onclick={onFork} title="从这条消息分叉：复制到此为止的对话，开一条新分支继续">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" />
+                <path d="M6 7v10M18 9v2a4 4 0 0 1-4 4H8" />
+              </svg>
+              分叉
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
   </div>
@@ -599,9 +613,13 @@
     width: 12px;
     height: 12px;
   }
-  /* 用户行分叉钮：排在气泡左侧、随气泡走（右对齐时紧贴气泡），贴行底 */
-  .user > .forkbtn {
-    align-self: flex-end;
+  /* 气泡下方操作行：展开全文在前，分叉在其右；无展开全文时分叉靠左。
+     该行在气泡之外，不参与气泡宽度计算 */
+  .uactions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: -2px;
   }
   /* 纯思考块的分叉钮：悬浮思考卡右下，不占布局高度 */
   .forkbtn.floating {
@@ -646,24 +664,33 @@
     background: var(--bg);
     color: var(--fg);
   }
-  /* 用户气泡：带蓝调的浅色卡片（比灰底更轻），高度超过阈值折叠 */
+  /* 用户气泡：与左侧菜单选中项同一套材质（细边 + 内高光 + 轻投影）。
+     折叠裁剪与渐隐只作用在内层文本上，边框/阴影始终完整 */
   .bubble {
-    background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+    background: var(--sel-bg);
     color: var(--fg);
+    border: 1px solid var(--sel-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--sel-shadow);
+    overflow: hidden;
+    transition: border-color var(--dur-fast) var(--ease-out);
+  }
+  .bubble:hover {
+    border-color: color-mix(in srgb, var(--fg) 9%, transparent);
+  }
+  .bubbletext {
     padding: 10px 14px;
-    border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
-    border-radius: 14px;
     white-space: pre-wrap;
     /* anywhere 才会参与 min-content：长命令/路径不把主列的最小宽度撑大 */
     overflow-wrap: anywhere;
     max-height: 280px;
     overflow: hidden;
   }
-  .bubble.unfolded {
+  .bubble.unfolded .bubbletext {
     max-height: none;
   }
   /* 折叠态底部渐隐，提示还有内容 */
-  .bubble.clipped {
+  .bubble.clipped .bubbletext {
     mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
   }
   .more {
@@ -683,8 +710,8 @@
     align-items: flex-start;
     gap: 6px;
     min-width: 0;
-    /* 与助手输出同宽：气泡最大占满内容列 */
-    max-width: 100%;
+    /* 左侧恒定预留分叉按钮位：气泡不顶满整列，宽度也不随按钮渲染变化 */
+    max-width: calc(100% - 62px);
   }
   /* 定时回调消息：卡头 + 左侧强调线的正文气泡，与普通用户输入区分 */
   .cbbar {
@@ -1006,6 +1033,33 @@
     text-decoration: underline;
   }
   /* <$supper_url> 占位 chip：可点击强调块（http 外链 / 终端 / 快应用） */
+  /* 指向 svg/gif 的链接：链接下方给一张内嵌预览图 */
+  .md :global(span.supper-url.imgurl) {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 100%;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+    vertical-align: top;
+  }
+  .md :global(span.supper-url.imgurl img) {
+    max-width: 100%;
+    max-height: 300px;
+    object-fit: contain;
+    border-radius: 6px;
+    background: var(--bg-soft);
+  }
+  .md :global(span.supper-url.imgurl a) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-small);
+    color: var(--muted);
+  }
   .md :global(a.supper-url),
   .md :global(span.supper-url) {
     display: inline-block;
@@ -1053,7 +1107,7 @@
     font-size: inherit;
     line-height: 1.4;
     white-space: normal;
-    vertical-align: top;
+    vertical-align: middle;
     max-width: 100%;
     overflow: hidden;
     text-overflow: clip;

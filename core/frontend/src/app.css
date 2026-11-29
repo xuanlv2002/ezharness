@@ -10,8 +10,17 @@
   --faint: #98a1b0;
   --line: #e8eaf1;
   --line-strong: #43474f;
-  --accent: #2563eb;
-  --accent-soft: #dbeafe;
+  /* 强调色走墨色，选中/悬浮交给材质而不是颜色 */
+  --accent: #1a1c1f;
+  --accent-soft: #eef0f3;
+  /* 选中材质：发丝边 + 顶部内高光 + 极轻投影 */
+  --sel-border: color-mix(in srgb, var(--fg) 9%, transparent);
+  --sel-bg: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  --sel-shadow:
+    0 0 0 1px var(--sel-border),
+    0 1px 0 rgb(255 255 255 / 55%) inset,
+    0 6px 16px -10px rgb(20 22 26 / 20%);
+  --hover-bg: color-mix(in srgb, var(--fg) 5%, transparent);
   /* 危险文字（错误提示/危险操作名）：填充底的危险按钮仍直接用饱和红，不在此管 */
   --danger: #c0392b;
 
@@ -52,6 +61,15 @@
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
   --dur-in: 240ms;
   --dur-fast: 160ms;
+  --dur-enter: 340ms;
+
+  /* 圆角与阴影阶梯：控件/卡片统一取档位，别在组件里写死 */
+  --radius-sm: 8px;
+  --radius-md: 11px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --shadow-1: 0 1px 2px rgb(20 28 44 / 5%);
+  --shadow-2: 0 10px 28px -12px rgb(20 28 44 / 16%), 0 2px 6px rgb(20 28 44 / 4%);
 }
 
 /*
@@ -70,8 +88,15 @@ html[data-theme='dark'] {
   --faint: #737d8e;
   --line: #2f333a;
   --line-strong: #9aa1af;
-  --accent: #3d8bfd;
-  --accent-soft: #223245;
+  --accent: #e4e8ee;
+  --accent-soft: #2c3036;
+  --sel-border: color-mix(in srgb, #fff 12%, transparent);
+  --sel-bg: color-mix(in srgb, #fff 8%, transparent);
+  --sel-shadow:
+    0 0 0 1px var(--sel-border),
+    0 1px 0 rgb(255 255 255 / 7%) inset,
+    0 8px 20px -12px rgb(0 0 0 / 55%);
+  --hover-bg: color-mix(in srgb, #fff 6%, transparent);
   --danger: #ff7b72;
   --card: #212429;
   /* 代码高亮（GitHub 暗色系）与增删行文字随主题翻转 */
@@ -109,12 +134,9 @@ body {
   overflow-x: hidden; /* 页面级禁横滚：超宽内容一律换行/内滚 */
 }
 
-/* 管理页滚动容器是全宽的（滚动条贴窗口右缘），内容按原 720 列居中：
-   624 = 720 减去两侧 48 内边距 */
+/* 管理页滚动容器与内容都占满宽度，卡片按可用宽度铺开 */
 .page > * {
   width: 100%;
-  max-width: 624px;
-  margin-inline: auto;
 }
 
 /* 主时间线与各管理页：滚动条槽常驻，内容加载不横向晃动 */
@@ -167,6 +189,12 @@ button {
   cursor: pointer;
 }
 
+/* 键盘焦点环走中性墨色，不出现浏览器默认蓝环 */
+:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--fg) 32%, transparent);
+  outline-offset: 2px;
+}
+
 /* ── 呼吸灯：分身运行中的生命信号 ── */
 @keyframes breathe {
   0%, 100% { opacity: 0.25; }
@@ -183,7 +211,7 @@ button {
 @keyframes rise {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -204,7 +232,7 @@ button {
 }
 
 .enter-rise {
-  animation: rise var(--dur-in) var(--ease-out) both;
+  animation: rise var(--dur-enter) var(--ease-out) both;
 }
 
 .enter-float {

@@ -115,7 +115,7 @@ func TestMediaImageJob(t *testing.T) {
 	defer up.Close()
 	_, svc := newMediaTestHub(t, up.URL)
 
-	job, err := svc.SubmitImage(context.Background(), "", "一只雪豹", "", "1024x1024", 2, 0)
+	job, err := svc.SubmitImage(context.Background(), "", "一只雪豹", "", "1024x1024", "", true, 2, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func TestMediaImageJob(t *testing.T) {
 
 	/* 上游失败：配额退还 */
 	up.Close()
-	job2, err := svc.SubmitImage(context.Background(), "", "x", "", "", 1, 0)
+	job2, err := svc.SubmitImage(context.Background(), "", "x", "", "", "", true, 1, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

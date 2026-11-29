@@ -251,6 +251,9 @@ function createTab(name, desc, origin, startURL) {
   tabs.set(id, tab)
 
   const wc = view.webContents
+  /* AI 截图常发生在抽屉关着或非激活标签：不节流，避免未上屏时首帧迟迟
+     不合成、把截图拖到桥超时 */
+  wc.setBackgroundThrottling(false)
   wc.setWindowOpenHandler(({ url: target }) => {
     /* target=_blank 就地开新标签（同浏览习惯），不弹独立窗口 */
     createTab(hostOf(target) || '新标签', '', '用户', target)
@@ -436,7 +439,7 @@ async function withSurface(tab, fn) {
   const size = win.getContentSize()
   tab.view.setBounds({ x: -30000, y: 0, width: size[0] || 1280, height: size[1] || 800 })
   try {
-    await delay(120) /* 等首帧合成 */
+    await delay(300) /* 等首帧合成 */
     return await fn()
   } finally {
     try {
@@ -476,10 +479,14 @@ async function screenshot(wc, fullPage, selector) {
   }
 }
 
-/* captureViewport 兜底截图：视图实际画面（未上屏时返回 null）。 */
+/* captureViewport 兜底截图：视图实际画面（未上屏时返回 null）。加护栏——
+   capturePage 在没合成面的视图上会一直挂着，不能让它拖到桥超时。 */
 async function captureViewport(wc) {
   try {
-    const image = await wc.capturePage()
+    const image = await Promise.race([
+      wc.capturePage(),
+      delay(4000).then(() => { throw new Error('capturePage 超时') }),
+    ])
     if (!image.isEmpty()) return image.toPNG().toString('base64')
   } catch { /* 视图未上屏无合成 surface */ }
   return null
@@ -517,12 +524,14 @@ async function withShotEnv(wc, fn) {
   }
 }
 
-/* shotCapture 截图单次（首帧迟迟不合成时 sendCommand 可能无限挂——不设护栏会把整个
-   桥调用拖到 core 侧 30s 超时，报错还是一句不痛不痒的"操作超时"）。 */
+/* shotCapture 截图单次（首帧迟迟不合成时 sendCommand 可能无限挂——护栏要在
+   core 桥超时之前收口，并把"为什么失败、下一步怎么办"带给模型）。 */
 function shotCapture(cdp, params) {
   return Promise.race([
     cdp('Page.captureScreenshot', params).then((r) => r.data),
-    delay(20000).then(() => { throw new Error('截图超时:页面长时间未合成首帧') }),
+    delay(8000).then(() => {
+      throw new Error('截图超时:页面未合成首帧（打开浏览器抽屉或切到该标签后再试）')
+    }),
   ])
 }
 
@@ -866,8 +875,12 @@ const executors = {
   async screenshot({ tabId, fullPage, selector, timeoutMs }) {
     const tab = tabOf(tabId)
     const wc = tab.view.webContents
-    await waitIdle(wc, timeoutMs || 10000)
-    const shot = await withSurface(tab, () => screenshot(wc, !!fullPage, selector || ''))
+    /* 先挂上屏再等加载：等待期间视图就在合成首帧，避免等完才挂、挂上
+       立刻截又撞上"未合成"（首截必超时、重试秒过的根因）。 */
+    const shot = await withSurface(tab, async () => {
+      await waitIdle(wc, timeoutMs || 10000)
+      return screenshot(wc, !!fullPage, selector || '')
+    })
     return { result: JSON.stringify(tabState(tab.id)), images: shot.images, note: shot.note || '' }
   },
 

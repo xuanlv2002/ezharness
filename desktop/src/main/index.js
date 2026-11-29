@@ -21,7 +21,6 @@ let tray = null
 let coreProc = null
 let quitting = false
 let coreReady = false
-let desktopStarted = false // ensureCore 完成：退出时由桌面负责停 core
 let corePort = 5260
 let activeBase = 'http://127.0.0.1:5260' // 本机 core origin（跟随 server.json）
 /* 桌面宠物：透明置顶小窗，固定 288×288 一次到位（不动态扩缩）。默认
@@ -304,8 +303,8 @@ function refreshPort() {
 /*
 ensureCore 附着或拉起本机 core 并等健康就绪（30s 超时）：已在跑（可能是
 ezharness server / cli 拉起的）直接附着，没跑则 detached 拉起。core 是
-独立常驻进程：CLI 退出不碰它，桌面退出由 before-quit 显式停掉。仅当本
-进程是拉起者时保留子进程句柄用于崩溃检测。
+独立常驻进程：CLI 与桌面退出都不碰它（stop 走 ezharness stop 或设置页）。
+仅当本进程是拉起者时保留子进程句柄用于崩溃检测。
 */
 async function ensureCore() {
   refreshActiveBase()
@@ -340,7 +339,7 @@ function spawnCore(root) {
       /* 只读挂载或权限不足：交给 spawn 报错 */
     }
   }
-  /* detached + windowsHide：core 独立常驻（退出由 before-quit 显式停）。
+  /* detached + windowsHide：core 独立常驻（stop 走 ezharness stop 或设置页）。
      windowsHide 下 core 没有控制台，由 core 自己分配隐藏控制台，避免它
      spawn 的控制台程序（git/cmd/taskkill）各弹一个黑框。日志走 core 自己的文件 */
   const proc = spawn(exe, ['--root', root], {
@@ -636,7 +635,7 @@ async function handleCloseRequest() {
   return { prompt: true }
 }
 
-/* quitApp 退出桌面壳：core 由 before-quit 一并停掉（最小化到托盘不退出）。 */
+/* quitApp 退出桌面壳（最小化到托盘不退出）。 */
 function quitApp() {
   quitting = true
   app.quit()
@@ -689,6 +688,30 @@ function autoLaunchState() {
   return { supported: autoLaunchSupported(), enabled: autoLaunchSupported() && enabled }
 }
 
+/*
+win 登录项显式写当前 exe：2.0 之前桌面端叫 ezharness.exe，升级后这个文件名
+变成 CLI（无参启动即 TUI），老登录项会拉起错程序。启动时按当前 exe 重写
+已启用的项；另外扫一遍登录项清单，把指向 ezharness.exe 的旧项迁到桌面端
+（旧项路径与当前 exe 不同时 getLoginItemSettings().openAtLogin 可能为 false，
+只看开关会漏掉它）。
+*/
+function repairAutoLaunch() {
+  if (!app.isPackaged || process.platform !== 'win32') return
+  const settings = app.getLoginItemSettings()
+  if (settings.openAtLogin) {
+    app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] })
+    return
+  }
+  const stale = (settings.launchItems ?? []).find((it) => {
+    const name = String(it.name || '').toLowerCase()
+    const exe = path.basename(String(it.path || '')).toLowerCase()
+    return it.scope === 'user' && exe === 'ezharness.exe' && name.includes('ezharness')
+  })
+  if (!stale) return
+  app.setLoginItemSettings({ openAtLogin: false, name: stale.name, path: stale.path, args: stale.args })
+  app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] })
+}
+
 /* registerIpc 窗口控制与桌面能力 */
 function registerIpc() {
   ipcMain.on('ez:minimize', () => mainWindow?.minimize())
@@ -734,8 +757,13 @@ function registerIpc() {
   ipcMain.handle('ez:get-autolaunch', () => autoLaunchState())
   ipcMain.handle('ez:set-autolaunch', (_e, on) => {
     if (!autoLaunchSupported()) return autoLaunchState()
-    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on })
-    else devAutoLaunch = !!on
+    if (app.isPackaged) {
+      if (process.platform === 'win32') {
+        app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: [] })
+      } else {
+        app.setLoginItemSettings({ openAtLogin: !!on })
+      }
+    } else devAutoLaunch = !!on
     return autoLaunchState()
   })
   /* 打开文件夹：是目录就在资源管理器直接打开,返回是否已处理 */
@@ -969,9 +997,9 @@ app.whenReady().then(async () => {
   if (!hasLock) return
   installAppMenu()
   migrateLegacyRoot()
+  repairAutoLaunch()
   loadSessionToken()
   await ensureCore()
-  desktopStarted = true
   startPreviewModule()
   registerIpc()
   createMainWindow()
@@ -999,13 +1027,7 @@ app.on('activate', () => {
   if (mainWindow && !mainWindow.isDestroyed()) showMain()
 })
 
-/* 桌面是服务入口：退出（不最小化到托盘）即停本机 core，桌面自启动拉起
-   core 也走这条链；tui/server 只是客户端，退出不碰 core。 */
-let coreStopTried = false
-app.on('before-quit', (e) => {
+/* core 是常驻服务：桌面退出不碰它（stop 走 ezharness stop 或设置页进程控制）。 */
+app.on('before-quit', () => {
   quitting = true
-  if (coreStopTried || !desktopStarted) return
-  coreStopTried = true
-  e.preventDefault()
-  void stopCore().finally(() => app.quit())
 })

@@ -152,6 +152,18 @@
     </div>
 
     <form class="address" onsubmit={(e) => { e.preventDefault(); submitAddress() }}>
+      <button
+        class="reload"
+        type="button"
+        disabled={!current || busy}
+        onclick={() => ezBrowser()?.reload(current)}
+        title={busy ? 'AI 操作中，暂不能刷新' : '刷新当前页面'}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-2.6-6.3" />
+          <path d="M21 3v6h-6" />
+        </svg>
+      </button>
       <input
         type="text"
         bind:value={addressValue}
@@ -173,26 +185,13 @@
       {:else if curTab?.loading}
         <span class="spinner" title="加载中"></span>
       {/if}
-      <button
-        class="reload"
-        type="button"
-        disabled={!current || busy}
-        onclick={() => ezBrowser()?.reload(current)}
-        title={busy ? 'AI 操作中，暂不能刷新' : '刷新当前页面'}
-      >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12a9 9 0 1 1-2.6-6.3" />
-          <path d="M21 3v6h-6" />
-        </svg>
-      </button>
     </form>
 
     <!-- 内容区占位：WebContentsView 贴靠于此（主进程管理，页面不可见） -->
     <div class="content" bind:this={content}>
       {#if !tabs.length}
         <div class="empty">
-          <p>还没有打开的页面</p>
-          <button onclick={() => ezBrowser().create()}>新建一个标签</button>
+          <p>还没有打开的页面，点上方 + 新建</p>
         </div>
       {/if}
     </div>
@@ -205,43 +204,45 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    gap: 8px;
   }
   .strip {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-wrap: wrap;
     flex: none;
+    padding: 0 0 6px;
   }
   .strip-item {
     display: flex;
     align-items: center;
     gap: 6px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    border-radius: 9px;
-    padding: 4px 6px 4px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    padding: 4px 10px;
     font-size: var(--font-size-ui);
     color: var(--muted);
     transition:
       background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
+      color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .strip-item:hover {
-    background: var(--bg-soft);
+    background: var(--hover-bg);
     color: var(--fg);
   }
   .strip-item.active {
-    border-color: var(--accent-soft, var(--accent));
     background: var(--bg-soft);
     color: var(--fg);
     font-weight: 600;
+    box-shadow: var(--shadow-1);
   }
   /* AI 桥调用正在该标签执行：锁形标识 + 强调色描边（呼吸提示），
      用户此刻别抢着操作，避免人机同时动一张页面 */
   .strip-item.busy {
-    border-color: var(--accent);
+    outline: 1px solid var(--accent);
+    outline-offset: -1px;
     animation: busypulse 1.6s ease-in-out infinite;
   }
   .lock {
@@ -320,28 +321,29 @@
   .new {
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
-    border: 1px dashed var(--line-strong);
+    width: 24px;
+    height: 24px;
+    margin-left: 6px;
+    border: none;
     background: transparent;
-    border-radius: 9px;
+    border-radius: 6px;
     color: var(--muted);
     font-size: var(--font-size-body);
     line-height: 1;
   }
   .new:hover {
-    background: var(--bg-soft);
+    background: var(--line);
     color: var(--fg);
-    border-style: solid;
   }
   .address {
     display: flex;
     align-items: center;
     gap: 8px;
     flex: none;
+    margin: 0 0 6px;
     border: 1px solid var(--line);
     border-radius: 10px;
-    background: var(--bg);
+    background: var(--bg-soft);
     padding: 0 10px;
   }
   .address:focus-within {
@@ -403,6 +405,8 @@
   }
   .content {
     position: relative;
+    border-radius: 10px;
+    overflow: hidden;
     flex: 1;
     min-height: 0;
     border: 1px solid var(--line);
@@ -420,15 +424,6 @@
     gap: 12px;
     color: var(--faint);
     font-size: var(--font-size-section);
-  }
-  .empty button {
-    border: 1px solid var(--line-strong);
-    background: var(--bg-invert);
-    color: var(--fg-invert);
-    border-radius: 10px;
-    padding: 8px 18px;
-    font-size: var(--font-size-section);
-    font-weight: 600;
   }
   .fallback {
     margin: auto;

@@ -71,7 +71,7 @@
   .viewer {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 4px;
     height: 100%;
     min-height: 0;
   }
@@ -84,20 +84,20 @@
   .seg {
     display: flex;
     align-items: center;
-    gap: 2px;
+    gap: 1px;
     width: fit-content;
-    padding: 2px;
+    padding: 1px;
     border: 1px solid var(--line);
-    border-radius: 8px;
+    border-radius: 6px;
     background: var(--bg-soft);
   }
   .seg button {
     border: none;
     background: transparent;
     color: var(--muted);
-    border-radius: 6px;
-    padding: 2px 10px;
-    font-size: var(--font-size-ui);
+    border-radius: 5px;
+    padding: 0 8px;
+    font-size: var(--font-size-small);
     white-space: nowrap;
     cursor: pointer;
     transition:
@@ -118,7 +118,7 @@
     gap: 0;
   }
   .viewer.flush .bar {
-    padding: 4px 8px;
+    padding: 2px 8px;
   }
   .viewer.flush :global(.editor-wrap) {
     border: none;

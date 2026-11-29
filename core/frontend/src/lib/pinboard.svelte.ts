@@ -319,16 +319,6 @@ export function pinRedo(): string {
   return stepFrom(redoSteps, undoSteps)
 }
 
-/* 撤销/重做结果浮条（App 层渲染，全窗口可见） */
-export const pinFeedback = $state({ text: '' })
-let feedbackTimer: ReturnType<typeof setTimeout> | undefined
-
-export function pinFeedbackFlash(text: string): void {
-  pinFeedback.text = text
-  clearTimeout(feedbackTimer)
-  feedbackTimer = setTimeout(() => (pinFeedback.text = ''), 1600)
-}
-
 /* 正在编辑中的便签数（PinRichEditor 挂载 +1 / 卸载 -1）：编辑中的
    Ctrl+Z 归编辑器（原生文本撤销与图片撤销），板级撤销让路 */
 let editDepth = 0

@@ -22,7 +22,6 @@
   let cfg = $state<ModelsConfig | null>(null)
   let loaded = $state(false)
   let saving = $state(false)
-  let message = $state('')
 
   /* 添加/编辑共用同一个弹框与草稿：列表行内不再展开长表单 */
   type ModelForm = { mode: 'add' } | { mode: 'edit'; idx: number }
@@ -59,7 +58,7 @@
       cfg = await api.getModels()
       if (!cfg.main) cfg.main = []
     } catch {
-      message = '模型数据加载失败（后端不可达）'
+      store.showToast('模型数据加载失败（后端不可达）', 'err')
     }
     hourly = await api.getHourlyStats().catch(() => [])
     loaded = true
@@ -262,13 +261,12 @@
   async function save() {
     if (!cfg) return
     saving = true
-    message = ''
     try {
       await api.saveModels(cfg)
       store.invalidateModels() // 输入框的模型切换器缓存失效，下次打开重新拉取
-      message = '已保存，下一轮生效'
+      store.showToast('已保存，下一轮生效')
     } catch (e) {
-      message = `保存失败：${(e as Error).message}（agent 运行中请等本轮结束）`
+      store.showToast(`保存失败：${(e as Error).message}（agent 运行中请等本轮结束）`, 'err')
     } finally {
       saving = false
     }
@@ -379,7 +377,6 @@
   <div class="head">
     <div>
       <h1>模型</h1>
-      <p class="lead">大语言模型驱动 agent 的对话与工具循环；这里点亮的是新会话的默认模型，已有会话在输入框各自切换。变更自动保存。图片/语音/视频生成模型在「多媒体」页单独配置。</p>
     </div>
     <div class="head-right">
       {#if saving}
@@ -394,10 +391,6 @@
       </button>
     </div>
   </div>
-  {#if message}
-    <p class="msg">{message}</p>
-  {/if}
-
   {#if !loaded}
     <p class="lead">加载中…</p>
   {:else if cfg}
@@ -579,11 +572,6 @@
     font-size: var(--font-size-section);
     color: var(--muted);
     margin-top: 4px;
-  }
-  .msg {
-    font-size: var(--font-size-ui);
-    color: var(--muted);
-    margin-top: -20px;
   }
   .head-right {
     flex: none;

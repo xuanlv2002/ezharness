@@ -899,7 +899,7 @@ export const api = {
 
   /* 生成类模型（异步任务：wait_seconds 短等待，未完成持 job.id 轮询；
      贵价：每日配额统一计数，超限 429；model 省略 = 对应类生效条目） */
-  genImage: (prompt: string, opts: { model?: string; negative_prompt?: string; image_size?: string; batch_size?: number; seed?: number; wait_seconds?: number } = {}) =>
+  genImage: (prompt: string, opts: { model?: string; negative_prompt?: string; image_size?: string; image?: string; watermark?: boolean; batch_size?: number; seed?: number; wait_seconds?: number } = {}) =>
     post<GenResult>('/api/media/image/call', { prompt, ...opts }),
 
   genSpeech: (input: string, opts: { model?: string; voice?: string; response_format?: string; speed?: number; wait_seconds?: number } = {}) =>

@@ -28,9 +28,6 @@
   <header class="head">
     <div class="title">
       <h1>多媒体</h1>
-      <p class="lead">
-        图片 / 语音 / 视频生成：配好模型后直接在工作台生成；agent 工具与 OpenAPI 提交的任务也会汇入同一任务流异步执行。
-      </p>
     </div>
     <div class="tabs" role="tablist" aria-label="多媒体分区">
       <button role="tab" aria-selected={tab === 'work'} class:on={tab === 'work'} onclick={() => (tab = 'work')}>工作台</button>
@@ -55,10 +52,13 @@
   .page {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
+    overflow: hidden;
     padding: 40px 48px 60px;
+    display: flex;
+    flex-direction: column;
   }
   .head {
+    flex: none;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -101,6 +101,13 @@
     color: var(--fg);
     font-weight: 600;
     box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  }
+  .pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
   }
   .pane.hidden {
     display: none;

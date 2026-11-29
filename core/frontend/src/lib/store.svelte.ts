@@ -265,7 +265,8 @@ function endReasonText(content: string): string {
   const dur = get('运行时长')
   const hm = get('结束时间').slice(11, 16) // YYYY-MM-DD HH:MM:SS → HH:MM
   const errd = get('错误详情')
-  return `${reason}${errd ? `：${errd}` : ''} · ${iters || '?'} 轮${dur ? ` · ${dur}` : ''}${hm ? ` · ${hm}` : ''}`
+  const usage = get('本轮用量')
+  return `${reason}${errd ? `：${errd}` : ''} · ${iters || '?'} 轮${dur ? ` · ${dur}` : ''}${usage ? ` · 本轮 ${usage}` : ''}${hm ? ` · ${hm}` : ''}`
 }
 
 /* 轮次收尾小图标（按结束原因语义选形，悬浮 title 显示详情） */
@@ -326,8 +327,24 @@ class AppStore {
   lastTool = $state('')
   busy = $state(false)
   archivingRootId = $state('') // 归档进行中的分支（线根 ID，空=无）：锁该分支输入与按钮
-  lastStatus = $state('')
+  /* 全局提示：固定窗口左上角，2.5s 自动消退。复制/保存/失败等瞬时反馈
+     一律走这里，不再插进各页面文档流影响布局 */
+  toastText = $state('')
+  toastKind = $state<'ok' | 'err'>('ok')
+  private toastSeq = 0
+  private toastTimer: ReturnType<typeof setTimeout> | undefined
   tick = $state(0)
+
+  showToast(text: string, kind: 'ok' | 'err' = 'ok') {
+    this.toastSeq++
+    const seq = this.toastSeq
+    this.toastText = text
+    this.toastKind = kind
+    clearTimeout(this.toastTimer)
+    this.toastTimer = setTimeout(() => {
+      if (this.toastSeq === seq) this.toastText = ''
+    }, 2500)
+  }
   /* 分身抽屉：当前打开的分身与待定位的决策卡（通知跳转用） */
   activeForkId = $state('')
   jumpDecision = $state('')
@@ -361,6 +378,8 @@ class AppStore {
   /* 已弹出为独立窗口的工具页：mini 图标/AI 拉开抽屉均改为聚焦窗口 */
   popoutTools = $state<DrawerTool[]>([])
   fileFocus = $state('')
+  /* 待定位的目录（supper_url 文件夹卡点击）：资源页目录树消费后清空 */
+  dirFocus = $state('')
   /* 待打开的内存画板草稿（dataURL，画笔钮/消息 base64 入口；ResourcePane
      消费后清空）——草稿不落盘，保存时才成真身 */
   fileDraftSrc = $state('')
@@ -433,7 +452,7 @@ class AppStore {
 
   /* tab 条实际高度（折行后变高）：对话页两侧悬浮列 top 跟随它避让 */
   tabbarH = $state(0)
-  /* 抽屉展开时主列用户拖拽宽（px；0 = 默认公式 42vw 保底 480），抽屉吃剩余全部 */
+  /* 抽屉展开时主列宽（px；0 = 默认 480，即主列最小宽度），抽屉吃剩余全部 */
   chatWidth = $state(0)
 
   private nuid(): number {
@@ -571,7 +590,6 @@ class AppStore {
     this.forks = {}
     this.activeForkId = ''
     this.busy = false
-    this.lastStatus = ''
     this.pendingUserUid = 0
     this.pendingUserText = ''
     // 分支切换：输出/工具指示与实时水位不跨分支（原分支的 turn_end
@@ -909,7 +927,7 @@ class AppStore {
       this.drawerTool = 'file'
       this.termDrawerOpen = true
     } catch (e) {
-      this.lastStatus = `画板打开失败：${(e as Error).message}`
+      this.showToast(`画板打开失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -928,7 +946,7 @@ class AppStore {
       const blob = await r.blob()
       await this.openImageDraft(new File([blob], name || 'image.png', { type: blob.type || 'image/png' }))
     } catch {
-      this.lastStatus = '图片读取失败，未能打开画板'
+      this.showToast('图片读取失败，未能打开画板', 'err')
     }
   }
 
@@ -990,13 +1008,29 @@ class AppStore {
     this.termDrawerOpen = true
   }
 
+  /* openDirAt 右侧资源抽屉定位到目录（supper_url 文件夹卡点击）：不交给
+     系统资源管理器，目录树展开到该目录。 */
+  openDirAt(raw: string) {
+    const path = splitLineAnchor(raw).path.replace(/[\\/]+$/, '')
+    if (!path) return
+    this.toChatView()
+    if (this.popoutTools.includes('file')) {
+      ;(window as any).ez?.popout?.signal('file', 'dir', path)
+      this.yieldDrawer('file')
+      return
+    }
+    this.dirFocus = path
+    this.drawerTool = 'file'
+    this.termDrawerOpen = true
+  }
+
   /* openBrowserAt 拉开浏览器抽屉页并定位到指定标签（supper_url browser://
      点击）；浏览器是 desktop 资产，web 端提示降级。已弹出则聚焦窗口。 */
   openBrowserAt(id: string) {
     if (!id) return
     const ez = (window as any).ez
     if (!ez?.browser) {
-      this.lastStatus = '浏览器仅桌面端可用'
+      this.showToast('浏览器仅桌面端可用', 'err')
       return
     }
     this.toChatView()
@@ -1015,7 +1049,7 @@ class AppStore {
   async openBrowserUrl(url: string) {
     const ez = (window as any).ez
     if (!ez?.browser) {
-      this.lastStatus = '浏览器仅桌面端可用'
+      this.showToast('浏览器仅桌面端可用', 'err')
       return
     }
     const open = (await getBrowserTabs(ez.browser)).find((t) => getUrlKey(t.url) === getUrlKey(url))
@@ -1126,7 +1160,7 @@ class AppStore {
       if (this.activeId === sid && this.status) this.status.approveMode = r.approveMode
     } catch (e) {
       if (this.activeId === sid && this.status) this.status = { ...this.status, approveMode: prev }
-      this.lastStatus = `审批档位切换失败：${(e as Error).message}`
+      this.showToast(`审批档位切换失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1141,7 +1175,7 @@ class AppStore {
       if (this.activeId === sid && this.status) this.status.reasoningEffort = r.reasoningEffort
     } catch (e) {
       if (this.activeId === sid && this.status) this.status = { ...this.status, reasoningEffort: prev }
-      this.lastStatus = `思考档位切换失败：${(e as Error).message}`
+      this.showToast(`思考档位切换失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1180,7 +1214,7 @@ class AppStore {
         `切换模型到 ${r.model}（${r.modelVision ? '支持视觉' : '不支持视觉'}）`,
       ]
     } catch (err) {
-      this.lastStatus = `模型切换失败：${(err as Error).message}`
+      this.showToast(`模型切换失败：${(err as Error).message}`, 'err')
     }
   }
 
@@ -1193,14 +1227,14 @@ class AppStore {
     if (!this.activeId || (!text.trim() && !attachments.length && !fileRefs.length)) return
     const sid = this.activeId // 发送落定后按发送时的会话落实便签待关联
     if (attachments.some((a) => !a.path)) {
-      this.lastStatus = '附件仍在暂存中，稍候再发送'
+      this.showToast('附件仍在暂存中，稍候再发送', 'err')
       return
     }
     if (this.busy) {
-      this.lastStatus = '正在终止当前轮…'
+      this.showToast('正在终止当前轮…')
       await this.cancel()
       if (!(await this.waitIdle(8000))) {
-        this.lastStatus = '当前轮未能及时终止，请稍后重试'
+        this.showToast('当前轮未能及时终止，请稍后重试', 'err')
         return
       }
     }
@@ -1222,7 +1256,6 @@ class AppStore {
     this.pendingUserUid = firstUid
     this.pendingUserText = text
     this.busy = true
-    this.lastStatus = ''
     try {
       await api.send(sid, text, final, fileRefs)
       void this.refreshBranches() // 首次发言落线索引 + 运行指示
@@ -1231,7 +1264,7 @@ class AppStore {
       void linkPendingNote(sid, branch?.title ?? '', branch?.createdAt ?? Date.now())
     } catch (e) {
       this.busy = false
-      this.lastStatus = `发送失败：${(e as Error).message}`
+      this.showToast(`发送失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1261,7 +1294,7 @@ class AppStore {
   async saveSettings(s: Settings) {
     await api.saveSettings(s)
     this.settings = { ...(this.settings ?? {}), ...s } // 设置页按需提交局部字段，合并而非替换
-    this.lastStatus = '设置已保存（模型与提示即时生效）'
+    this.showToast('设置已保存（模型与提示即时生效）')
     await this.refreshStatus()
   }
 
@@ -1294,7 +1327,7 @@ class AppStore {
       await this.refreshStatus()
       await this.refreshBranches()
     } catch (e) {
-      this.lastStatus = `切换分支失败：${(e as Error).message}`
+      this.showToast(`切换分支失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1310,7 +1343,7 @@ class AppStore {
       await this.refreshStatus()
       await this.refreshBranches()
     } catch (e) {
-      this.lastStatus = `新建分支失败：${(e as Error).message}`
+      this.showToast(`新建分支失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1411,11 +1444,11 @@ class AppStore {
     if (this.archivingRootId) return
     const active = id === this.activeId
     if (active && this.busy) {
-      this.lastStatus = '会话运行中，稍后再归档'
+      this.showToast('会话运行中，稍后再归档', 'err')
       return
     }
     this.archivingRootId = id
-    if (active) this.lastStatus = '正在归档话题…'
+    if (active) this.showToast('正在归档话题…')
     try {
       await api.compactTopic(rootId)
       if (active && this.activeId === id) {
@@ -1423,9 +1456,9 @@ class AppStore {
         await this.refreshStatus()
       }
       await this.refreshBranches()
-      if (active && this.activeId === id) this.lastStatus = ''
+      if (active && this.activeId === id) this.showToast('已归档')
     } catch (e) {
-      if (active && this.activeId === id) this.lastStatus = `归档失败：${(e as Error).message}`
+      if (active && this.activeId === id) this.showToast(`归档失败：${(e as Error).message}`, 'err')
     } finally {
       this.archivingRootId = ''
     }
@@ -1447,7 +1480,7 @@ class AppStore {
         this.tabs = [...this.tabs, { rootId: this.activeId }]
       }
     } catch (e) {
-      this.lastStatus = `分叉失败：${(e as Error).message}`
+      this.showToast(`分叉失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1707,10 +1740,10 @@ class AppStore {
       this.memoryDecisions[n.id] = accept ? 'accept' : 'cancel'
       try {
         const r = await api.decideMemoryPending(n.id, accept)
-        this.lastStatus = r.result
+        this.showToast(r.result)
       } catch (e) {
         delete this.memoryDecisions[n.id]
-        this.lastStatus = `记忆操作处理失败：${(e as Error).message}`
+        this.showToast(`记忆操作处理失败：${(e as Error).message}`, 'err')
       }
       await this.refreshNotices()
       return
@@ -2423,9 +2456,6 @@ class AppStore {
             cached: this.total.cached + (u.CachedTokens || 0),
           }
         }
-        this.lastStatus =
-          `${d.stopReason || 'end'} · ${d.iterations ?? 0} 迭代` +
-          (u ? ` · 本轮 ${u.PromptTokens}→${u.CompletionTokens} tokens（缓存 ${u.CachedTokens}）` : '')
         void this.refreshBranches() // 运行指示熄灭（后台分支靠拉取）
         // 每轮收尾：小图标实时入时间线（悬浮显示详情；持久化正文由后端 endnote 写入历史）
         {
@@ -2455,7 +2485,9 @@ class AppStore {
                 : secs
                   ? ` · ${secs} 秒`
                   : ''
-          const title = `${reason}${errTxt} · ${d.iterations ?? 0} 轮${dur} · ${new Date().toTimeString().slice(0, 5)}`
+          // 轮末用量并入收尾行（超宽截断，悬浮看全文）
+          const usageTxt = u ? ` · 本轮 ${u.PromptTokens}→${u.CompletionTokens} tokens（缓存 ${u.CachedTokens}）` : ''
+          const title = `${reason}${errTxt} · ${d.iterations ?? 0} 轮${dur}${usageTxt} · ${new Date().toTimeString().slice(0, 5)}`
           this.blocks.push({
             kind: 'endtick',
             uid: this.nuid(),

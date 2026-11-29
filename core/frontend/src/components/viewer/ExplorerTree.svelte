@@ -3,7 +3,7 @@
 
   import { onMount, tick } from 'svelte'
   import { api, statusLetter, type TreeEntry } from '../../lib/api'
-  import { explorer, statusOf } from '../../lib/explorerState.svelte'
+  import { explorer, setExplorerOpen, statusOf } from '../../lib/explorerState.svelte'
   import { fileBaseName } from '../../lib/textfile'
   import { termManager } from '../../lib/term'
   import { store } from '../../lib/store.svelte'
@@ -190,6 +190,15 @@
     await restoreExpanded(root)
   })
 
+  /* 外部定位请求（supper_url 文件夹卡点击）：展开目录树并切到该目录 */
+  $effect(() => {
+    const want = store.dirFocus
+    if (!want) return
+    store.dirFocus = ''
+    setExplorerOpen(true)
+    void setRoot(want)
+  })
+
   /* 激活期轮询：根目录 + 已展开目录整体重拉（条目与 git 徽标跟进改盘） */
   $effect(() => {
     if (!active) return
@@ -333,9 +342,9 @@
     const text = kind === 'rel' ? relPath(p) : p.replace(/\\/g, '/')
     try {
       await navigator.clipboard.writeText(text)
-      store.lastStatus = kind === 'rel' ? '已复制相对路径' : '已复制绝对路径'
+      store.showToast(kind === 'rel' ? '已复制相对路径' : '已复制绝对路径')
     } catch {
-      store.lastStatus = '复制失败：剪贴板不可用'
+      store.showToast('复制失败：剪贴板不可用', 'err')
     }
   }
 
@@ -376,7 +385,7 @@
       const t = await termManager.create(fileBaseName(dir) || undefined, dir, 0, 0, dir)
       store.openTermAt(t.id)
     } catch (e) {
-      store.lastStatus = `打开终端失败：${(e as Error).message}`
+      store.showToast(`打开终端失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -703,15 +712,16 @@
     min-height: 0;
     overflow: hidden;
     box-sizing: border-box;
-    border-right: 1px solid var(--line);
-    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-soft);
     transition:
       width 0.24s var(--ease-out),
-      border-right-width 0.24s var(--ease-out);
+      border-width 0.24s var(--ease-out);
   }
   .tree.closed {
     width: 0;
-    border-right-width: 0;
+    border-width: 0;
     pointer-events: none;
   }
   .tree > header,

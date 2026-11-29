@@ -161,7 +161,7 @@
     place-items: center;
     border-radius: 7px;
     background: var(--accent);
-    color: #fff;
+    color: var(--bg);
     font-size: 9px;
     font-weight: 700;
     font-style: normal;

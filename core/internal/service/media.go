@@ -422,7 +422,7 @@ func genHeaders(entry *domain.ModelEntry) map[string]string {
 }
 
 /* postJSON POST JSON 载荷收响应。 */
-func (s *MediaService) postJSON(ctx context.Context, entry *domain.ModelEntry, path string, body any) ([]byte, int, error) {
+func (s *MediaService) postJSON(ctx context.Context, entry *domain.ModelEntry, path string, body any, extra map[string]string) ([]byte, int, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return nil, 0, err
@@ -433,6 +433,9 @@ func (s *MediaService) postJSON(ctx context.Context, entry *domain.ModelEntry, p
 	}
 	req.Header.Set("Content-Type", "application/json")
 	for k, v := range genHeaders(entry) {
+		req.Header.Set(k, v)
+	}
+	for k, v := range extra {
 		req.Header.Set(k, v)
 	}
 	resp, err := s.http.Do(req)
@@ -532,10 +535,12 @@ func (s *MediaService) saveGen(ctx context.Context, prefix, ext, mime string, da
 
 /*
 SubmitImage 提交文生图任务：prompt 必填；size 形如 1024x1024（空=模型
-默认）；batch 1-4（默认 1）；seed 可复现。按张计数；立即返回任务，
-生成在后台执行。
+默认）；batch 1-4（默认 1）；seed 可复现；image 是参考图（http(s) URL、
+data URL 或本机路径，读盘转 data URL）；watermark=false 时向上游传入
+X-Enable-Watermark: 0（仅下游还要继续处理时使用，默认添加显式水印）。
+按张计数；立即返回任务，生成在后台执行。
 */
-func (s *MediaService) SubmitImage(_ context.Context, model, prompt, negative, size string, batch int, seed int64) (*domain.MediaJob, error) {
+func (s *MediaService) SubmitImage(_ context.Context, model, prompt, negative, size, image string, watermark bool, batch int, seed int64) (*domain.MediaJob, error) {
 	prompt = strings.TrimSpace(prompt)
 	if prompt == "" {
 		return nil, errors.New("prompt required")
@@ -559,11 +564,11 @@ func (s *MediaService) SubmitImage(_ context.Context, model, prompt, negative, s
 		Quota: s.QuotaOf(domain.GenImage), Units: batch,
 	}
 	s.addJob(job)
-	go s.runImage(job, *entry, prompt, negative, size, batch, seed)
+	go s.runImage(job, *entry, prompt, negative, size, image, watermark, batch, seed)
 	return job, nil
 }
 
-func (s *MediaService) runImage(job *domain.MediaJob, entry domain.ModelEntry, prompt, negative, size string, batch int, seed int64) {
+func (s *MediaService) runImage(job *domain.MediaJob, entry domain.ModelEntry, prompt, negative, size, image string, watermark bool, batch int, seed int64) {
 	s.setRunning(job.ID)
 	body := map[string]any{"model": entry.Name, "prompt": prompt, "batch_size": batch}
 	if negative = strings.TrimSpace(negative); negative != "" {
@@ -572,12 +577,24 @@ func (s *MediaService) runImage(job *domain.MediaJob, entry domain.ModelEntry, p
 	if size = strings.TrimSpace(size); size != "" {
 		body["image_size"] = size
 	}
+	if image = strings.TrimSpace(image); image != "" {
+		u, rerr := s.frameRef(image)
+		if rerr != nil {
+			s.failJob(job, fmt.Errorf("参考图：%w", rerr))
+			return
+		}
+		body["image"] = u
+	}
 	if seed != 0 {
 		body["seed"] = seed
 	}
+	var extra map[string]string
+	if !watermark {
+		extra = map[string]string{"X-Enable-Watermark": "0"}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), imageTimeout)
 	defer cancel()
-	raw, _, err := s.postJSON(ctx, &entry, "/images/generations", body)
+	raw, _, err := s.postJSON(ctx, &entry, "/images/generations", body, extra)
 	if err != nil {
 		s.failJob(job, fmt.Errorf("图片生成失败：%w", err))
 		return
@@ -751,7 +768,7 @@ func (s *MediaService) runSpeech(job *domain.MediaJob, entry domain.ModelEntry, 
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), speechTimeout)
 	defer cancel()
-	raw, _, err := s.postJSON(ctx, &entry, "/audio/speech", body)
+	raw, _, err := s.postJSON(ctx, &entry, "/audio/speech", body, nil)
 	if err != nil {
 		s.failJob(job, fmt.Errorf("语音合成失败：%w", err))
 		return
@@ -837,7 +854,7 @@ func (s *MediaService) runVideo(job *domain.MediaJob, entry domain.ModelEntry, p
 	}
 
 	sctx, scancel := context.WithTimeout(context.Background(), time.Minute)
-	raw, _, err := s.postJSON(sctx, &entry, "/video/submissions", body)
+	raw, _, err := s.postJSON(sctx, &entry, "/video/submissions", body, nil)
 	scancel()
 	if err != nil {
 		s.failJob(job, fmt.Errorf("视频任务提交失败：%w", err))

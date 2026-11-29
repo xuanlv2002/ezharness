@@ -5,6 +5,7 @@
   import { onMount } from 'svelte'
   import { api, type GenQuotaMap, type MediaConfig, type MediaJob, type ModelEntry } from '../../lib/api'
   import { store } from '../../lib/store.svelte'
+  import { copyPinImage } from '../../lib/pinImage'
 
   let { media = null, onconfigure }: { media?: MediaConfig | null; onconfigure?: () => void } = $props()
 
@@ -26,7 +27,6 @@
     audio: { kind: 'audio', used: 0, limit: 20 },
     video: { kind: 'video', used: 0, limit: 3 },
   })
-  let notice = $state('')
   let submitting = $state(false)
   let offline = $state(false)
   let now = $state(Date.now())
@@ -34,6 +34,12 @@
   /* ── 生成参数（各类型独立保留，切 tab 不丢） ── */
   let prompt = $state('')
   let negative = $state('')
+  let refData = $state('')
+  let refName = $state('')
+  let refUrl = $state('')
+  let refInput = $state<HTMLInputElement>()
+  let viewImg = $state('')
+  let watermark = $state(true)
   let size = $state('1024x1024')
   let batch = $state(1)
   let seed = $state<number | ''>('')
@@ -96,22 +102,21 @@
     const k = kind
     const model = activeOf(k)
     if (!model) {
-      notice = `还没有启用${kindLabel(k)}生成模型，先去「模型与限额」配置。`
+      store.showToast(`还没有启用${kindLabel(k)}生成模型，先去「模型与限额」配置。`, 'err')
       return
     }
     if (k === 'image' && !prompt.trim()) {
-      notice = '请先填写图片描述'
+      store.showToast('请先填写图片描述', 'err')
       return
     }
     if (k === 'audio' && !ttsText.trim()) {
-      notice = '请先填写要合成的文本'
+      store.showToast('请先填写要合成的文本', 'err')
       return
     }
     if (k === 'video' && !vPrompt.trim()) {
-      notice = '请先填写视频描述'
+      store.showToast('请先填写视频描述', 'err')
       return
     }
-    notice = ''
     submitting = true
     try {
       let r
@@ -120,6 +125,8 @@
           model: model.name,
           negative_prompt: negative.trim() || undefined,
           image_size: size,
+          image: refData || refUrl.trim() || undefined,
+          watermark,
           batch_size: Number(batch) || 1,
           seed: Number(seed) || 0,
           wait_seconds: 0,
@@ -145,10 +152,10 @@
       }
       const job = r?.job
       if (job) jobs = [job, ...jobs.filter((j) => j.id !== job.id)]
-      notice = '任务已提交，进度见右侧任务流。'
+      store.showToast('任务已提交，进度见右侧任务流。')
       window.setTimeout(() => void refresh(), 500)
     } catch (e) {
-      notice = `提交失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`提交失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       submitting = false
     }
@@ -173,10 +180,37 @@
   async function copyPath(path: string) {
     try {
       await navigator.clipboard.writeText(path)
-      notice = '路径已复制'
+      store.showToast('路径已复制')
     } catch {
-      notice = path
+      store.showToast(`复制失败，请手动复制：${path}`, 'err')
     }
+  }
+
+  function onRefFile(e: Event) {
+    const el = e.currentTarget as HTMLInputElement
+    const f = el.files?.[0]
+    el.value = ''
+    if (!f) return
+    if (!f.type.startsWith('image/')) {
+      store.showToast('请选择图片文件', 'err')
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      refData = String(reader.result || '')
+      refName = f.name
+    }
+    reader.readAsDataURL(f)
+  }
+
+  function clearRef() {
+    refData = ''
+    refName = ''
+  }
+
+  async function copyImg(path: string) {
+    const r = await copyPinImage(fileUrl(path))
+    store.showToast(r.ok ? '已复制图片' : r.msg, r.ok ? 'ok' : 'err')
   }
 
   function fmtSize(n?: number): string {
@@ -212,7 +246,6 @@
           class:on={kind === k.key}
           onclick={() => {
             kind = k.key
-            notice = ''
           }}>{k.label}</button
         >
       {/each}
@@ -242,6 +275,24 @@
         <label class="field">
           <span>反向提示词（可选）</span>
           <input type="text" bind:value={negative} placeholder="不想要的内容，如 模糊、低质量" />
+        </label>
+        <div class="field">
+          <span>参考图（可选）</span>
+          <div class="refrow">
+            {#if refData}
+              <img class="refthumb" src={refData} alt={refName} />
+              <span class="refname" title={refName}>{refName}</span>
+              <button type="button" class="refbtn" onclick={clearRef}>移除</button>
+            {:else}
+              <input type="text" bind:value={refUrl} placeholder="http URL" />
+              <button type="button" class="refbtn" onclick={() => refInput?.click()}>选择本机图片</button>
+              <input type="file" accept="image/*" hidden bind:this={refInput} onchange={onRefFile} />
+            {/if}
+          </div>
+        </div>
+        <label class="wm">
+          <input type="checkbox" bind:checked={watermark} />
+          <span>添加「AI 生成」显式水印</span>
         </label>
         <div class="row3">
           <label class="field">
@@ -351,7 +402,6 @@
       </button>
     {/if}
 
-    {#if notice}<p class="notice">{notice}</p>{/if}
     <p class="hint">agent 工具与 OpenAPI 提交的生成任务同样会出现在右侧任务流。</p>
   </section>
 
@@ -394,7 +444,9 @@
                 {#each j.files as f (f.path)}
                   <div class="file">
                     {#if j.kind === 'image'}
-                      <img src={fileUrl(f.path)} alt={f.name} loading="lazy" />
+                      <button type="button" class="imgwrap" title="点击放大" onclick={() => (viewImg = fileUrl(f.path))}>
+                        <img src={fileUrl(f.path)} alt={f.name} loading="lazy" />
+                      </button>
                     {:else if j.kind === 'audio'}
                       <audio controls preload="none" src={fileUrl(f.path)}></audio>
                     {:else if j.kind === 'video'}
@@ -403,11 +455,22 @@
                     <div class="frow">
                       <span class="fname" title={f.path}>{f.name}</span>
                       <span class="fsize">{fmtSize(f.size)}</span>
-                    </div>
-                    <div class="factions">
-                      <button onclick={() => openFile(f.path)} title="在资源查看器中打开">资源页</button>
-                      <button onclick={() => insertToChat(f.path)} title="作为文件引用插入对话输入框">插入对话</button>
-                      <button onclick={() => void copyPath(f.path)} title="复制绝对路径">复制路径</button>
+                      <div class="factions">
+                        <button title="在资源查看器中打开" aria-label="在资源查看器中打开" onclick={() => openFile(f.path)}>
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3h7v7M21 3l-9 9M10 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-5" /></svg>
+                        </button>
+                        <button title="插入对话输入框" aria-label="插入对话输入框" onclick={() => insertToChat(f.path)}>
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v12H8l-4 4z" /></svg>
+                        </button>
+                        <button title="复制绝对路径" aria-label="复制绝对路径" onclick={() => void copyPath(f.path)}>
+                          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.5 1.5" /><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7L12 19" /></svg>
+                        </button>
+                        {#if j.kind === 'image'}
+                          <button title="复制图片到剪贴板" aria-label="复制图片到剪贴板" onclick={() => void copyImg(f.path)}>
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><path d="M21 15l-5-5L5 21" /></svg>
+                          </button>
+                        {/if}
+                      </div>
                     </div>
                   </div>
                 {/each}
@@ -420,16 +483,34 @@
   </section>
 </div>
 
+{#if viewImg}
+  <div class="lightbox" role="presentation" onclick={() => (viewImg = '')}>
+    <img src={viewImg} alt="" onclick={(e) => e.stopPropagation()} />
+  </div>
+{/if}
+
+<svelte:window onkeydown={(e) => e.key === 'Escape' && (viewImg = '')} />
+
 <style>
+  /* 两列等高占满页面高度；任务多时只有右侧列表内部滚动，左右卡底边始终齐平 */
   .workbench {
     display: grid;
     grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
     gap: 18px;
-    align-items: start;
+    align-items: stretch;
+    flex: 1;
+    min-height: 0;
+    height: 100%;
   }
   @media (max-width: 1080px) {
     .workbench {
       grid-template-columns: minmax(0, 1fr);
+      height: auto;
+    }
+    .composer,
+    .stream,
+    .joblist {
+      overflow: visible;
     }
   }
   .composer,
@@ -437,12 +518,14 @@
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--card);
+    min-height: 0;
   }
   .composer {
     padding: 16px;
     display: flex;
     flex-direction: column;
     gap: 12px;
+    overflow-y: auto;
   }
   .kindtabs {
     display: flex;
@@ -574,12 +657,6 @@
     opacity: 0.55;
     cursor: default;
   }
-  .notice {
-    margin: 0;
-    font-size: var(--font-size-small);
-    color: var(--muted);
-    line-height: 1.5;
-  }
   .hint {
     margin: 0;
     font-size: var(--font-size-small);
@@ -590,6 +667,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
   .stream-head {
     display: flex;
@@ -655,6 +733,11 @@
     }
   }
   .empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     padding: 48px 20px;
     text-align: center;
     color: var(--faint);
@@ -667,6 +750,9 @@
     font-size: var(--font-size-small);
   }
   .joblist {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
   }
@@ -745,7 +831,7 @@
   .files {
     margin-top: 10px;
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
     gap: 10px;
   }
   .file {
@@ -758,12 +844,90 @@
     flex-direction: column;
     gap: 6px;
   }
+  .imgwrap {
+    display: block;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: zoom-in;
+  }
   .file img {
     width: 100%;
-    max-height: 220px;
+    max-height: 560px;
     object-fit: contain;
     border-radius: 6px;
     background: var(--bg-soft);
+    cursor: zoom-in;
+  }
+  /* 参考图：本机选择或 URL，选后显示缩略图与文件名 */
+  .refrow {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .refrow input[type='text'] {
+    flex: 1;
+    min-width: 0;
+  }
+  .refthumb {
+    width: 30px;
+    height: 30px;
+    flex: none;
+    object-fit: cover;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .refname {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-small);
+    color: var(--muted);
+  }
+  .refbtn {
+    flex: none;
+    border: 1px solid var(--line);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 7px;
+    padding: 4px 9px;
+    font-size: var(--font-size-small);
+    cursor: pointer;
+  }
+  .refbtn:hover {
+    background: var(--hover-bg);
+    color: var(--fg);
+  }
+  .wm {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    font-size: var(--font-size-small);
+    color: var(--muted);
+    cursor: pointer;
+  }
+  .wm input {
+    width: auto;
+    margin: 0;
+    accent-color: var(--fg);
+  }
+  /* 大图查看：点击空白或 Esc 关闭 */
+  .lightbox {
+    position: fixed;
+    inset: 0;
+    z-index: 4000;
+    display: grid;
+    place-items: center;
+    background: rgb(0 0 0 / 72%);
+  }
+  .lightbox img {
+    max-width: 92vw;
+    max-height: 92vh;
+    object-fit: contain;
+    border-radius: 6px;
+    box-shadow: 0 20px 60px rgb(0 0 0 / 45%);
   }
   .file audio,
   .file video {
@@ -782,6 +946,7 @@
     font-size: var(--font-size-small);
   }
   .fname {
+    flex: 1;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -795,19 +960,29 @@
     color: var(--faint);
   }
   .factions {
+    flex: none;
     display: flex;
-    gap: 4px;
-    flex-wrap: wrap;
+    gap: 2px;
   }
   .factions button {
-    border: 1px solid var(--line);
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    border: none;
     background: transparent;
-    color: var(--muted);
-    border-radius: 6px;
-    padding: 2px 7px;
-    font: inherit;
-    font-size: var(--font-size-small);
+    color: var(--faint);
+    border-radius: 5px;
     cursor: pointer;
+  }
+  .factions button:hover {
+    background: var(--hover-bg);
+    color: var(--fg);
+  }
+  .factions svg {
+    width: 13px;
+    height: 13px;
   }
   .factions button:hover {
     color: var(--fg);

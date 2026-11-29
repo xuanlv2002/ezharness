@@ -44,7 +44,6 @@
   let tasks = $state<CallbackTask[]>([])
   let apps = $state<AppEntry[]>([])
   let loaded = $state(false)
-  let toast = $state('')
   let query = $state('')
   let kindFilter = $state<KindFilter>('all')
   let statusFilter = $state<StatusFilter>('all')
@@ -58,7 +57,6 @@
   let saving = $state(false)
   let formError = $state('')
   let delTarget = $state<CallbackTask | null>(null)
-  let toastTimer: ReturnType<typeof setTimeout> | undefined
 
   const detailTask = $derived(detailId ? tasks.find((t) => t.id === detailId) : undefined)
   const selectedApp = $derived(apps.find((a) => a.name === form.appName))
@@ -258,10 +256,8 @@
     }
   }
 
-  function notify(text: string) {
-    toast = text
-    clearTimeout(toastTimer)
-    toastTimer = setTimeout(() => (toast = ''), 2600)
+  function notify(text: string, kind: 'ok' | 'err' = 'ok') {
+    store.showToast(text, kind)
   }
 
   function resetPages() {
@@ -292,7 +288,7 @@
       tasks = callbacks ?? []
       apps = list ?? []
     } catch (e) {
-      if (!silent) notify(`加载失败：${(e as Error).message}`)
+      if (!silent) notify(`加载失败：${(e as Error).message}`, 'err')
     } finally {
       loaded = true
     }
@@ -304,7 +300,6 @@
     const timer = setInterval(() => void load(true), 5000)
     return () => {
       clearInterval(timer)
-      clearTimeout(toastTimer)
     }
   })
 
@@ -488,7 +483,7 @@
       notify(r.callback.enabled ? `已启用「${t.title}」` : `已停用「${t.title}」`)
       await load(true)
     } catch (e) {
-      notify(`操作失败：${(e as Error).message}`)
+      notify(`操作失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -498,7 +493,7 @@
       notify(`已触发「${t.title}」，后台执行中`)
       setTimeout(() => void load(true), 900)
     } catch (e) {
-      notify(`触发失败：${(e as Error).message}`)
+      notify(`触发失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -512,7 +507,7 @@
       notify(`已删除「${t.title}」`)
       await load(true)
     } catch (e) {
-      notify(`删除失败：${(e as Error).message}`)
+      notify(`删除失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -608,7 +603,7 @@
       return
     }
     await store.openSession(root)
-    if (store.activeId !== root) notify('打开会话失败')
+    if (store.activeId !== root) notify('打开会话失败', 'err')
   }
 
   function fmtDateTime(ts?: number): string {
@@ -677,9 +672,6 @@
   <div class="head">
     <div>
       <h1>回调</h1>
-      <p class="lead">
-        ezharness 的定时回调中心：到点向指定会话发消息（运行中先打断，归档/换代后失败）、自动启动快应用并调用 app.quick 声明的端点，或在工作目录执行脚本。
-      </p>
     </div>
     <button class="newbtn" onclick={openCreate}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
@@ -1148,7 +1140,6 @@
   </div>
 {/if}
 
-{#if toast}<div class="toast">{toast}</div>{/if}
 
 <style>
   .page {
@@ -1509,7 +1500,7 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--bg);
     transition: transform var(--dur-fast) var(--ease-out);
   }
   .switch input:checked + .slider {
@@ -1594,11 +1585,6 @@
     font-family: var(--font-mono);
     font-size: var(--font-size-small);
     color: var(--faint);
-  }
-  /* 回调页整体加宽：记录表五列最小 ~730px，管理页 624 阅读列宽下必然
-     裁列。整页统一放宽到 1080，上下区块同宽（避免只有表格宽一截） */
-  .page > * {
-    max-width: min(1080px, 100%);
   }
   .rtable {
     border: 1px solid var(--line);
@@ -2095,11 +2081,11 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .btn.primary:hover {
     background: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .btn.danger {
     background: #c0392b;
@@ -2109,21 +2095,6 @@
   .btn:disabled {
     opacity: 0.5;
   }
-  .toast {
-    position: fixed;
-    right: 28px;
-    bottom: 28px;
-    z-index: 70;
-    max-width: min(420px, 88vw);
-    padding: 9px 14px;
-    border: 1px solid var(--line-strong);
-    border-radius: 9px;
-    background: var(--bg-invert);
-    color: var(--fg-invert);
-    font-size: var(--font-size-ui);
-    box-shadow: 0 8px 26px rgb(0 0 0 / 18%);
-  }
-
   @media (max-width: 980px) {
     .page {
       padding: 24px 18px 48px;

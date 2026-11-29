@@ -1,11 +1,13 @@
 # MCP 设计
 
-MCP 让 agent 接入外部工具服务器。ezharness 除了把 MCP 工具交给模型，也把同一批连接暴露为本机 API——页面、快应用、脚本可以直接调用。
+MCP 让 agent 接入外部工具服务器。ezharness 除了把 MCP 工具交给模型，也把同一批连接暴露成本机 API——页面、快应用、脚本可以直接调用。
 
 <figure>
   <img src="../assets/mcp.png" alt="MCP 服务器详情与工具" loading="lazy">
   <figcaption>一个 server 的连接状态、工具清单与参数说明</figcaption>
 </figure>
+
+能接的东西很多：文件检索、GitHub、Notion、数据库、浏览器自动化，任何说了 MCP 协议的服务器都行。接上之后，agent 在对话里能看到工具清单，快应用和脚本则可以通过 API 直接调。
 
 ## 一、传输与配置
 
@@ -17,7 +19,7 @@ MCP 让 agent 接入外部工具服务器。ezharness 除了把 MCP 工具交给
 | `sse` | Server-Sent Events |
 | `stdio` | 本地子进程，按 `command / args / env` 启动 |
 
-配置文件是数据目录下的 `mcp.json`：
+配置在数据目录的 `mcp.json`：
 
 ```json
 {
@@ -38,21 +40,21 @@ MCP 让 agent 接入外部工具服务器。ezharness 除了把 MCP 工具交给
 ```
 
 - `enabled=false` 的服务器不装配、不连接。
-- `allow` 只约束**模型**能调用哪些工具；直调 API 不受此列表限制。
+- `allow` 只约束**模型**能调用哪些工具；直调 API 不受它限制。
 - `oauth` 用于需要授权的远程服务器，保存 `client_id / client_secret / scopes / metadata_url` 等。
 
 ## 二、连接生命周期
 
-- 保存配置后调用 `SyncMcpServers` 即时热替换，不需要重启 core。
+- 保存配置后即时热替换，不需要重启 core。
 - `mcp` hook 每轮 `OnLoop` 兜底重载，覆盖手改 `mcp.json` 的情况。
 - 删除或禁用服务器会关闭连接。
 - 连接是惰性的：`Connect` 失败会丢弃后重试一次；stdio 握手超时 10 秒即关闭子进程。
 - 没有周期心跳。探活就是一次 `connect` 或 `tool_list`；失败返回 502，模型侧收到结构化错误文本。
 - OAuth 未授权时返回 401 契约，前端据此弹授权。
 
-## 三、模型看到的是一个工具
+## 三、模型侧只有一个工具
 
-不管接了多少个 MCP 服务器，模型侧只有一个 `mcp_router`：
+不管接了多少个服务器，模型能看到的外部入口只有一个 `mcp_router`：
 
 | action | 行为 |
 | --- | --- |
@@ -60,11 +62,11 @@ MCP 让 agent 接入外部工具服务器。ezharness 除了把 MCP 工具交给
 | `tool_list` | 列出某服务器的工具 |
 | `tool_call` | 调用工具 |
 
-这样做的目的是保持工具 schema 恒定：新增服务器不会改变工具签名，也不会让系统提示里的工具表膨胀。
+这样工具 schema 恒定：新增服务器不会改变工具签名，也不会让系统提示里的工具表膨胀。
 
-## 四、对外暴露的 API
+## 四、对外 API
 
-直调 MCP、模型与多媒体生成的能力在 OpenAPI 面 `/api/open/*`：跨源放行，只认 `EzHarnessOpenToken: <openapi 令牌>`，不认会话凭证。令牌怎么取、CORS 细节、路由两面模型见[认证与 OpenAPI](认证与openapi.md)。
+直调 MCP、模型和多媒体生成都在 OpenAPI 面 `/api/open/*`：跨源放行，只认 `EzHarnessOpenToken: <openapi 令牌>`，不认会话凭证。令牌怎么取、CORS 细节、路由两面见[认证与 OpenAPI](认证与openapi.md)。
 
 ### 4.1 直调 MCP 工具
 
@@ -92,7 +94,7 @@ Content-Type: application/json
 
 ### 4.2 其他端点
 
-OpenAPI 面（只认 openapi 令牌，不认会话凭证）：
+OpenAPI 面：
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
@@ -101,7 +103,7 @@ OpenAPI 面（只认 openapi 令牌，不认会话凭证）：
 | GET | `/api/open/mcp/oauth/status` | 查询授权状态 |
 | POST | `/api/open/mcp/oauth/cancel` | 取消授权流程 |
 
-界面里的同名能力走会话面 `/api/mcp/call`、`/api/mcp/oauth/*`，与上面的 OpenAPI 面认证互不相通。
+界面里的同名能力走会话面 `/api/mcp/call`、`/api/mcp/oauth/*`，两边认证互不相通。
 
 会话面（MCP 管理与配置，仅会话凭证）：
 
@@ -127,13 +129,13 @@ POST /api/open/model/call
 | --- | --- | --- |
 | SSE | `GET /api/sessions/:id/events` | 帧格式 `{type, ts, iter, forkId, data}`；首帧 `replay.sync` 并回放，20 秒心跳 |
 | WS | `GET /api/terminal/ws` | 单连接多路复用：上行 `input` / `resize`，下行 `hello` / `data` / `terminals` / `error` |
-| WS | `GET /api/browser/bridge` | desktop 壳连入，转发 `browser_*` 指令 |
+| WS | `GET /api/browser/bridge` | 桌面壳连入，转发 `browser_*` 指令 |
 
 ### 4.5 快应用页面
 
-页面引 `/api/open/sdk.js` 并用 OpenAPI 令牌初始化：`ez.mcp.call` 自动处理 401、弹出授权并重试。纯前端把令牌硬编码进 `ez.config`；带后端的应用由后端实时取令牌，页面只请求自己的后端。带后端的应用在独立端口，属于跨源，需要后端自己返回 CORS 头。
+页面引 `/api/open/sdk.js` 并用 OpenAPI 令牌初始化：`ez.mcp.call` 自动处理 401、弹出授权并重试。纯前端把令牌写进 `ez.config`；带后端的应用由后端实时取令牌，页面只请求自己的后端。后端在独立端口，属于跨源，需要自己返回 CORS 头。
 
-## 五、一个最小调用示例
+## 五、最小调用示例
 
 ```bash
 # 令牌由 agent 用 create_openapi_token 生成后填到这里；core 不注入 env
@@ -146,8 +148,8 @@ curl -s -H "EzHarnessOpenToken: $TOKEN" \
 
 ## 六、设计取舍
 
-- **连接池是全局单例**：所有会话、页面与 API 共用同一批连接，避免同一服务器被重复拉起。
-- **模型看到路由，代码看到工具**：模型侧 schema 恒定，直调 API 则精确到 tool。
+- **连接池是全局单例**：所有会话、页面和 API 共用同一批连接，避免同一个服务器被重复拉起。
+- **模型看到路由，代码看到工具**：模型侧 schema 恒定，直调 API 精确到 tool。
 - **`allow` 只约束模型**：这是审批边界，不是服务器权限边界；用户通过 API 调用时自负其责。
 - **热加载优先于重启**：改配置、启停服务器、换令牌，都不需要重启进程。
 

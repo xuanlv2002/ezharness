@@ -40,6 +40,20 @@ func TestApplyFrameUserEcho(t *testing.T) {
 	}
 }
 
+/* 运行中发新消息：旧轮 turn_end 不清本地回显标记，新轮 loop_start 不再补一条。 */
+func TestInterruptKeepsEcho(t *testing.T) {
+	m := &tuiModel{interrupting: true, streaming: true}
+	m.echoUser = "新指令"
+	m.applyFrame(frame{Type: "turn_end", Data: json.RawMessage(`{"stopReason":"canceled"}`)})
+	if m.echoUser != "新指令" {
+		t.Fatalf("打断旧轮时丢了回显标记：%q", m.echoUser)
+	}
+	m.applyFrame(frame{Type: "loop_start", Data: json.RawMessage(`"新指令"`)})
+	if len(m.lines) != 0 {
+		t.Fatalf("新轮重复回显用户消息：%+v", m.lines)
+	}
+}
+
 /* SSE 错误经帧通道回主循环（不直接改模型字段），并解除"运行中"阻塞。 */
 func TestApplyFrameSseError(t *testing.T) {
 	m := &tuiModel{streaming: true}
