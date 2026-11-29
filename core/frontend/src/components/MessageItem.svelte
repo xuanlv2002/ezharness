@@ -125,6 +125,10 @@
           const t = String(token.text ?? '')
           const b = escHtml(t)
           if (/^https?:\/\//i.test(t)) {
+            /* 指向 svg/gif 的链接直接给内嵌预览（矢量/动画保持原样） */
+            if (/\.(svg|gif)(?:[?#].*)?$/i.test(t)) {
+              return `<span class="supper-url imgurl"><img src="${b}" alt="" loading="lazy"><a href="${b}" data-supper-url="${b}">${b}</a></span>`
+            }
             return `<a class="supper-url" data-supper-url="${b}" href="${b}">${b}</a>`
           }
           /* 终端/快应用/浏览器的 chip 前缀统一用线框 SVG（不用 ▤▶▣ 文本符号） */
@@ -1029,6 +1033,33 @@
     text-decoration: underline;
   }
   /* <$supper_url> 占位 chip：可点击强调块（http 外链 / 终端 / 快应用） */
+  /* 指向 svg/gif 的链接：链接下方给一张内嵌预览图 */
+  .md :global(span.supper-url.imgurl) {
+    display: inline-flex;
+    flex-direction: column;
+    gap: 4px;
+    max-width: 100%;
+    padding: 6px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg);
+    vertical-align: top;
+  }
+  .md :global(span.supper-url.imgurl img) {
+    max-width: 100%;
+    max-height: 300px;
+    object-fit: contain;
+    border-radius: 6px;
+    background: var(--bg-soft);
+  }
+  .md :global(span.supper-url.imgurl a) {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--font-size-small);
+    color: var(--muted);
+  }
   .md :global(a.supper-url),
   .md :global(span.supper-url) {
     display: inline-block;

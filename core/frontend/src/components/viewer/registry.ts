@@ -11,13 +11,15 @@ import MediaViewer from './viewers/MediaViewer.svelte'
 import ExcelViewer from './viewers/ExcelViewer.svelte'
 import DocxViewer from './viewers/DocxViewer.svelte'
 import PptxViewer from './viewers/PptxViewer.svelte'
+import PictureViewer from './viewers/PictureViewer.svelte'
 
-export type ResourceKind = 'image' | 'markdown' | 'html' | 'pdf' | 'text' | 'media' | 'excel' | 'word' | 'ppt' | 'fallback'
+export type ResourceKind = 'image' | 'picture' | 'markdown' | 'html' | 'pdf' | 'text' | 'media' | 'excel' | 'word' | 'ppt' | 'fallback'
 
 /* VIEWERS 统一 props({tab, active})的即挂组件表:二进制类资源(浏览器内
 渲染、无可编辑状态)新增类型只加 kindOf 判定+此处一项,ResourcePane 不动。
 文本系(单编辑器重绑)与图片(per-tab 画布保活)走 ResourcePane 专属路径。 */
 export const VIEWERS: Partial<Record<ResourceKind, Component>> = {
+  picture: PictureViewer,
   pdf: PdfViewer,
   media: MediaViewer,
   excel: ExcelViewer,
@@ -26,14 +28,16 @@ export const VIEWERS: Partial<Record<ResourceKind, Component>> = {
   fallback: FallbackViewer,
 }
 
-/* kindOf 按路径判定资源种类：image 优先（svg 归图片——画板可加载
-光栅化）；markdown/html/pdf/excel/word/ppt/媒体 是专属查看器；
-其余文本白名单归 text；都不命中走 fallback 提示。 */
+/* kindOf 按路径判定资源种类：位图（png/jpg…）进画板；svg/gif/webp
+是只读预览（矢量缩放与动画不能被画板光栅化）；markdown/html/pdf/
+excel/word/ppt/媒体 是专属查看器；其余文本白名单归 text；都不命中
+走 fallback 提示。 */
 export function kindOf(path: string): ResourceKind {
   const base = fileBaseName(path).toLowerCase()
   const i = base.lastIndexOf('.')
   const ext = i > 0 ? base.slice(i + 1) : ''
-  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'svg', 'ico'].includes(ext)) return 'image'
+  if (['png', 'jpg', 'jpeg', 'bmp', 'ico'].includes(ext)) return 'image'
+  if (['svg', 'gif', 'webp'].includes(ext)) return 'picture'
   if (ext === 'md' || ext === 'markdown') return 'markdown'
   if (ext === 'html' || ext === 'htm') return 'html'
   if (ext === 'pdf') return 'pdf'

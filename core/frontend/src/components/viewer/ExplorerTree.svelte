@@ -712,15 +712,16 @@
     min-height: 0;
     overflow: hidden;
     box-sizing: border-box;
-    border-right: 1px solid var(--line);
-    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-soft);
     transition:
       width 0.24s var(--ease-out),
-      border-right-width 0.24s var(--ease-out);
+      border-width 0.24s var(--ease-out);
   }
   .tree.closed {
     width: 0;
-    border-right-width: 0;
+    border-width: 0;
     pointer-events: none;
   }
   .tree > header,

@@ -385,8 +385,7 @@
     {/each}
     {#if !sessions.length}
       <div class="empty">
-        <p>还没有终端</p>
-        <button onclick={() => void createOne()}>新建一个终端</button>
+        <p>还没有终端，点上方 + 新建</p>
       </div>
     {/if}
   </div>
@@ -410,39 +409,40 @@
     flex-direction: column;
     height: 100%;
     min-height: 0;
-    gap: 10px;
   }
+  /* 标签条：相邻矩形标签，无圆角与间距；活跃项点亮顶边 */
   .strip {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-wrap: wrap;
     flex: none;
+    padding: 0 0 6px;
   }
   .strip-item {
     display: flex;
     align-items: center;
     gap: 6px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    border-radius: 9px;
-    padding: 4px 6px 4px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    padding: 4px 10px;
     font-size: var(--font-size-ui);
     color: var(--muted);
     transition:
       background var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out);
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .strip-item:hover {
-    background: var(--bg-soft);
+    background: var(--hover-bg);
     color: var(--fg);
   }
   .strip-item.active {
-    border-color: var(--accent-soft, var(--accent));
     background: var(--bg-soft);
     color: var(--fg);
     font-weight: 600;
+    box-shadow: var(--shadow-1);
   }
   /* 分组标签：后端组在工作终端之后，弱化存在但一眼可分 */
   .grouplab {
@@ -497,19 +497,19 @@
   .new {
     display: grid;
     place-items: center;
-    width: 26px;
-    height: 26px;
-    border: 1px dashed var(--line-strong);
+    width: 24px;
+    height: 24px;
+    margin-left: 6px;
+    border: none;
     background: transparent;
-    border-radius: 9px;
+    border-radius: 6px;
     color: var(--muted);
     font-size: var(--font-size-body);
     line-height: 1;
   }
   .new:hover {
-    background: var(--bg-soft);
+    background: var(--line);
     color: var(--fg);
-    border-style: solid;
   }
   .conn {
     margin-left: auto;
@@ -524,15 +524,14 @@
     position: relative;
     flex: 1;
     min-height: 0;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--bg);
     overflow: hidden;
-    padding: 6px 8px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    background: var(--bg-soft);
   }
   .holder {
     position: absolute;
-    inset: 6px 8px;
+    inset: 0;
   }
   .holder.hidden {
     display: none;
@@ -547,15 +546,6 @@
     gap: 12px;
     color: var(--faint);
     font-size: var(--font-size-section);
-  }
-  .empty button {
-    border: 1px solid var(--line-strong);
-    background: var(--bg-invert);
-    color: var(--fg-invert);
-    border-radius: 10px;
-    padding: 8px 18px;
-    font-size: var(--font-size-section);
-    font-weight: 600;
   }
   /* 停止后端确认弹框：遮罩 + 居中卡片，两个动作键，无多余分割线 */
   .mask {

@@ -738,7 +738,8 @@
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr) auto;
     gap: 0;
-    row-gap: 8px;
+    column-gap: 6px;
+    row-gap: 6px;
     height: 100%;
     min-height: 0;
   }
@@ -746,6 +747,7 @@
      这里是显式开关之一，与面板头部 X 等价） */
   .exptoggle {
     flex: none;
+    margin-right: 2px;
     display: grid;
     place-items: center;
     width: 26px;
@@ -848,12 +850,7 @@
   }
   /* 树展开时 tab 条成栏、内容是一块整面（去圆角贴齐树缘与 tab 条） */
   .file-pane.treeopen > .strip {
-    padding: 6px 8px;
-    border-bottom-color: var(--line);
-  }
-  .file-pane.treeopen > .body > :global(*) {
-    border-radius: 0;
-    border: none;
+    padding: 0 0 6px;
   }
   .img-slot {
     display: flex;
@@ -867,9 +864,10 @@
   .strip {
     display: flex;
     align-items: center;
-    gap: 6px;
+    gap: 4px;
     flex-wrap: wrap;
     flex: none;
+    padding: 0 0 6px;
     /* padding / 分隔线与目录栏收放同步过渡，展开时竖直方向不跳 */
     padding: 0;
     border-bottom: 1px solid transparent;
@@ -881,26 +879,26 @@
     display: flex;
     align-items: center;
     gap: 6px;
-    border: 1px solid var(--line);
-    background: var(--bg);
-    border-radius: 9px;
-    padding: 4px 6px 4px 10px;
+    border: none;
+    border-radius: 8px;
+    background: transparent;
+    padding: 4px 10px;
     font-size: var(--font-size-ui);
     color: var(--muted);
     transition:
       background var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out);
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .strip-item:hover {
-    background: var(--bg-soft);
+    background: var(--hover-bg);
     color: var(--fg);
   }
   .strip-item.active {
-    border-color: var(--accent-soft, var(--accent));
     background: var(--bg-soft);
     color: var(--fg);
     font-weight: 600;
+    box-shadow: var(--shadow-1);
   }
   .kind {
     flex: none;
