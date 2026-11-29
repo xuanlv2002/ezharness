@@ -233,8 +233,15 @@ func cmdTUI(server string) {
 	if err != nil {
 		fatalf("获取会话失败: %v", err)
 	}
-	if len(b.Branches) == 0 {
-		// 空话题（全新安装）：自助开一条分支，不必先去 web/桌面端
+	/* 启动即新会话：活动分支已经有消息就另开一条空分支；已是空分支或
+	   正在跑轮（打开 tui 多半是为了看它）则沿用。 */
+	var active branch
+	for _, br := range b.Branches {
+		if br.ID == b.SessionID {
+			active = br
+		}
+	}
+	if len(b.Branches) == 0 || (active.Msgs > 0 && !active.Running) {
 		if _, err := cl.newBranch(); err != nil {
 			fatalf("新建分支失败: %v", err)
 		}
@@ -267,8 +274,8 @@ func cmdTUI(server string) {
 
 	/* 进入前净屏（含滚动区）：部分终端切备用屏不擦已滚出的旧内容 */
 	fmt.Print("\x1b[2J\x1b[3J\x1b[H")
-	/* 不开鼠标捕获：拖选/复制交给终端自己；翻历史用 PgUp/PgDn */
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(out))
+	/* 捕获鼠标只为滚轮翻历史；拖选复制用终端自带的 Shift+拖选 */
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(out))
 	final, err := p.Run()
 	if mm, ok := final.(*tuiModel); ok && mm.stopSse != nil {
 		mm.stopSse()
@@ -478,11 +485,12 @@ func (m *tuiModel) applyFrame(f frame) {
 		var d turnEndData
 		_ = json.Unmarshal(f.Data, &d)
 		if m.interrupting {
-			// 用户主动发新消息打断了上一轮：旧轮的 context canceled 不是错误
+			// 用户主动发新消息打断了上一轮：旧轮的 context canceled 不是错误。
+			// echoUser 保留给紧随其后的新轮 loop_start，否则本地已回显的那条
+			// 用户消息会被再补一遍。
 			m.interrupting = false
 			m.stopping = false
 			m.resetTurn()
-			m.echoUser = ""
 			m.streaming = true // 新消息已在路上，等它的 loop_start
 			return
 		}
@@ -999,7 +1007,7 @@ func (m *tuiModel) runCommand(cmd string) tea.Cmd {
 			line{kind: "info", text: "审批/提问/计划/授权：↑↓ 选择 · Enter 确认；审批输入文字后 Enter 为拒绝理由"},
 			line{kind: "info", text: "粘贴/拖入文件路径变成 [IMAGE]/[FILE] 附件；空输入退格删除最后一个"},
 			line{kind: "info", text: "Enter 发送 · 行尾 \\ + Enter 换行 · 粘贴多行按文本插入"},
-			line{kind: "info", text: "Ctrl+C/Esc 停止当前轮 · Shift+Tab 切思考强度 · PgUp/PgDn 翻历史 · 拖选即复制"},
+			line{kind: "info", text: "Ctrl+C/Esc 停止当前轮 · Shift+Tab 切审批档 · 滚轮/PgUp/PgDn 翻历史 · Shift+拖选复制"},
 		)
 	case "session":
 		m.openSessionPicker()
@@ -1048,19 +1056,21 @@ func (m *tuiModel) openSessionPicker() {
 	m.picker = p
 }
 
+/* approveLevels 审批档位（Shift+Tab 循环与 /permissions 共用）。 */
+var approveLevels = []pickItem{
+	{id: "", label: "跟随安全配置"},
+	{id: "off", label: "无审批（全部放行）"},
+	{id: "strict", label: "全审批（逐个确认）"},
+}
+
 func (m *tuiModel) openPermissionsPicker() {
 	cur := ""
 	if st, err := m.cl.status(); err == nil {
 		m.status = st
 		cur = st.ApproveMode
 	}
-	modes := []pickItem{
-		{id: "", label: "跟随安全配置"},
-		{id: "off", label: "无审批（全部放行）"},
-		{id: "strict", label: "全审批（逐个确认）"},
-	}
 	p := &picker{kind: "permissions", title: "/permissions · 审批档"}
-	for i, it := range modes {
+	for i, it := range approveLevels {
 		if it.id == cur {
 			p.sel = i
 		}
@@ -1127,29 +1137,29 @@ func (m *tuiModel) openThinkingPicker() {
 	m.picker = p
 }
 
-/* cycleEffort Shift+Tab 快速切档：按 effortLevels 顺序循环。 */
-func (m *tuiModel) cycleEffort() {
+/* cycleApprove Shift+Tab 快速切档：按 approveLevels 顺序循环。 */
+func (m *tuiModel) cycleApprove() {
 	cur := ""
 	if m.status != nil {
-		cur = m.status.ReasoningEffort
+		cur = m.status.ApproveMode
 	}
 	idx := 0
-	for i, it := range effortLevels {
+	for i, it := range approveLevels {
 		if it.id == cur {
 			idx = i
 			break
 		}
 	}
-	next := effortLevels[(idx+1)%len(effortLevels)]
-	out, err := m.cl.setPrefs(m.rootID, map[string]any{"reasoningEffort": next.id})
+	next := approveLevels[(idx+1)%len(approveLevels)]
+	out, err := m.cl.setPrefs(m.rootID, map[string]any{"approveMode": next.id})
 	if err != nil {
-		m.lines = append(m.lines, line{kind: "err", text: "思考强度切换失败: " + err.Error()})
+		m.lines = append(m.lines, line{kind: "err", text: "审批档切换失败: " + err.Error()})
 		return
 	}
 	if m.status == nil {
 		m.status = &statusView{}
 	}
-	m.status.ReasoningEffort = out.ReasoningEffort
+	m.status.ApproveMode = out.ApproveMode
 }
 
 /* applyPick 执行选择列表的当前项；切分支后顺带刷新状态栏。 */
@@ -1288,6 +1298,19 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.st
 		}
 		return m, nil
+	case tea.MouseMsg:
+		/* 鼠标捕获只为滚轮翻历史；点击/拖选不在这里处理 */
+		if msg.Action == tea.MouseActionPress {
+			switch msg.Button {
+			case tea.MouseButtonWheelUp:
+				m.scrollChat(3)
+				return m, nil
+			case tea.MouseButtonWheelDown:
+				m.scrollChat(-3)
+				return m, nil
+			}
+		}
+		return m, nil
 	case tea.KeyMsg:
 		now := time.Now()
 		if msg.Paste || len(msg.Runes) > 1 {
@@ -1328,7 +1351,7 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Type == tea.KeyShiftTab && len(m.pending) == 0 && len(m.suggestions()) == 0 {
-			m.cycleEffort()
+			m.cycleApprove()
 			return m, nil
 		}
 		switch msg.Type {

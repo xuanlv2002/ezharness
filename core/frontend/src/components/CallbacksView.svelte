@@ -1595,11 +1595,6 @@
     font-size: var(--font-size-small);
     color: var(--faint);
   }
-  /* 回调页整体加宽：记录表五列最小 ~730px，管理页 624 阅读列宽下必然
-     裁列。整页统一放宽到 1080，上下区块同宽（避免只有表格宽一截） */
-  .page > * {
-    max-width: min(1080px, 100%);
-  }
   .rtable {
     border: 1px solid var(--line);
     border-radius: 11px;

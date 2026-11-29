@@ -55,10 +55,13 @@
   .page {
     flex: 1;
     min-height: 0;
-    overflow-y: auto;
+    overflow: hidden;
     padding: 40px 48px 60px;
+    display: flex;
+    flex-direction: column;
   }
   .head {
+    flex: none;
     display: flex;
     align-items: flex-start;
     justify-content: space-between;
@@ -101,6 +104,13 @@
     color: var(--fg);
     font-weight: 600;
     box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+  }
+  .pane {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow-y: auto;
   }
   .pane.hidden {
     display: none;

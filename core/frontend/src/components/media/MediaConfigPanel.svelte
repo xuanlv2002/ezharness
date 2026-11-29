@@ -345,7 +345,6 @@
     display: flex;
     flex-direction: column;
     gap: 0;
-    max-width: 980px;
   }
   .cfg-head {
     display: flex;

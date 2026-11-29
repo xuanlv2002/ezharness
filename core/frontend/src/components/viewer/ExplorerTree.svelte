@@ -3,7 +3,7 @@
 
   import { onMount, tick } from 'svelte'
   import { api, statusLetter, type TreeEntry } from '../../lib/api'
-  import { explorer, statusOf } from '../../lib/explorerState.svelte'
+  import { explorer, setExplorerOpen, statusOf } from '../../lib/explorerState.svelte'
   import { fileBaseName } from '../../lib/textfile'
   import { termManager } from '../../lib/term'
   import { store } from '../../lib/store.svelte'
@@ -188,6 +188,15 @@
     if (!root) root = (await load(workdir)) ?? workdir
     explorer.dir = root
     await restoreExpanded(root)
+  })
+
+  /* 外部定位请求（supper_url 文件夹卡点击）：展开目录树并切到该目录 */
+  $effect(() => {
+    const want = store.dirFocus
+    if (!want) return
+    store.dirFocus = ''
+    setExplorerOpen(true)
+    void setRoot(want)
   })
 
   /* 激活期轮询：根目录 + 已展开目录整体重拉（条目与 git 徽标跟进改盘） */

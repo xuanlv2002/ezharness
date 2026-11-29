@@ -421,15 +421,25 @@
 </div>
 
 <style>
+  /* 两列等高占满页面高度；任务多时只有右侧列表内部滚动，左右卡底边始终齐平 */
   .workbench {
     display: grid;
     grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
     gap: 18px;
-    align-items: start;
+    align-items: stretch;
+    flex: 1;
+    min-height: 0;
+    height: 100%;
   }
   @media (max-width: 1080px) {
     .workbench {
       grid-template-columns: minmax(0, 1fr);
+      height: auto;
+    }
+    .composer,
+    .stream,
+    .joblist {
+      overflow: visible;
     }
   }
   .composer,
@@ -437,12 +447,14 @@
     border: 1px solid var(--line);
     border-radius: 14px;
     background: var(--card);
+    min-height: 0;
   }
   .composer {
     padding: 16px;
     display: flex;
     flex-direction: column;
     gap: 12px;
+    overflow-y: auto;
   }
   .kindtabs {
     display: flex;
@@ -590,6 +602,7 @@
     min-width: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
   }
   .stream-head {
     display: flex;
@@ -655,6 +668,11 @@
     }
   }
   .empty {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
     padding: 48px 20px;
     text-align: center;
     color: var(--faint);
@@ -667,6 +685,9 @@
     font-size: var(--font-size-small);
   }
   .joblist {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
     display: flex;
     flex-direction: column;
   }

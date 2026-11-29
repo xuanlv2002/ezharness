@@ -360,11 +360,14 @@ func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fu
 		images, shotNote = imgs, n
 	} else {
 		/* timeoutMs 透传:desktop 先等加载收尾(默认 10000ms)再截,消除
-		"返回即截图"撞首帧未合成的竞态;桥上限 = 等待 + 截图余量 */
-		timeout := bridgeOpTimeout
-		if timeoutMs > 0 {
-			timeout = time.Duration(timeoutMs+20000) * time.Millisecond
+		"返回即截图"撞首帧未合成的竞态;桥上限必须大于 desktop 内部的
+		等待 + 首帧护栏 + 兜底截图,否则桌面端还没收口就被 core 判 30s
+		超时,报错只剩一句没信息量的"操作超时" */
+		waitMs := timeoutMs
+		if waitMs <= 0 {
+			waitMs = 10000
 		}
+		timeout := time.Duration(waitMs+30000) * time.Millisecond
 		reply, err := s.call(ctx, "screenshot", map[string]any{
 			"tabId": tabID, "fullPage": fullPage, "selector": selector, "timeoutMs": timeoutMs,
 		}, timeout)

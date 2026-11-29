@@ -80,7 +80,9 @@
      播放器自己的点击不触发（onBodyClick 跳过 audio/video）。 */
   function fileChip(raw: string): string {
     const { path: p, line, endLine } = splitLineAnchor(raw)
-    const name = escHtml(fileBaseName(p))
+    /* 目录路径常带尾斜杠，fileBaseName 取不到名字——先去掉再取 */
+    const clean = p.replace(/[\\/]+$/, '')
+    const name = escHtml(fileBaseName(clean) || clean || p)
     const url = `/api/workspace/file?path=${encodeURIComponent(p)}`
     const attrs = (extra = '') =>
       `class="supper-url act fcard${extra}" data-supper-kind="file" data-supper-id="${escHtml(raw)}" role="button" tabindex="0" title="${escHtml(raw)}"`
@@ -91,6 +93,9 @@
       `<svg class="fico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${body}</svg>`
     const frow = (body: string, label: string) =>
       `<span class="frow">${icon(body)}<span class="fname">${name}</span><span class="fmeta">${label}</span></span>`
+    if (p !== clean) {
+      return `<span ${attrs(' doc dir')} data-ftype="dir"><span class="ftile">${icon(ICON_FOLDER)}</span><span class="fcol"><span class="fname">${name}</span><span class="fmeta">文件夹</span></span></span>`
+    }
     if (AUDIO_RE.test(p)) {
       return `<span ${attrs(' media')} data-ftype="audio">${frow(ICON_MUSIC, '音频')}<audio controls preload="metadata" src="${url}"></audio></span>`
     }
@@ -170,9 +175,10 @@
          钉住菜单才在主窗口内嵌展示 */
       openAppWindow(id).catch((err: unknown) => (store.lastStatus = `打开快应用失败：${(err as Error).message}`))
     } else if (kind === 'file') {
-      /* 资源页按类型路由（registry）：文本进编辑器、图片进画板、
-      html/pdf 有专属查看器、其余占位提示 */
-      store.openFileAt(id)
+      /* 文件夹优先在右侧资源抽屉定位；文件按类型路由（registry）：文本
+         进编辑器、图片进画板、html/pdf 有专属查看器、其余占位提示 */
+      if (el.dataset.ftype === 'dir') store.openDirAt(id)
+      else store.openFileAt(id)
     }
   }
 
@@ -302,6 +308,7 @@
         /* 路径上看不出目录（没有扩展名约定），meta 回了才换成文件夹卡 */
         if (m.dir) {
           card.classList.add('dir')
+          card.dataset.ftype = 'dir'
           const tile = card.querySelector<HTMLElement>('.ftile')
           if (tile) {
             tile.innerHTML = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON_FOLDER}</svg>`
@@ -1053,7 +1060,7 @@
     font-size: inherit;
     line-height: 1.4;
     white-space: normal;
-    vertical-align: top;
+    vertical-align: middle;
     max-width: 100%;
     overflow: hidden;
     text-overflow: clip;

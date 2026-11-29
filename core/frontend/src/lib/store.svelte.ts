@@ -361,6 +361,8 @@ class AppStore {
   /* 已弹出为独立窗口的工具页：mini 图标/AI 拉开抽屉均改为聚焦窗口 */
   popoutTools = $state<DrawerTool[]>([])
   fileFocus = $state('')
+  /* 待定位的目录（supper_url 文件夹卡点击）：资源页目录树消费后清空 */
+  dirFocus = $state('')
   /* 待打开的内存画板草稿（dataURL，画笔钮/消息 base64 入口；ResourcePane
      消费后清空）——草稿不落盘，保存时才成真身 */
   fileDraftSrc = $state('')
@@ -986,6 +988,22 @@ class AppStore {
       return
     }
     this.fileFocus = raw
+    this.drawerTool = 'file'
+    this.termDrawerOpen = true
+  }
+
+  /* openDirAt 右侧资源抽屉定位到目录（supper_url 文件夹卡点击）：不交给
+     系统资源管理器，目录树展开到该目录。 */
+  openDirAt(raw: string) {
+    const path = splitLineAnchor(raw).path.replace(/[\\/]+$/, '')
+    if (!path) return
+    this.toChatView()
+    if (this.popoutTools.includes('file')) {
+      ;(window as any).ez?.popout?.signal('file', 'dir', path)
+      this.yieldDrawer('file')
+      return
+    }
+    this.dirFocus = path
     this.drawerTool = 'file'
     this.termDrawerOpen = true
   }

@@ -689,6 +689,30 @@ function autoLaunchState() {
   return { supported: autoLaunchSupported(), enabled: autoLaunchSupported() && enabled }
 }
 
+/*
+win 登录项显式写当前 exe：2.0 之前桌面端叫 ezharness.exe，升级后这个文件名
+变成 CLI（无参启动即 TUI），老登录项会拉起错程序。启动时按当前 exe 重写
+已启用的项；另外扫一遍登录项清单，把指向 ezharness.exe 的旧项迁到桌面端
+（旧项路径与当前 exe 不同时 getLoginItemSettings().openAtLogin 可能为 false，
+只看开关会漏掉它）。
+*/
+function repairAutoLaunch() {
+  if (!app.isPackaged || process.platform !== 'win32') return
+  const settings = app.getLoginItemSettings()
+  if (settings.openAtLogin) {
+    app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] })
+    return
+  }
+  const stale = (settings.launchItems ?? []).find((it) => {
+    const name = String(it.name || '').toLowerCase()
+    const exe = path.basename(String(it.path || '')).toLowerCase()
+    return it.scope === 'user' && exe === 'ezharness.exe' && name.includes('ezharness')
+  })
+  if (!stale) return
+  app.setLoginItemSettings({ openAtLogin: false, name: stale.name, path: stale.path, args: stale.args })
+  app.setLoginItemSettings({ openAtLogin: true, path: process.execPath, args: [] })
+}
+
 /* registerIpc 窗口控制与桌面能力 */
 function registerIpc() {
   ipcMain.on('ez:minimize', () => mainWindow?.minimize())
@@ -734,8 +758,13 @@ function registerIpc() {
   ipcMain.handle('ez:get-autolaunch', () => autoLaunchState())
   ipcMain.handle('ez:set-autolaunch', (_e, on) => {
     if (!autoLaunchSupported()) return autoLaunchState()
-    if (app.isPackaged) app.setLoginItemSettings({ openAtLogin: !!on })
-    else devAutoLaunch = !!on
+    if (app.isPackaged) {
+      if (process.platform === 'win32') {
+        app.setLoginItemSettings({ openAtLogin: !!on, path: process.execPath, args: [] })
+      } else {
+        app.setLoginItemSettings({ openAtLogin: !!on })
+      }
+    } else devAutoLaunch = !!on
     return autoLaunchState()
   })
   /* 打开文件夹：是目录就在资源管理器直接打开,返回是否已处理 */
@@ -969,6 +998,7 @@ app.whenReady().then(async () => {
   if (!hasLock) return
   installAppMenu()
   migrateLegacyRoot()
+  repairAutoLaunch()
   loadSessionToken()
   await ensureCore()
   desktopStarted = true

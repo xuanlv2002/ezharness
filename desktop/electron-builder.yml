@@ -43,6 +43,9 @@ mac:
   identity: "-"
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+# 与 win/linux 安装包同名式：默认名是 ezharness-<版本>.dmg，缺 desktop
+dmg:
+  artifactName: ezharness-desktop-v${version}.dmg
 linux:
   target:
     - AppImage
