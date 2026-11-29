@@ -130,15 +130,15 @@
     const t = text.trim()
     if (!t && !attachments.length && !fileRefs.length) return
     if (store.archivingRootId === store.activeId) {
-      store.lastStatus = '正在归档当前话题，完成后即可继续对话（可先切换分支）'
+      store.showToast('正在归档当前话题，完成后即可继续对话（可先切换分支）', 'err')
       return
     }
     if (attachments.some((a) => !a.path)) {
-      store.lastStatus = '附件仍在暂存中，稍候再发送'
+      store.showToast('附件仍在暂存中，稍候再发送', 'err')
       return
     }
     if (attachments.length > MAX_FILES) {
-      store.lastStatus = `附件最多 ${MAX_FILES} 个，多余的未发送`
+      store.showToast(`附件最多 ${MAX_FILES} 个，多余的未发送`, 'err')
     }
     const sendAttachments = attachments.slice(0, MAX_FILES)
     const sendFileRefs = fileRefs.slice(0, MAX_FILES)
@@ -241,8 +241,6 @@
       </svg>
       正在归档话题…（完成后即可继续；期间可切换或新建分支）
     </div>
-  {:else if store.lastStatus}
-    <div class="status">{store.lastStatus}</div>
   {/if}
   <PlanPanel />
   {#if attachments.length || fileRefs.length}

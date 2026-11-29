@@ -16,7 +16,7 @@ type fakeMedia struct {
 	jobs []domain.MediaJob
 }
 
-func (f fakeMedia) SubmitImage(context.Context, string, string, string, string, int, int64) (*domain.MediaJob, error) {
+func (f fakeMedia) SubmitImage(context.Context, string, string, string, string, string, bool, int, int64) (*domain.MediaJob, error) {
 	panic("submit image should not be called without capability")
 }
 func (f fakeMedia) SubmitSpeech(context.Context, string, string, string, string, float64) (*domain.MediaJob, error) {

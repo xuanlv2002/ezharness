@@ -24,7 +24,7 @@ system 的 `<media>` 段列出三类能力及当前生效模型：
 
 | action | 必填 | 可选 | 说明 |
 | --- | --- | --- | --- |
-| `image` | `prompt` | `negative_prompt`、`image_size`（如 `1024x1024`）、`batch_size`（1-4，默认 1）、`seed` | 文生图，按张计费 |
+| `image` | `prompt` | `negative_prompt`、`image_size`（如 `1024x1024`）、`image`（参考图：本机路径或 http URL）、`watermark`（默认 true；仅下游继续处理时传 false）、`batch_size`（1-4，默认 1）、`seed` | 文生图，按张计费 |
 | `audio` | `input`（≤5000 字符） | `voice`（alex/benjamin/charles/david/anna/bella/claire/diana，默认 alex）、`format`（mp3/wav/opus/pcm）、`speed`（0.25-4） | 语音合成，按输入计费 |
 | `video` | `prompt`（镜头脚本，≤200 词） | `duration`（5-15 秒，默认 5）、`resolution`（480p/768p）、`ratio`（16:9/9:16/1:1）、`first_frame`、`last_frame`（本机路径或 http URL） | 文生视频，最贵 |
 | `status` | — | `id`（省略=最近任务） | 查询任务/产物 |
@@ -45,7 +45,7 @@ system 的 `<media>` 段列出三类能力及当前生效模型：
 
 | 端点 | 载荷 | 返回 |
 | --- | --- | --- |
-| `POST /api/open/image/call` | `{prompt, model?, negative_prompt?, image_size?, batch_size?, seed?, wait_seconds?}` | `{ok, job}` |
+| `POST /api/open/image/call` | `{prompt, model?, negative_prompt?, image_size?, image?, watermark?, batch_size?, seed?, wait_seconds?}` | `{ok, job}` |
 | `POST /api/open/audio/call` | `{input, model?, voice?, response_format?, speed?, wait_seconds?}` | `{ok, job}` |
 | `POST /api/open/video/call` | `{prompt, model?, duration?, resolution?, ratio?, first_frame?, last_frame?, wait_seconds?}` | `{ok, job}` |
 | `GET /api/open/media/jobs?limit=` | — | `{jobs}`（新→旧，清单不含 b64） |

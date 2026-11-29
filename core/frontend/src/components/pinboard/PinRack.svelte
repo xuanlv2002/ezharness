@@ -93,14 +93,6 @@
   /* ── 图片：双击看大图、悬停复制/删除（不跳便签板、不可拖拽摆位） ── */
   let viewImg = $state('')
   let lbEl = $state<HTMLElement>()
-  let imgMsg = $state('')
-  let imgMsgTimer: ReturnType<typeof setTimeout> | undefined
-
-  function flashImgMsg(msg: string): void {
-    imgMsg = msg
-    clearTimeout(imgMsgTimer)
-    imgMsgTimer = setTimeout(() => (imgMsg = ''), 1600)
-  }
 
   function openView(src: string): void {
     viewImg = src
@@ -109,7 +101,7 @@
 
   async function copyImage(src: string): Promise<void> {
     const r = await copyPinImage(src)
-    flashImgMsg(r.msg)
+    store.showToast(r.msg, r.ok ? 'ok' : 'err')
   }
 
   /* 删图：连带清掉摆位记录（imgpos 里指向不存在图片的条目下次加载也会被滤掉） */
@@ -123,7 +115,7 @@
       images: images.length ? images : undefined,
       imgpos: Object.keys(pos).length ? pos : undefined,
     })
-    flashImgMsg('已移除图片')
+    store.showToast('已移除图片')
     if (viewImg === src) viewImg = ''
   }
 
@@ -366,7 +358,6 @@
 
   onDestroy(() => {
     stopDragListeners()
-    clearTimeout(imgMsgTimer)
   })
 </script>
 
@@ -506,7 +497,6 @@
         </div>
       {/if}
 
-      {#if imgMsg}<div class="cimgmsg">{imgMsg}</div>{/if}
     </div>
   </div>
 {/if}
@@ -809,22 +799,6 @@
   }
   .cimgact:hover {
     background: var(--fg);
-  }
-  /* 图片操作结果浮条 */
-  .cimgmsg {
-    position: absolute;
-    left: 50%;
-    bottom: 8px;
-    z-index: 6;
-    padding: 2px 8px;
-    border-radius: 6px;
-    background: var(--bg-invert);
-    color: var(--fg-invert);
-    font-size: var(--font-size-small);
-    white-space: nowrap;
-    transform: translateX(-50%);
-    pointer-events: none;
-    box-shadow: 0 4px 12px rgb(0 0 0 / 18%);
   }
   /* 双击图片的全屏大图 */
   .lightbox {

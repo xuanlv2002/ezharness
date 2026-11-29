@@ -342,9 +342,9 @@
     const text = kind === 'rel' ? relPath(p) : p.replace(/\\/g, '/')
     try {
       await navigator.clipboard.writeText(text)
-      store.lastStatus = kind === 'rel' ? '已复制相对路径' : '已复制绝对路径'
+      store.showToast(kind === 'rel' ? '已复制相对路径' : '已复制绝对路径')
     } catch {
-      store.lastStatus = '复制失败：剪贴板不可用'
+      store.showToast('复制失败：剪贴板不可用', 'err')
     }
   }
 
@@ -385,7 +385,7 @@
       const t = await termManager.create(fileBaseName(dir) || undefined, dir, 0, 0, dir)
       store.openTermAt(t.id)
     } catch (e) {
-      store.lastStatus = `打开终端失败：${(e as Error).message}`
+      store.showToast(`打开终端失败：${(e as Error).message}`, 'err')
     }
   }
 

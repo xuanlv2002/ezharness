@@ -99,7 +99,7 @@
       await openAppInside(a.name)
       onNavigate('app')
     } catch (err) {
-      store.lastStatus = `打开快应用失败：${(err as Error).message}`
+      store.showToast(`打开快应用失败：${(err as Error).message}`, 'err')
     }
   }
 </script>

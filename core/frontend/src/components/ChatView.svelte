@@ -69,7 +69,7 @@
       )
     } catch (e) {
       attachments = attachments.filter((_, i) => i < start || i >= start + fs.length)
-      store.lastStatus = `附件暂存失败：${(e as Error).message}`
+      store.showToast(`附件暂存失败：${(e as Error).message}`, 'err')
     }
   }
 

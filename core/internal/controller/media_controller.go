@@ -33,7 +33,9 @@ type MediaController struct {
 
 /*
 ImageCall POST /api/open/image/call：{prompt, model?, negative_prompt?,
-image_size?, batch_size?(1-4), seed?, wait_seconds?(0-60，默认 10)}。
+image_size?, image?(参考图：base64 data URL 或 http URL),
+watermark?(是否添加「AI 生成」显式水印，默认 true；仅下游继续处理时传
+false), batch_size?(1-4), seed?, wait_seconds?(0-60，默认 10)}。
 model 缺省 = image 类生效条目。
 */
 func (c *MediaController) ImageCall(g *gin.Context) {
@@ -42,6 +44,8 @@ func (c *MediaController) ImageCall(g *gin.Context) {
 		Prompt      string `json:"prompt"`
 		Negative    string `json:"negative_prompt"`
 		Size        string `json:"image_size"`
+		Image       string `json:"image"`
+		Watermark   *bool  `json:"watermark"`
 		Batch       int    `json:"batch_size"`
 		Seed        int64  `json:"seed"`
 		WaitSeconds *int   `json:"wait_seconds"`
@@ -50,7 +54,11 @@ func (c *MediaController) ImageCall(g *gin.Context) {
 		g.JSON(http.StatusBadRequest, gin.H{"error": "prompt required"})
 		return
 	}
-	job, err := c.Svc.SubmitImage(g.Request.Context(), req.Model, req.Prompt, req.Negative, req.Size, req.Batch, req.Seed)
+	watermark := true
+	if req.Watermark != nil {
+		watermark = *req.Watermark
+	}
+	job, err := c.Svc.SubmitImage(g.Request.Context(), req.Model, req.Prompt, req.Negative, req.Size, req.Image, watermark, req.Batch, req.Seed)
 	respondJob(g, c.Svc, job, req.WaitSeconds, err)
 }
 

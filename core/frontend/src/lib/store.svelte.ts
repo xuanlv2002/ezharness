@@ -327,8 +327,24 @@ class AppStore {
   lastTool = $state('')
   busy = $state(false)
   archivingRootId = $state('') // 归档进行中的分支（线根 ID，空=无）：锁该分支输入与按钮
-  lastStatus = $state('')
+  /* 全局提示：固定窗口左上角，2.5s 自动消退。复制/保存/失败等瞬时反馈
+     一律走这里，不再插进各页面文档流影响布局 */
+  toastText = $state('')
+  toastKind = $state<'ok' | 'err'>('ok')
+  private toastSeq = 0
+  private toastTimer: ReturnType<typeof setTimeout> | undefined
   tick = $state(0)
+
+  showToast(text: string, kind: 'ok' | 'err' = 'ok') {
+    this.toastSeq++
+    const seq = this.toastSeq
+    this.toastText = text
+    this.toastKind = kind
+    clearTimeout(this.toastTimer)
+    this.toastTimer = setTimeout(() => {
+      if (this.toastSeq === seq) this.toastText = ''
+    }, 2500)
+  }
   /* 分身抽屉：当前打开的分身与待定位的决策卡（通知跳转用） */
   activeForkId = $state('')
   jumpDecision = $state('')
@@ -574,7 +590,6 @@ class AppStore {
     this.forks = {}
     this.activeForkId = ''
     this.busy = false
-    this.lastStatus = ''
     this.pendingUserUid = 0
     this.pendingUserText = ''
     // 分支切换：输出/工具指示与实时水位不跨分支（原分支的 turn_end
@@ -912,7 +927,7 @@ class AppStore {
       this.drawerTool = 'file'
       this.termDrawerOpen = true
     } catch (e) {
-      this.lastStatus = `画板打开失败：${(e as Error).message}`
+      this.showToast(`画板打开失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -931,7 +946,7 @@ class AppStore {
       const blob = await r.blob()
       await this.openImageDraft(new File([blob], name || 'image.png', { type: blob.type || 'image/png' }))
     } catch {
-      this.lastStatus = '图片读取失败，未能打开画板'
+      this.showToast('图片读取失败，未能打开画板', 'err')
     }
   }
 
@@ -1015,7 +1030,7 @@ class AppStore {
     if (!id) return
     const ez = (window as any).ez
     if (!ez?.browser) {
-      this.lastStatus = '浏览器仅桌面端可用'
+      this.showToast('浏览器仅桌面端可用', 'err')
       return
     }
     this.toChatView()
@@ -1034,7 +1049,7 @@ class AppStore {
   async openBrowserUrl(url: string) {
     const ez = (window as any).ez
     if (!ez?.browser) {
-      this.lastStatus = '浏览器仅桌面端可用'
+      this.showToast('浏览器仅桌面端可用', 'err')
       return
     }
     const open = (await getBrowserTabs(ez.browser)).find((t) => getUrlKey(t.url) === getUrlKey(url))
@@ -1145,7 +1160,7 @@ class AppStore {
       if (this.activeId === sid && this.status) this.status.approveMode = r.approveMode
     } catch (e) {
       if (this.activeId === sid && this.status) this.status = { ...this.status, approveMode: prev }
-      this.lastStatus = `审批档位切换失败：${(e as Error).message}`
+      this.showToast(`审批档位切换失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1160,7 +1175,7 @@ class AppStore {
       if (this.activeId === sid && this.status) this.status.reasoningEffort = r.reasoningEffort
     } catch (e) {
       if (this.activeId === sid && this.status) this.status = { ...this.status, reasoningEffort: prev }
-      this.lastStatus = `思考档位切换失败：${(e as Error).message}`
+      this.showToast(`思考档位切换失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1199,7 +1214,7 @@ class AppStore {
         `切换模型到 ${r.model}（${r.modelVision ? '支持视觉' : '不支持视觉'}）`,
       ]
     } catch (err) {
-      this.lastStatus = `模型切换失败：${(err as Error).message}`
+      this.showToast(`模型切换失败：${(err as Error).message}`, 'err')
     }
   }
 
@@ -1212,14 +1227,14 @@ class AppStore {
     if (!this.activeId || (!text.trim() && !attachments.length && !fileRefs.length)) return
     const sid = this.activeId // 发送落定后按发送时的会话落实便签待关联
     if (attachments.some((a) => !a.path)) {
-      this.lastStatus = '附件仍在暂存中，稍候再发送'
+      this.showToast('附件仍在暂存中，稍候再发送', 'err')
       return
     }
     if (this.busy) {
-      this.lastStatus = '正在终止当前轮…'
+      this.showToast('正在终止当前轮…')
       await this.cancel()
       if (!(await this.waitIdle(8000))) {
-        this.lastStatus = '当前轮未能及时终止，请稍后重试'
+        this.showToast('当前轮未能及时终止，请稍后重试', 'err')
         return
       }
     }
@@ -1241,7 +1256,6 @@ class AppStore {
     this.pendingUserUid = firstUid
     this.pendingUserText = text
     this.busy = true
-    this.lastStatus = ''
     try {
       await api.send(sid, text, final, fileRefs)
       void this.refreshBranches() // 首次发言落线索引 + 运行指示
@@ -1250,7 +1264,7 @@ class AppStore {
       void linkPendingNote(sid, branch?.title ?? '', branch?.createdAt ?? Date.now())
     } catch (e) {
       this.busy = false
-      this.lastStatus = `发送失败：${(e as Error).message}`
+      this.showToast(`发送失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1280,7 +1294,7 @@ class AppStore {
   async saveSettings(s: Settings) {
     await api.saveSettings(s)
     this.settings = { ...(this.settings ?? {}), ...s } // 设置页按需提交局部字段，合并而非替换
-    this.lastStatus = '设置已保存（模型与提示即时生效）'
+    this.showToast('设置已保存（模型与提示即时生效）')
     await this.refreshStatus()
   }
 
@@ -1313,7 +1327,7 @@ class AppStore {
       await this.refreshStatus()
       await this.refreshBranches()
     } catch (e) {
-      this.lastStatus = `切换分支失败：${(e as Error).message}`
+      this.showToast(`切换分支失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1329,7 +1343,7 @@ class AppStore {
       await this.refreshStatus()
       await this.refreshBranches()
     } catch (e) {
-      this.lastStatus = `新建分支失败：${(e as Error).message}`
+      this.showToast(`新建分支失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1430,11 +1444,11 @@ class AppStore {
     if (this.archivingRootId) return
     const active = id === this.activeId
     if (active && this.busy) {
-      this.lastStatus = '会话运行中，稍后再归档'
+      this.showToast('会话运行中，稍后再归档', 'err')
       return
     }
     this.archivingRootId = id
-    if (active) this.lastStatus = '正在归档话题…'
+    if (active) this.showToast('正在归档话题…')
     try {
       await api.compactTopic(rootId)
       if (active && this.activeId === id) {
@@ -1442,9 +1456,9 @@ class AppStore {
         await this.refreshStatus()
       }
       await this.refreshBranches()
-      if (active && this.activeId === id) this.lastStatus = ''
+      if (active && this.activeId === id) this.showToast('已归档')
     } catch (e) {
-      if (active && this.activeId === id) this.lastStatus = `归档失败：${(e as Error).message}`
+      if (active && this.activeId === id) this.showToast(`归档失败：${(e as Error).message}`, 'err')
     } finally {
       this.archivingRootId = ''
     }
@@ -1466,7 +1480,7 @@ class AppStore {
         this.tabs = [...this.tabs, { rootId: this.activeId }]
       }
     } catch (e) {
-      this.lastStatus = `分叉失败：${(e as Error).message}`
+      this.showToast(`分叉失败：${(e as Error).message}`, 'err')
     }
   }
 
@@ -1726,10 +1740,10 @@ class AppStore {
       this.memoryDecisions[n.id] = accept ? 'accept' : 'cancel'
       try {
         const r = await api.decideMemoryPending(n.id, accept)
-        this.lastStatus = r.result
+        this.showToast(r.result)
       } catch (e) {
         delete this.memoryDecisions[n.id]
-        this.lastStatus = `记忆操作处理失败：${(e as Error).message}`
+        this.showToast(`记忆操作处理失败：${(e as Error).message}`, 'err')
       }
       await this.refreshNotices()
       return

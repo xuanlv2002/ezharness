@@ -33,7 +33,7 @@
     try {
       await openAppWindow(a.name)
     } catch (err) {
-      store.lastStatus = `启动快应用失败：${(err as Error).message}`
+      store.showToast(`启动快应用失败：${(err as Error).message}`, 'err')
     }
     void loadAll(false).catch(() => {})
   }
@@ -46,7 +46,7 @@
       await api.pinApp(a.name)
       await loadAll()
     } catch (err) {
-      store.lastStatus = `操作失败：${(err as Error).message}`
+      store.showToast(`操作失败：${(err as Error).message}`, 'err')
     }
   }
 
@@ -61,7 +61,7 @@
       await api.uninstallApp(a.name)
       await loadAll()
     } catch (err) {
-      store.lastStatus = `卸载失败：${(err as Error).message}`
+      store.showToast(`卸载失败：${(err as Error).message}`, 'err')
     }
   }
 </script>

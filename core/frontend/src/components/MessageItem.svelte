@@ -173,7 +173,7 @@
     } else if (kind === 'app') {
       /* 对话里的 app:// chip 走独立窗口（与快应用页启动一致）；只有左侧
          钉住菜单才在主窗口内嵌展示 */
-      openAppWindow(id).catch((err: unknown) => (store.lastStatus = `打开快应用失败：${(err as Error).message}`))
+      openAppWindow(id).catch((err: unknown) => (store.showToast(`打开快应用失败：${(err as Error).message}`, 'err')))
     } else if (kind === 'file') {
       /* 文件夹优先在右侧资源抽屉定位；文件按类型路由（registry）：文本
          进编辑器、图片进画板、html/pdf 有专属查看器、其余占位提示 */
@@ -416,8 +416,9 @@
       await navigator.clipboard.writeText(text)
       copied = true
       setTimeout(() => (copied = false), 1500)
+      store.showToast('已复制')
     } catch {
-      /* 剪贴板不可用（非安全上下文等）静默 */
+      store.showToast('复制失败：剪贴板不可用', 'err')
     }
   }
 
@@ -483,11 +484,9 @@
         </div>
       {/if}
       {#if text}
-        <div
-          class="bubble"
-          class:clipped={userClipped && !userExpanded}
-          class:unfolded={userExpanded}
-          bind:this={userBubbleEl}>{text}</div>
+        <div class="bubble" class:clipped={userClipped && !userExpanded} class:unfolded={userExpanded}>
+          <div class="bubbletext" bind:this={userBubbleEl}>{text}</div>
+        </div>
       {/if}
       {#if userClipped || onFork}
         <div class="uactions">
@@ -661,29 +660,33 @@
     background: var(--bg);
     color: var(--fg);
   }
-  /* 用户气泡：与左侧菜单选中项同一套材质（细边 + 内高光 + 轻投影） */
+  /* 用户气泡：与左侧菜单选中项同一套材质（细边 + 内高光 + 轻投影）。
+     折叠裁剪与渐隐只作用在内层文本上，边框/阴影始终完整 */
   .bubble {
     background: var(--sel-bg);
     color: var(--fg);
-    padding: 10px 14px;
     border: 1px solid var(--sel-border);
     border-radius: var(--radius-lg);
     box-shadow: var(--sel-shadow);
-    white-space: pre-wrap;
-    /* anywhere 才会参与 min-content：长命令/路径不把主列的最小宽度撑大 */
-    overflow-wrap: anywhere;
-    max-height: 280px;
     overflow: hidden;
     transition: border-color var(--dur-fast) var(--ease-out);
   }
   .bubble:hover {
     border-color: color-mix(in srgb, var(--fg) 9%, transparent);
   }
-  .bubble.unfolded {
+  .bubbletext {
+    padding: 10px 14px;
+    white-space: pre-wrap;
+    /* anywhere 才会参与 min-content：长命令/路径不把主列的最小宽度撑大 */
+    overflow-wrap: anywhere;
+    max-height: 280px;
+    overflow: hidden;
+  }
+  .bubble.unfolded .bubbletext {
     max-height: none;
   }
   /* 折叠态底部渐隐，提示还有内容 */
-  .bubble.clipped {
+  .bubble.clipped .bubbletext {
     mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent);
   }
   .more {

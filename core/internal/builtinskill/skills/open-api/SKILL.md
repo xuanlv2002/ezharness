@@ -69,7 +69,7 @@ SDK 自动带 `ez.config` 设置的令牌、不带 cookie，`file://` 直开可�
 | 端点 | 请求 | 响应 |
 | --- | --- | --- |
 | `POST /api/open/model/call` | `{prompt, model?(省略=主模型), images?(本机绝对路径，≤4 张，须视觉模型)}` | `{result}`；单次上限 5 分钟 |
-| `POST /api/open/image/call` | `{prompt, model?, negative_prompt?, image_size?, batch_size?(1-4), seed?, wait_seconds?(0-60，默认10)}` | `{ok, job}` |
+| `POST /api/open/image/call` | `{prompt, model?, negative_prompt?, image_size?, image?(参考图：base64 data URL 或 http URL), watermark?(默认 true，false=不加水印), batch_size?(1-4), seed?, wait_seconds?(0-60，默认10)}` | `{ok, job}` |
 | `POST /api/open/audio/call` | `{input(≤5000 字), model?, voice?, response_format?(mp3/wav/opus/pcm), speed?, wait_seconds?}` | 同上 |
 | `POST /api/open/video/call` | `{prompt, model?, duration?(5-15 秒), resolution?(480p/768p), ratio?, first_frame?, last_frame?, wait_seconds?}` | 同上 |
 | `GET /api/open/media/jobs?limit=` | — | `{jobs}`，新→旧 |

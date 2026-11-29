@@ -26,7 +26,6 @@
     audio: { kind: 'audio', used: 0, limit: 20 },
     video: { kind: 'video', used: 0, limit: 3 },
   })
-  let notice = $state('')
   let submitting = $state(false)
   let offline = $state(false)
   let now = $state(Date.now())
@@ -34,6 +33,8 @@
   /* ── 生成参数（各类型独立保留，切 tab 不丢） ── */
   let prompt = $state('')
   let negative = $state('')
+  let refImage = $state('')
+  let watermark = $state(true)
   let size = $state('1024x1024')
   let batch = $state(1)
   let seed = $state<number | ''>('')
@@ -96,22 +97,21 @@
     const k = kind
     const model = activeOf(k)
     if (!model) {
-      notice = `还没有启用${kindLabel(k)}生成模型，先去「模型与限额」配置。`
+      store.showToast(`还没有启用${kindLabel(k)}生成模型，先去「模型与限额」配置。`, 'err')
       return
     }
     if (k === 'image' && !prompt.trim()) {
-      notice = '请先填写图片描述'
+      store.showToast('请先填写图片描述', 'err')
       return
     }
     if (k === 'audio' && !ttsText.trim()) {
-      notice = '请先填写要合成的文本'
+      store.showToast('请先填写要合成的文本', 'err')
       return
     }
     if (k === 'video' && !vPrompt.trim()) {
-      notice = '请先填写视频描述'
+      store.showToast('请先填写视频描述', 'err')
       return
     }
-    notice = ''
     submitting = true
     try {
       let r
@@ -120,6 +120,8 @@
           model: model.name,
           negative_prompt: negative.trim() || undefined,
           image_size: size,
+          image: refImage.trim() || undefined,
+          watermark,
           batch_size: Number(batch) || 1,
           seed: Number(seed) || 0,
           wait_seconds: 0,
@@ -145,10 +147,10 @@
       }
       const job = r?.job
       if (job) jobs = [job, ...jobs.filter((j) => j.id !== job.id)]
-      notice = '任务已提交，进度见右侧任务流。'
+      store.showToast('任务已提交，进度见右侧任务流。')
       window.setTimeout(() => void refresh(), 500)
     } catch (e) {
-      notice = `提交失败：${e instanceof Error ? e.message : String(e)}`
+      store.showToast(`提交失败：${e instanceof Error ? e.message : String(e)}`, 'err')
     } finally {
       submitting = false
     }
@@ -173,9 +175,9 @@
   async function copyPath(path: string) {
     try {
       await navigator.clipboard.writeText(path)
-      notice = '路径已复制'
+      store.showToast('路径已复制')
     } catch {
-      notice = path
+      store.showToast(`复制失败，请手动复制：${path}`, 'err')
     }
   }
 
@@ -212,7 +214,6 @@
           class:on={kind === k.key}
           onclick={() => {
             kind = k.key
-            notice = ''
           }}>{k.label}</button
         >
       {/each}
@@ -243,6 +244,19 @@
           <span>反向提示词（可选）</span>
           <input type="text" bind:value={negative} placeholder="不想要的内容，如 模糊、低质量" />
         </label>
+        <div class="row2">
+          <label class="field">
+            <span>参考图（可选）</span>
+            <input type="text" bind:value={refImage} placeholder="本机图片路径或 http URL（图生图/风格参考）" />
+          </label>
+          <label class="field">
+            <span>AI 显式水印</span>
+            <select bind:value={watermark}>
+              <option value={true}>添加（默认）</option>
+              <option value={false}>不添加（需自行标注 AI 生成）</option>
+            </select>
+          </label>
+        </div>
         <div class="row3">
           <label class="field">
             <span>尺寸</span>
@@ -351,7 +365,6 @@
       </button>
     {/if}
 
-    {#if notice}<p class="notice">{notice}</p>{/if}
     <p class="hint">agent 工具与 OpenAPI 提交的生成任务同样会出现在右侧任务流。</p>
   </section>
 
@@ -585,12 +598,6 @@
   .genbtn:disabled {
     opacity: 0.55;
     cursor: default;
-  }
-  .notice {
-    margin: 0;
-    font-size: var(--font-size-small);
-    color: var(--muted);
-    line-height: 1.5;
   }
   .hint {
     margin: 0;

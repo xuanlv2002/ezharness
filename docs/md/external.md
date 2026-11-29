@@ -42,7 +42,7 @@ __ezAll('.item .title').map((el) => el.textContent.trim())
 
 | 工具 | 参数 | 返回 / 边界 | 默认 |
 | --- | --- | --- | --- |
-| `media` | `action`（image / audio / video / status）、`prompt?`、`negative_prompt?`、`image_size?`、`batch_size?`、`seed?`、`input?`、`voice?`、`format?`、`speed?`、`duration?`、`resolution?`、`ratio?`、`first_frame?`、`last_frame?`、`id?` | 产物绝对路径；未完成给任务 id；status 列最近任务 | image / audio / video 审批，status 免审；每日配额 |
+| `media` | `action`（image / audio / video / status）、`prompt?`、`negative_prompt?`、`image_size?`、`image?`、`watermark?`、`batch_size?`、`seed?`、`input?`、`voice?`、`format?`、`speed?`、`duration?`、`resolution?`、`ratio?`、`first_frame?`、`last_frame?`、`id?` | 产物绝对路径；未完成给任务 id；status 列最近任务 | image / audio / video 审批，status 免审；每日配额 |
 
 图片、语音、视频共用一个 `media` 工具，按 `action` 分派。提交是异步任务：工具内短等待约 15 秒，完成直接返回产物路径，未完成返回任务 id——隔 1–2 分钟用 `action=status` 查一次，不要密轮询。
 
