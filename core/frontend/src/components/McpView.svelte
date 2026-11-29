@@ -564,7 +564,6 @@
   <div class="head">
     <div>
       <h1>MCP</h1>
-      <p class="lead">外部工具服务器——接入后 agent 获得对应能力。变更自动保存。</p>
     </div>
     {#if saving}
       <span class="saving">保存中…</span>

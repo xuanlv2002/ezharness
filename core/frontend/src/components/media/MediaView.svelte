@@ -28,9 +28,6 @@
   <header class="head">
     <div class="title">
       <h1>多媒体</h1>
-      <p class="lead">
-        图片 / 语音 / 视频生成：配好模型后直接在工作台生成；agent 工具与 OpenAPI 提交的任务也会汇入同一任务流异步执行。
-      </p>
     </div>
     <div class="tabs" role="tablist" aria-label="多媒体分区">
       <button role="tab" aria-selected={tab === 'work'} class:on={tab === 'work'} onclick={() => (tab = 'work')}>工作台</button>

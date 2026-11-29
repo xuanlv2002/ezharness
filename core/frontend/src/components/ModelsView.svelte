@@ -377,7 +377,6 @@
   <div class="head">
     <div>
       <h1>模型</h1>
-      <p class="lead">大语言模型驱动 agent 的对话与工具循环；这里点亮的是新会话的默认模型，已有会话在输入框各自切换。变更自动保存。图片/语音/视频生成模型在「多媒体」页单独配置。</p>
     </div>
     <div class="head-right">
       {#if saving}

@@ -70,7 +70,6 @@
   <div class="head">
     <div>
       <h1>快应用</h1>
-      <p class="lead">agent 构建的快应用都在这里，一键启动；带后端的会在侧边栏终端里跑起来。</p>
     </div>
   </div>
 

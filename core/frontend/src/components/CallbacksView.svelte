@@ -672,9 +672,6 @@
   <div class="head">
     <div>
       <h1>回调</h1>
-      <p class="lead">
-        ezharness 的定时回调中心：到点向指定会话发消息（运行中先打断，归档/换代后失败）、自动启动快应用并调用 app.quick 声明的端点，或在工作目录执行脚本。
-      </p>
     </div>
     <button class="newbtn" onclick={openCreate}>
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">

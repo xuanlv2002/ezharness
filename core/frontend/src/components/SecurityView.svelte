@@ -353,7 +353,6 @@
 
 <div class="page">
   <h1>安全</h1>
-  <p class="lead">agent 拥有整台设备的权限——这里决定哪些操作需要先经你同意。</p>
 
   <section>
     <div class="section-head">
