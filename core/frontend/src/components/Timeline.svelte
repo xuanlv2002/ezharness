@@ -782,7 +782,7 @@
   .thinking.retry .tdot {
     background: #d29922;
   }
-  /* 软收尾提示：蓝色（区别于常规思考） */
+  /* 软收尾提示：墨色强调（区别于常规思考） */
   .thinking.wrap {
     color: var(--accent);
   }

@@ -268,12 +268,13 @@
     background: #e74c3c;
   }
   .nav:hover {
-    background: var(--line);
+    background: var(--hover-bg);
     color: var(--fg);
   }
   .nav.active {
-    background: var(--bg-invert);
-    color: var(--fg-invert);
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .label {
     font-size: var(--font-size-section);

@@ -428,15 +428,6 @@
 
 {#if role === 'user'}
   <div class="user enter-rise">
-    {#if onFork}
-      <button class="forkbtn" onclick={onFork} title="从这条消息分叉：复制到此为止的对话，开一条新分支继续">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" />
-              <path d="M6 7v10M18 9v2a4 4 0 0 1-4 4H8" />
-            </svg>
-            分叉
-          </button>
-    {/if}
     <div class="ucontent" class:cb={!!callback}>
       {#if callback}
         <div class="cbbar">
@@ -497,11 +488,24 @@
           class:clipped={userClipped && !userExpanded}
           class:unfolded={userExpanded}
           bind:this={userBubbleEl}>{text}</div>
-        {#if userClipped}
-          <button class="more" onclick={() => (userExpanded = !userExpanded)}>
-            {userExpanded ? '收起' : '展开全文'}
-          </button>
-        {/if}
+      {/if}
+      {#if userClipped || onFork}
+        <div class="uactions">
+          {#if userClipped}
+            <button class="more" onclick={() => (userExpanded = !userExpanded)}>
+              {userExpanded ? '收起' : '展开全文'}
+            </button>
+          {/if}
+          {#if onFork}
+            <button class="forkbtn" onclick={onFork} title="从这条消息分叉：复制到此为止的对话，开一条新分支继续">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="6" cy="5" r="2" /><circle cx="6" cy="19" r="2" /><circle cx="18" cy="7" r="2" />
+                <path d="M6 7v10M18 9v2a4 4 0 0 1-4 4H8" />
+              </svg>
+              分叉
+            </button>
+          {/if}
+        </div>
       {/if}
     </div>
   </div>
@@ -606,9 +610,13 @@
     width: 12px;
     height: 12px;
   }
-  /* 用户行分叉钮：排在气泡左侧、随气泡走（右对齐时紧贴气泡），贴行底 */
-  .user > .forkbtn {
-    align-self: flex-end;
+  /* 气泡下方操作行：展开全文在前，分叉在其右；无展开全文时分叉靠左。
+     该行在气泡之外，不参与气泡宽度计算 */
+  .uactions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-top: -2px;
   }
   /* 纯思考块的分叉钮：悬浮思考卡右下，不占布局高度 */
   .forkbtn.floating {
@@ -653,18 +661,23 @@
     background: var(--bg);
     color: var(--fg);
   }
-  /* 用户气泡：带蓝调的浅色卡片（比灰底更轻），高度超过阈值折叠 */
+  /* 用户气泡：与左侧菜单选中项同一套材质（细边 + 内高光 + 轻投影） */
   .bubble {
-    background: color-mix(in srgb, var(--accent) 6%, var(--bg));
+    background: var(--sel-bg);
     color: var(--fg);
     padding: 10px 14px;
-    border: 1px solid color-mix(in srgb, var(--accent) 14%, transparent);
-    border-radius: 14px;
+    border: 1px solid var(--sel-border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--sel-shadow);
     white-space: pre-wrap;
     /* anywhere 才会参与 min-content：长命令/路径不把主列的最小宽度撑大 */
     overflow-wrap: anywhere;
     max-height: 280px;
     overflow: hidden;
+    transition: border-color var(--dur-fast) var(--ease-out);
+  }
+  .bubble:hover {
+    border-color: color-mix(in srgb, var(--fg) 9%, transparent);
   }
   .bubble.unfolded {
     max-height: none;
@@ -690,8 +703,8 @@
     align-items: flex-start;
     gap: 6px;
     min-width: 0;
-    /* 与助手输出同宽：气泡最大占满内容列 */
-    max-width: 100%;
+    /* 左侧恒定预留分叉按钮位：气泡不顶满整列，宽度也不随按钮渲染变化 */
+    max-width: calc(100% - 62px);
   }
   /* 定时回调消息：卡头 + 左侧强调线的正文气泡，与普通用户输入区分 */
   .cbbar {

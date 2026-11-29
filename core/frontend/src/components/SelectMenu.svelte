@@ -226,14 +226,15 @@
     color: var(--fg);
   }
   .option.sel {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .check {
     flex: none;
     width: 12px;
     font-size: 11px;
-    color: var(--accent);
+    color: var(--fg);
   }
   .texts {
     flex: 1;

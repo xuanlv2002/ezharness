@@ -657,9 +657,9 @@
       background var(--dur-fast) var(--ease-out);
   }
   .bar.focused .box {
-    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    border-color: color-mix(in srgb, var(--fg) 22%, var(--line));
     background: color-mix(in srgb, var(--bg) 88%, transparent);
-    box-shadow: 0 2px 12px rgb(0 0 0 / 6%);
+    box-shadow: 0 0 0 3px var(--sel-bg), 0 2px 12px rgb(0 0 0 / 6%);
   }
   textarea {
     flex: 1;
@@ -691,7 +691,22 @@
     place-items: center;
     background: var(--bg-invert);
     color: var(--fg-invert);
-    transition: opacity var(--dur-fast) var(--ease-out);
+    transition:
+      opacity var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out),
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+  .send:hover:not(:disabled),
+  .stop:hover {
+    transform: translateY(-1px);
+    box-shadow: var(--shadow-1);
+  }
+  .send:active:not(:disabled),
+  .stop:active,
+  .board-btn:active {
+    transform: scale(0.94);
   }
   .send svg {
     width: 15px;
@@ -711,12 +726,14 @@
     transition:
       background var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out),
-      border-color var(--dur-fast) var(--ease-out);
+      border-color var(--dur-fast) var(--ease-out),
+      transform var(--dur-fast) var(--ease-out);
   }
   .board-btn:hover {
     background: var(--bg);
     color: var(--fg);
     border-color: var(--line-strong);
+    transform: translateY(-1px);
   }
   .board-btn svg {
     width: 15px;
@@ -828,8 +845,9 @@
     color: var(--fg);
   }
   .ws-btn.active {
-    color: var(--accent);
-    background: var(--accent-soft);
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .ws-btn svg {
     width: 15px;

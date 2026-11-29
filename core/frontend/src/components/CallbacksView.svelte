@@ -1509,7 +1509,7 @@
     width: 14px;
     height: 14px;
     border-radius: 50%;
-    background: #fff;
+    background: var(--bg);
     transition: transform var(--dur-fast) var(--ease-out);
   }
   .switch input:checked + .slider {
@@ -2090,11 +2090,11 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .btn.primary:hover {
     background: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .btn.danger {
     background: #c0392b;

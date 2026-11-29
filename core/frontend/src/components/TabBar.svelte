@@ -122,8 +122,9 @@
     color: var(--fg);
   }
   .tab.active {
-    background: var(--bg-soft);
+    background: var(--sel-bg);
     color: var(--fg);
+    box-shadow: var(--sel-shadow);
     font-weight: 600;
   }
   .name {

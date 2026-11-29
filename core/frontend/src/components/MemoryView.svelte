@@ -1763,10 +1763,10 @@
   .mop.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .mop.primary:hover:not(:disabled) {
-    color: #fff;
+    color: var(--bg);
     filter: brightness(1.08);
   }
 
@@ -2168,7 +2168,7 @@
   .btn.primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: #fff;
+    color: var(--bg);
   }
   .btn.danger {
     background: #c0392b;
