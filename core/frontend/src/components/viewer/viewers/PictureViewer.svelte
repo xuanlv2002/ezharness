@@ -5,6 +5,7 @@
   */
 
   import type { ResTab } from '../registry'
+  import { store } from '../../../lib/store.svelte'
 
   let { tab }: { tab: ResTab; active?: boolean } = $props()
 
@@ -12,6 +13,12 @@
   const src = $derived(
     '/api/workspace/file?path=' + encodeURIComponent(tab.path ?? '') + (tab.rev ? `&v=${tab.rev}` : ''),
   )
+
+  function insertToChat() {
+    if (!tab.path) return
+    store.pendingFileRef = { path: tab.path, items: [] }
+    store.jumpView = 'chat'
+  }
 </script>
 
 <div class="viewer">
@@ -24,10 +31,17 @@
   >
     <img {src} alt={tab.name} />
   </button>
+  <button type="button" class="addbtn" onclick={insertToChat} title="把文件作为引用插入对话输入框">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M12 5v14M5 12h14" />
+    </svg>
+    插入对话
+  </button>
 </div>
 
 <style>
   .viewer {
+    position: relative;
     display: flex;
     flex-direction: column;
     height: 100%;
@@ -69,5 +83,29 @@
   .stage:not(.fit) img {
     max-width: none;
     max-height: none;
+  }
+  .addbtn {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 4px 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--muted);
+    font-size: var(--font-size-small);
+    cursor: pointer;
+    box-shadow: var(--shadow-1);
+  }
+  .addbtn:hover {
+    background: var(--hover-bg);
+    color: var(--fg);
+  }
+  .addbtn svg {
+    width: 12px;
+    height: 12px;
   }
 </style>
