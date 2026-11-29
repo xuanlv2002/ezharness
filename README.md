@@ -49,11 +49,11 @@ ezharness 是一个桌面 Agent 工作台。它直接在真实的终端、浏览
 ## 界面
 
 <p align="center">
-  <img src="docs/assets/workspace-term.png" width="32%" alt="共享终端">
-  <img src="docs/assets/workspace-browser.png" width="32%" alt="共享浏览器">
-  <img src="docs/assets/quick-app1.png" width="32%" alt="快应用">
+  <img src="docs/assets/workspace-drawer.png" width="32%" alt="共享终端">
+  <img src="docs/assets/browser-lock.png" width="32%" alt="共享浏览器">
+  <img src="docs/assets/workbench-accumulated.png" width="32%" alt="快应用与积累">
 </p>
-<p align="center"><sub>共享终端 · 共享浏览器 · 快应用（截图为旧版，待更新）</sub></p>
+<p align="center"><sub>共享终端 · 共享浏览器 · 快应用与积累</sub></p>
 
 <p align="center">
   <img src="docs/assets/media-workbench.png" width="49%" alt="多媒体工作台">

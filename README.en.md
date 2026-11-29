@@ -49,11 +49,11 @@ A desktop agent workbench. It works in the terminal, browser and files directly;
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/workspace-term.png" width="32%" alt="Shared terminal">
-  <img src="docs/assets/workspace-browser.png" width="32%" alt="Shared browser">
-  <img src="docs/assets/quick-app1.png" width="32%" alt="Quick app">
+  <img src="docs/assets/workspace-drawer.png" width="32%" alt="Shared terminal">
+  <img src="docs/assets/browser-lock.png" width="32%" alt="Shared browser">
+  <img src="docs/assets/workbench-accumulated.png" width="32%" alt="Quick apps and memory">
 </p>
-<p align="center"><sub>Shared terminal · Shared browser · Quick app (old screenshots, to be updated)</sub></p>
+<p align="center"><sub>Shared terminal · Shared browser · Quick apps and memory</sub></p>
 
 <p align="center">
   <img src="docs/assets/media-workbench.png" width="49%" alt="Media workbench">
