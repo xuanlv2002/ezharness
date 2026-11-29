@@ -265,7 +265,8 @@ function endReasonText(content: string): string {
   const dur = get('运行时长')
   const hm = get('结束时间').slice(11, 16) // YYYY-MM-DD HH:MM:SS → HH:MM
   const errd = get('错误详情')
-  return `${reason}${errd ? `：${errd}` : ''} · ${iters || '?'} 轮${dur ? ` · ${dur}` : ''}${hm ? ` · ${hm}` : ''}`
+  const usage = get('本轮用量')
+  return `${reason}${errd ? `：${errd}` : ''} · ${iters || '?'} 轮${dur ? ` · ${dur}` : ''}${usage ? ` · 本轮 ${usage}` : ''}${hm ? ` · ${hm}` : ''}`
 }
 
 /* 轮次收尾小图标（按结束原因语义选形，悬浮 title 显示详情） */
@@ -2441,9 +2442,6 @@ class AppStore {
             cached: this.total.cached + (u.CachedTokens || 0),
           }
         }
-        this.lastStatus =
-          `${d.stopReason || 'end'} · ${d.iterations ?? 0} 迭代` +
-          (u ? ` · 本轮 ${u.PromptTokens}→${u.CompletionTokens} tokens（缓存 ${u.CachedTokens}）` : '')
         void this.refreshBranches() // 运行指示熄灭（后台分支靠拉取）
         // 每轮收尾：小图标实时入时间线（悬浮显示详情；持久化正文由后端 endnote 写入历史）
         {
@@ -2473,7 +2471,9 @@ class AppStore {
                 : secs
                   ? ` · ${secs} 秒`
                   : ''
-          const title = `${reason}${errTxt} · ${d.iterations ?? 0} 轮${dur} · ${new Date().toTimeString().slice(0, 5)}`
+          // 轮末用量并入收尾行（超宽截断，悬浮看全文）
+          const usageTxt = u ? ` · 本轮 ${u.PromptTokens}→${u.CompletionTokens} tokens（缓存 ${u.CachedTokens}）` : ''
+          const title = `${reason}${errTxt} · ${d.iterations ?? 0} 轮${dur}${usageTxt} · ${new Date().toTimeString().slice(0, 5)}`
           this.blocks.push({
             kind: 'endtick',
             uid: this.nuid(),
