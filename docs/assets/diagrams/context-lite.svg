@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+    </style>
+  </defs>
+  <rect width="1200" height="300" fill="#ffffff"/>
+
+  <!-- 档案 -->
+  <rect x="60" y="60" width="300" height="180" rx="12" fill="#ffece8" stroke="#f54a45" stroke-width="1.5"/>
+  <text x="80" y="90" font-size="16" class="mono b" fill="#c0392b">trace.jsonl</text>
+  <text x="340" y="90" text-anchor="end" font-size="13" fill="#c0392b">只追加</text>
+  <rect x="80" y="108" width="260" height="16" rx="4" fill="#3370ff" opacity=".75"/>
+  <rect x="80" y="130" width="260" height="16" rx="4" fill="#34c724" opacity=".75"/>
+  <rect x="80" y="152" width="260" height="16" rx="4" fill="#ff8800" opacity=".75"/>
+  <rect x="80" y="174" width="260" height="16" rx="4" fill="#f54a45"/>
+  <text x="210" y="186" text-anchor="middle" font-size="10" fill="#fff" class="mono">context_trim</text>
+  <rect x="80" y="196" width="260" height="16" rx="4" fill="#3370ff" opacity=".75"/>
+  <text x="210" y="228" text-anchor="middle" font-size="13" class="m">会话档案</text>
+
+  <!-- 箭头 -->
+  <line x1="362" y1="120" x2="470" y2="110" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="416" y="104" text-anchor="middle" font-size="12" class="m">折叠</text>
+  <line x1="362" y1="190" x2="470" y2="200" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="416" y="214" text-anchor="middle" font-size="12" class="m">全量</text>
+
+  <!-- 模型视图 -->
+  <rect x="480" y="50" width="660" height="90" rx="12" fill="#f5eeff" stroke="#8f4beb" stroke-width="1.5"/>
+  <text x="500" y="80" font-size="16" class="b t">模型看到的</text>
+  <text x="1120" y="80" text-anchor="end" font-size="12" class="m">下一轮请求</text>
+  <rect x="500" y="96" width="200" height="30" rx="8" fill="#ffece8" stroke="#f54a45"/>
+  <text x="600" y="116" text-anchor="middle" font-size="12" class="mono" fill="#c0392b">四节摘要</text>
+  <rect x="712" y="96" width="200" height="30" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="812" y="116" text-anchor="middle" font-size="12" class="t">最近第 1 轮</text>
+  <rect x="924" y="96" width="200" height="30" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="1024" y="116" text-anchor="middle" font-size="12" class="t">最近第 2 轮</text>
+
+  <!-- 时间线 -->
+  <rect x="480" y="160" width="660" height="90" rx="12" fill="#e8f7f8" stroke="#14a9c7" stroke-width="1.5"/>
+  <text x="500" y="190" font-size="16" class="b t">人看到的</text>
+  <text x="1120" y="190" text-anchor="end" font-size="12" class="m">时间线</text>
+  <rect x="500" y="206" width="150" height="30" rx="8" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="575" y="226" text-anchor="middle" font-size="12" class="m">上一代</text>
+  <rect x="662" y="206" width="150" height="30" rx="8" fill="#ffffff" stroke="#8f959e" stroke-dasharray="4 3"/>
+  <text x="737" y="226" text-anchor="middle" font-size="12" class="m">早期 …</text>
+  <rect x="824" y="206" width="150" height="30" rx="8" fill="#ffece8" stroke="#f54a45"/>
+  <text x="899" y="226" text-anchor="middle" font-size="12" fill="#c0392b">整理卡</text>
+  <rect x="986" y="206" width="150" height="30" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="1061" y="226" text-anchor="middle" font-size="12" class="t">最近 10 轮</text>
+</svg>

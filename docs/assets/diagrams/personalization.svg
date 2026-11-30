@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <marker id="arry" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#d97706"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .f { fill: #8f959e; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+      .s11 { font-size: 11px; }
+      .s115 { font-size: 11.5px; }
+      .s12 { font-size: 12px; }
+      .s13 { font-size: 13px; }
+      .s14 { font-size: 14px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="540" fill="#ffffff"/>
+
+  <text x="70" y="46" font-size="24" class="t b">沉淀：用出来的东西，下一轮都回到 system</text>
+  <text x="70" y="74" font-size="13.5" class="m">记忆 · 技能 · 快应用 · 定时回调，四条通道；清单常驻，正文按需；轮内变更走 &lt;resource_change&gt;</text>
+
+  <!-- 你用它 -->
+  <rect x="70" y="110" width="160" height="210" rx="10" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="150" y="140" text-anchor="middle" class="s14 b t">你用它</text>
+  <text x="150" y="166" text-anchor="middle" class="s11 m">对话 · 终端 · 浏览器 · 资源页</text>
+  <line x1="90" y1="182" x2="210" y2="182" stroke="#dee0e3"/>
+  <text x="150" y="206" text-anchor="middle" class="s12 m">说出一个偏好</text>
+  <text x="150" y="230" text-anchor="middle" class="s12 m">讲清一套流程</text>
+  <text x="150" y="254" text-anchor="middle" class="s12 m">做出一个小工具</text>
+  <text x="150" y="278" text-anchor="middle" class="s12 m">定一件常做的事</text>
+  <text x="150" y="304" text-anchor="middle" class="s11 f">都在同一轮对话里发生</text>
+
+  <!-- 汇流 -->
+  <line x1="230" y1="215" x2="250" y2="215" stroke="#646a73" stroke-width="1.5"/>
+  <line x1="250" y1="150" x2="250" y2="300" stroke="#646a73" stroke-width="1.5"/>
+  <line x1="250" y1="150" x2="276" y2="150" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="250" y1="205" x2="276" y2="205" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="250" y1="255" x2="276" y2="255" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="250" y1="300" x2="276" y2="300" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- 记忆 -->
+  <rect x="280" y="110" width="212" height="210" rx="10" fill="#f5eeff" stroke="#8f4beb"/>
+  <text x="294" y="134" class="s14 b t">记忆 <tspan class="s11 f" font-weight="400">memory</tspan></text>
+  <text x="294" y="156" class="s115 m">偏好、项目约束、稳定的工作方式</text>
+  <text x="294" y="178" class="s115 mono" fill="#6b3fc0">memory 工具 add/update/remove</text>
+  <text x="294" y="196" class="s115 m">→ 先落 pending-ops.json</text>
+  <text x="294" y="214" class="s115 m">→ 你在记忆页确认才生效</text>
+  <text x="294" y="232" class="s115 m">→ longterm/user.json · soul.json</text>
+  <text x="294" y="250" class="s115 m">→ projects.json + project-&lt;id&gt;.md</text>
+  <line x1="294" y1="264" x2="478" y2="264" stroke="#d9c8f5"/>
+  <text x="294" y="284" class="s115 b" fill="#6b3fc0">&lt;memory&gt;</text>
+  <text x="294" y="302" class="s11 m">user / soul 全部条目 + 项目索引</text>
+
+  <!-- 技能 -->
+  <rect x="502" y="110" width="212" height="210" rx="10" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="516" y="134" class="s14 b t">技能 <tspan class="s11 f" font-weight="400">skill</tspan></text>
+  <text x="516" y="156" class="s115 m">讲清一次、以后照做的流程</text>
+  <text x="516" y="178" class="s115 mono" fill="#3370ff">memory/skills/&lt;name&gt;/SKILL.md</text>
+  <text x="516" y="196" class="s115 m">+ scripts/ templates/ 等子资源</text>
+  <text x="516" y="214" class="s115 m">内建 8 个随 core 携带</text>
+  <text x="516" y="232" class="s115 m">frontmatter 只要 name / description</text>
+  <text x="516" y="250" class="s115 m">skill-build / skill-install 现场建</text>
+  <line x1="516" y1="264" x2="700" y2="264" stroke="#c7d7fb"/>
+  <text x="516" y="284" class="s115 b" fill="#3370ff">&lt;skills&gt;</text>
+  <text x="516" y="302" class="s11 m">名称 + 描述；正文 load_skill 按需</text>
+
+  <!-- 快应用 -->
+  <rect x="724" y="110" width="212" height="210" rx="10" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="738" y="134" class="s14 b t">快应用 <tspan class="s11 f" font-weight="400">quick app</tspan></text>
+  <text x="738" y="156" class="s115 m">做出来、还能再用的小工具</text>
+  <text x="738" y="178" class="s115 mono" fill="#d97706">apps/&lt;id&gt;/ app.quick + APP.md</text>
+  <text x="738" y="196" class="s115 m">save_app 增量写，version 升</text>
+  <text x="738" y="214" class="s115 m">钉侧栏 ≤ 3 · 挂回调端点</text>
+  <text x="738" y="232" class="s115 m">agent 读 APP.md 按文档调用</text>
+  <text x="738" y="250" class="s115 m">页面可调模型 / MCP / 生成</text>
+  <line x1="738" y1="264" x2="922" y2="264" stroke="#fbd9b5"/>
+  <text x="738" y="284" class="s115 b" fill="#d97706">&lt;apps&gt;</text>
+  <text x="738" y="302" class="s11 m">名 · 版本 · 描述 · 可调用；load_app 按需</text>
+
+  <!-- 回调 -->
+  <rect x="946" y="110" width="212" height="210" rx="10" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="960" y="134" class="s14 b t">定时回调 <tspan class="s11 f" font-weight="400">callback</tspan></text>
+  <text x="960" y="156" class="s115 m">到点自己跑的事</text>
+  <text x="960" y="178" class="s115 mono" fill="#0e7c90">callbacks.json</text>
+  <text x="960" y="196" class="s115 m">会话 | 快应用 | 脚本 三种目标</text>
+  <text x="960" y="214" class="s115 m">once | interval | cron</text>
+  <text x="960" y="232" class="s115 m">callback 工具是 agent 唯一入口</text>
+  <text x="960" y="250" class="s115 m">每次触发留记录 + 通知</text>
+  <line x1="960" y1="264" x2="1144" y2="264" stroke="#bfe6ec"/>
+  <text x="960" y="284" class="s115 b" fill="#0e7c90">&lt;callbacks&gt;</text>
+  <text x="960" y="302" class="s11 m">循环任务 + 未完成的一次性任务</text>
+
+  <!-- 通道 → system -->
+  <line x1="386" y1="322" x2="386" y2="356" stroke="#8f4beb" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="394" y="344" class="s11" fill="#6b3fc0">提案 → 确认</text>
+  <line x1="608" y1="322" x2="608" y2="356" stroke="#3370ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="616" y="344" class="s11" fill="#3370ff">目录 + SKILL.md</text>
+  <line x1="830" y1="322" x2="830" y2="356" stroke="#ff8800" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="838" y="344" class="s11" fill="#d97706">目录 + APP.md</text>
+  <line x1="1052" y1="322" x2="1052" y2="356" stroke="#14a9c7" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="1060" y="344" class="s11" fill="#0e7c90">任务清单</text>
+
+  <!-- system -->
+  <rect x="70" y="360" width="1090" height="140" rx="10" fill="#fff8e1" stroke="#f5b00e"/>
+  <text x="86" y="384" class="s13 b t">下一轮 system prompt <tspan class="s11 m" font-weight="400">base 在会话创建时组装一次；每轮只重写 Messages[0]；段落顺序固定，一个事实只住一个段</tspan></text>
+
+  <rect x="86" y="396" width="110" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="141" y="414" text-anchor="middle" class="s11 mono m">&lt;workspace&gt;</text>
+  <rect x="202" y="396" width="90" height="28" rx="7" fill="#f5eeff" stroke="#8f4beb"/>
+  <text x="247" y="414" text-anchor="middle" class="s11 mono" fill="#6b3fc0">&lt;memory&gt;</text>
+  <rect x="298" y="396" width="90" height="28" rx="7" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="343" y="414" text-anchor="middle" class="s11 mono" fill="#3370ff">&lt;skills&gt;</text>
+  <rect x="394" y="396" width="80" height="28" rx="7" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="434" y="414" text-anchor="middle" class="s11 mono" fill="#d97706">&lt;apps&gt;</text>
+  <rect x="480" y="396" width="100" height="28" rx="7" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="530" y="414" text-anchor="middle" class="s11 mono" fill="#0e7c90">&lt;callbacks&gt;</text>
+  <rect x="586" y="396" width="80" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="626" y="414" text-anchor="middle" class="s11 mono m">&lt;media&gt;</text>
+  <rect x="672" y="396" width="90" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="717" y="414" text-anchor="middle" class="s11 mono m">&lt;models&gt;</text>
+  <rect x="768" y="396" width="80" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="808" y="414" text-anchor="middle" class="s11 mono m">&lt;mcp&gt;</text>
+  <rect x="854" y="396" width="100" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="904" y="414" text-anchor="middle" class="s11 mono m">&lt;local_api&gt;</text>
+  <rect x="960" y="396" width="90" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="1005" y="414" text-anchor="middle" class="s11 mono m">&lt;action&gt;</text>
+  <rect x="1056" y="396" width="90" height="28" rx="7" fill="#ffffff" stroke="#8f959e"/>
+  <text x="1101" y="414" text-anchor="middle" class="s11 mono m">&lt;output&gt;</text>
+
+  <text x="86" y="448" class="s12 m">轮内变化：下一轮开头插 &lt;resource_change&gt;（技能 / MCP / 模型 / 记忆 / 快应用 / 回调 / 多媒体），附变更后的完整清单，同时发 resource.change 给前端。</text>
+  <text x="86" y="470" class="s12 m">正文按需：load_skill(name) · load_app(name) · memory project-read · 按路径读 trace.jsonl。清单很小常驻，正文很大按需。</text>
+  <text x="86" y="490" class="s12 m">两个不注入：项目记忆正文只给索引；话题树只是侧栏索引，不进上下文。</text>
+
+  <!-- 回路 -->
+  <path d="M 70 430 C 18 430, 18 215, 66 215" fill="none" stroke="#d97706" stroke-width="1.5" stroke-dasharray="6 4" marker-end="url(#arry)"/>
+  <text x="30" y="322" text-anchor="middle" class="s11" fill="#d97706" transform="rotate(-90 30 322)">下一轮，带着这些开工</text>
+</svg>

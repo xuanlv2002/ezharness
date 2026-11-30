@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 670" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <marker id="arrg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#34c724"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .f { fill: #8f959e; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+      .s11 { font-size: 11px; }
+      .s12 { font-size: 12px; }
+      .s13 { font-size: 13px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="670" fill="#ffffff"/>
+
+  <text x="40" y="46" font-size="24" class="t b">会话树：节点是世代，线是路径</text>
+  <text x="40" y="74" font-size="13.5" class="m">topics.json 只记「根 → 当前叶」；分叉加线，归档换叶，切线不打断后台轮次</text>
+
+  <!-- 线 A 括线 -->
+  <path d="M100 118 L100 110 L490 110 L490 118" fill="none" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="295" y="102" text-anchor="middle" class="s12 b" fill="#3370ff">线 A · RootID = s_a1</text>
+
+  <!-- 线 A -->
+  <line x1="120" y1="150" x2="278" y2="150" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="200" y="142" text-anchor="middle" class="s11 m">compact</text>
+  <line x1="300" y1="150" x2="468" y2="150" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="385" y="142" text-anchor="middle" class="s11 m">compact</text>
+
+  <circle cx="110" cy="150" r="10" fill="#eef4ff" stroke="#3370ff" stroke-width="2"/>
+  <text x="110" y="178" text-anchor="middle" class="mono s12 b t">s_a1</text>
+  <text x="110" y="194" text-anchor="middle" class="s11 f">new</text>
+  <rect x="80" y="120" width="60" height="16" rx="8" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="110" y="132" text-anchor="middle" class="s11 f">Archived</text>
+
+  <circle cx="290" cy="150" r="10" fill="#f5f6f7" stroke="#8f959e" stroke-width="2"/>
+  <text x="290" y="178" text-anchor="middle" class="mono s12 b t">s_a2</text>
+  <rect x="260" y="120" width="60" height="16" rx="8" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="290" y="132" text-anchor="middle" class="s11 f">Archived</text>
+
+  <circle cx="480" cy="150" r="10" fill="#eaf8ee" stroke="#34c724" stroke-width="2"/>
+  <text x="480" y="178" text-anchor="middle" class="mono s12 b t">s_a3</text>
+  <text x="480" y="194" text-anchor="middle" class="s11" fill="#1e8e3e">当前叶 · 可在跑</text>
+
+  <!-- fork A→B -->
+  <line x1="290" y1="160" x2="290" y2="298" stroke="#ff8800" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr)"/>
+  <text x="300" y="232" class="s11" fill="#d97706">fork @ s_a2 的第 7 条消息</text>
+
+  <!-- 线 B 括线 -->
+  <path d="M275 356 L275 364 L495 364 L495 356" fill="none" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="385" y="380" text-anchor="middle" class="s12 b" fill="#3370ff">线 B · RootID = s_b1</text>
+
+  <!-- 线 B -->
+  <line x1="300" y1="310" x2="468" y2="310" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="385" y="302" text-anchor="middle" class="s11 m">compact</text>
+
+  <circle cx="290" cy="310" r="10" fill="#f5f6f7" stroke="#8f959e" stroke-width="2"/>
+  <text x="290" y="338" text-anchor="middle" class="mono s12 b t">s_b1</text>
+  <rect x="260" y="280" width="60" height="16" rx="8" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="290" y="292" text-anchor="middle" class="s11 f">Archived</text>
+
+  <circle cx="480" cy="310" r="10" fill="#eaf8ee" stroke="#34c724" stroke-width="2"/>
+  <text x="480" y="338" text-anchor="middle" class="mono s12 b t">s_b2</text>
+  <text x="480" y="354" text-anchor="middle" class="s11" fill="#1e8e3e">当前叶</text>
+
+  <!-- fork B→C -->
+  <line x1="283" y1="318" x2="158" y2="450" stroke="#ff8800" stroke-width="1.5" stroke-dasharray="5 3" marker-end="url(#arr)"/>
+  <text x="150" y="400" class="s11" fill="#d97706">fork @ s_b1 的第 3 条消息</text>
+
+  <!-- 线 C -->
+  <circle cx="150" cy="460" r="10" fill="#eaf8ee" stroke="#34c724" stroke-width="2"/>
+  <text x="150" y="488" text-anchor="middle" class="mono s12 b t">s_c1</text>
+  <text x="150" y="504" text-anchor="middle" class="s11" fill="#1e8e3e">当前叶 · 和 A、B 同时在跑</text>
+  <text x="150" y="530" text-anchor="middle" class="s12 b" fill="#3370ff">线 C · RootID = s_c1</text>
+
+  <!-- task 分身 -->
+  <line x1="490" y1="318" x2="580" y2="438" stroke="#8f959e" stroke-width="1.2" stroke-dasharray="3 3"/>
+  <rect x="520" y="440" width="200" height="72" rx="8" fill="#fafbfc" stroke="#8f959e" stroke-dasharray="5 4"/>
+  <text x="532" y="462" class="mono s12 b t">sessions/&lt;id&gt;/forks/&lt;forkId&gt;/</text>
+  <text x="532" y="480" class="s11 m">task 分身：只存增量</text>
+  <text x="532" y="496" class="s11 m">答案汇回主轮，不算一条线</text>
+
+  <!-- ── 右侧四张卡 ── -->
+  <rect x="760" y="100" width="400" height="118" rx="8" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="774" y="124" class="mono s13 b t">节点 = sessions/&lt;id&gt;/</text>
+  <text x="774" y="148" class="s12 m">一个世代一份：trace.jsonl · session.json · prefs.json</text>
+  <text x="774" y="168" class="s12 m">归档后只翻 Archived 位，内容不动</text>
+  <text x="774" y="188" class="s12 m">新世代沿 compress 边指回旧库，前端可一路翻上去</text>
+  <text x="774" y="206" class="s11 f"> prefs.json：模型 / 思考 / 审批，随线换代不丢</text>
+
+  <rect x="760" y="232" width="400" height="118" rx="8" fill="#f5eeff" stroke="#8f4beb"/>
+  <text x="774" y="256" class="mono s13 b t">线 = RootID（topics.json 条目）</text>
+  <text x="774" y="280" class="s12 mono m">{ id: 线根, leafId: 当前叶, kind: new | fork }</text>
+  <text x="774" y="300" class="s12 m">身份是根；compact 只改 leafId，不新增条目</text>
+  <text x="774" y="320" class="s12 m">侧栏 / 标签 / 收藏都以根为身份</text>
+  <text x="774" y="338" class="s11 f">origin 记分叉源（展示用）</text>
+
+  <rect x="760" y="364" width="400" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="774" y="388" class="s13 b t">分叉 fork</text>
+  <text x="774" y="412" class="s12 m">对任意一条消息：复制 [0, anchor] 完整前缀（含选中那条）</text>
+  <text x="774" y="432" class="s12 m">→ 新节点 LineRoot = 自己，Kind = fork → 新线独立运行</text>
+  <text x="774" y="452" class="s12 m">新线继承来源的模型 / 思考 / 审批偏好</text>
+  <text x="774" y="470" class="s11 f">适合「同一段前提换模型再试一次」</text>
+
+  <rect x="760" y="496" width="400" height="118" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="774" y="520" class="s13 b t">归档换代 compact</text>
+  <text x="774" y="544" class="s12 m">旧节点 Archived = true；模型视图生成交接摘要（≤ 300 字）</text>
+  <text x="774" y="564" class="s12 m">→ 新节点空置起步：base 重载 + &lt;compact-summary&gt;</text>
+  <text x="774" y="584" class="s12 m">　+ 旧库 trace.jsonl 绝对路径；线不变，叶变</text>
+  <text x="774" y="602" class="s11 f">对模型透明，像「记忆翻页」</text>
+
+  <!-- 底部：后台并行 -->
+  <rect x="40" y="556" width="680" height="86" rx="10" fill="#ffffff" stroke="#8f959e" stroke-dasharray="6 4"/>
+  <text x="56" y="580" class="s13 b t">后台并行</text>
+  <text x="56" y="602" class="s12 m">切换分支只改 Hub.SetActive，不取消正在跑的轮次；切回时 SubscribeWithReplay</text>
+  <text x="56" y="620" class="s12 m">回放整轮聚合帧 + 未决请求（审批 / 提问 / 计划）；关闭标签才取消该线当前轮。</text>
+</svg>

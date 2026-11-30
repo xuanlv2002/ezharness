@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 700" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <marker id="arro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#d97706"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .f { fill: #8f959e; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+      .s11 { font-size: 11px; }
+      .s115 { font-size: 11.5px; }
+      .s12 { font-size: 12px; }
+      .s13 { font-size: 13px; }
+      .s14 { font-size: 14px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="700" fill="#ffffff"/>
+
+  <text x="40" y="46" font-size="24" class="t b">快应用协议：一个目录，三个消费者</text>
+  <text x="40" y="74" font-size="13.5" class="m">协议只约定「怎么被发现、怎么启动、怎么被 agent 调用」；技术栈、接口形态由应用自己决定</text>
+
+  <!-- ═══════════ 目录 ═══════════ -->
+  <rect x="40" y="96" width="480" height="330" rx="12" fill="#fafbfc" stroke="#dee0e3"/>
+  <text x="56" y="124" class="mono s14 b t">apps/certprobe/</text>
+  <text x="464" y="124" text-anchor="end" class="s11 f">app-id = 目录名，全局唯一，创建后不改</text>
+
+  <rect x="56" y="140" width="4" height="48" rx="2" fill="#3370ff"/>
+  <text x="72" y="158" class="mono s13 b" fill="#3370ff">app.quick</text>
+  <text x="72" y="175" class="s12 m">声明：title · description · version · entry · backend</text>
+  <text x="72" y="191" class="s12 m">icon · document · callbacks；未识别字段一律忽略</text>
+
+  <rect x="56" y="196" width="4" height="48" rx="2" fill="#34c724"/>
+  <text x="72" y="214" class="mono s13 b" fill="#1e8e3e">index.html</text>
+  <text x="72" y="231" class="s12 m">前端入口（entry）；必须在应用目录内，拒绝绝对路径与 ..</text>
+  <text x="72" y="247" class="s12 m">缺省 index.html；页面用什么写随你</text>
+
+  <rect x="56" y="252" width="4" height="48" rx="2" fill="#ff8800"/>
+  <text x="72" y="270" class="mono s13 b" fill="#d97706">APP.md</text>
+  <text x="72" y="287" class="s12 m">调用文档；含「# Agent 调用」标题 → 对 agent 可调用</text>
+  <text x="72" y="303" class="s12 m">入口 / 输入 / 输出 / 副作用 / 失败语义 / 就绪条件</text>
+
+  <rect x="56" y="308" width="4" height="48" rx="2" fill="#8f959e"/>
+  <text x="72" y="326" class="mono s13 b" fill="#646a73">CHANGELOG.md</text>
+  <text x="72" y="343" class="s12 m">版本记录；约定，不做强校验</text>
+  <text x="72" y="359" class="s12 m">agent 每次交付追加一条，version 同步升</text>
+
+  <rect x="56" y="364" width="4" height="48" rx="2" fill="#8f4beb"/>
+  <text x="72" y="382" class="mono s13 b" fill="#6b3fc0">server.py</text>
+  <text x="72" y="399" class="s12 m">可选后端：backend 命令在应用目录前台执行，送进共享终端</text>
+  <text x="72" y="415" class="s12 m">窗口先开、后端后起，页面首次请求自带重试</text>
+
+  <!-- app.quick 示例 -->
+  <rect x="40" y="444" width="480" height="150" rx="10" fill="#ffffff" stroke="#8f959e"/>
+  <text x="56" y="466" class="mono s115 b t">app.quick</text>
+  <text x="56" y="484" class="s115 mono t">{</text>
+  <text x="72" y="501" class="s115 mono m">"title": "证书探测",  "version": "1.1.0",</text>
+  <text x="72" y="518" class="s115 mono m">"entry": "index.html",  "backend": "python server.py",</text>
+  <text x="72" y="535" class="s115 mono m">"description": "探测域名 HTTPS 证书链与到期时间",</text>
+  <text x="72" y="552" class="s115 mono m">"callbacks": [{ "name": "daily-digest", "method": "POST",</text>
+  <text x="72" y="569" class="s115 mono m">               "url": "http://127.0.0.1:18731/api/digest" }]</text>
+  <text x="56" y="586" class="s115 mono t">}</text>
+
+  <!-- 目录 → 消费者 -->
+  <line x1="522" y1="164" x2="594" y2="161" stroke="#3370ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="522" y1="222" x2="594" y2="300" stroke="#34c724" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="522" y1="280" x2="594" y2="466" stroke="#ff8800" stroke-width="1.5" marker-end="url(#arro)"/>
+
+  <!-- ═══════════ 内核 ═══════════ -->
+  <rect x="600" y="96" width="560" height="130" rx="8" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="614" y="120" class="s13 b t">内核 core <tspan class="s12 f" font-weight="400">← 读 app.quick</tspan></text>
+  <text x="614" y="144" class="s12 m">扫 apps/ 发现含 app.quick 的目录（损坏即跳过，按名排序）</text>
+  <text x="614" y="166" class="s12 m">GET /apps/&lt;id&gt;/* 原样伺服，不改写内容</text>
+  <text x="614" y="188" class="s12 m">POST /api/apps/open → 开窗；有 backend 则在应用目录前台起进程，送进共享终端</text>
+  <text x="614" y="210" class="s12 m">save_app 增量写 app.quick / index.html；DELETE 卸载 = 停后端 + 删目录 + 清钉选</text>
+
+  <!-- ═══════════ 人 ═══════════ -->
+  <rect x="600" y="250" width="560" height="130" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="614" y="274" class="s13 b t">人 <tspan class="s12 f" font-weight="400">← 打开 index.html</tspan></text>
+  <text x="614" y="298" class="s12 m">快应用页卡片「启动」→ 独立窗口（Electron BrowserWindow 1000×700）</text>
+  <text x="614" y="320" class="s12 m">钉住 ≤ 3 个 → 左侧菜单 → 主窗口内嵌 iframe（QuickAppView）</text>
+  <text x="614" y="342" class="s12 m">对话里的 app:// chip、桌面宠物环形菜单也能直接打开</text>
+  <text x="614" y="364" class="s12 m">web 形态没有壳 → window.open 回退</text>
+
+  <!-- ═══════════ agent ═══════════ -->
+  <rect x="600" y="404" width="560" height="130" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="614" y="428" class="s13 b t">agent <tspan class="s12 f" font-weight="400">← 读 APP.md</tspan></text>
+  <text x="614" y="452" class="s12 m">&lt;apps&gt; 清单常驻 system：名 · 标题 · 版本 · 描述 · 是否可调用（会话创建时固定）</text>
+  <text x="614" y="474" class="s12 m">load_app(name) 读 APP.md → 按文档调用：window.x(...) / HTTP / CLI，由应用定义</text>
+  <text x="614" y="496" class="s12 m">内核不提供统一 app_call：接口形态不写死</text>
+  <text x="614" y="518" class="s12 m">轮内增删改 → 下一轮开头 &lt;resource_change&gt;</text>
+
+  <!-- 页面能力 -->
+  <rect x="600" y="544" width="560" height="50" rx="8" fill="#f5eeff" stroke="#8f4beb"/>
+  <text x="614" y="566" class="s12 t"><tspan class="b">页面能自己干活：</tspan>引 /api/open/sdk.js，用 OpenAPI 令牌初始化后</text>
+  <text x="614" y="584" class="s12 m">ez.model.call(...) · ez.mcp.call(...) · ez.gen.image / speech / video(...) — 快应用是本地服务，不只是壳</text>
+
+  <!-- ═══════════ 四级收敛 ═══════════ -->
+  <rect x="40" y="612" width="1120" height="70" rx="10" fill="#fff8e1" stroke="#f5b00e"/>
+  <text x="1136" y="630" text-anchor="end" class="s11 f">四级收敛：不确定性逐级减少，复用逐级增加 — 探索交给循环，重复交给代码</text>
+
+  <rect x="56" y="636" width="190" height="34" rx="8" fill="#ffffff" stroke="#8f959e"/>
+  <text x="151" y="658" text-anchor="middle" class="s12 t">自然语言 · 模型理解</text>
+  <line x1="248" y1="653" x2="276" y2="653" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <rect x="280" y="636" width="220" height="34" rx="8" fill="#ffffff" stroke="#8f959e"/>
+  <text x="390" y="658" text-anchor="middle" class="s12 t">MCP · 模型调用原子能力</text>
+  <line x1="502" y1="653" x2="530" y2="653" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <rect x="534" y="636" width="240" height="34" rx="8" fill="#ffffff" stroke="#8f959e"/>
+  <text x="654" y="658" text-anchor="middle" class="s12 t">skill · 模型按 SKILL.md 执行</text>
+  <line x1="776" y1="653" x2="804" y2="653" stroke="#d97706" stroke-width="1.5" marker-end="url(#arro)"/>
+  <rect x="808" y="636" width="300" height="34" rx="8" fill="#fff3e5" stroke="#ff8800" stroke-width="1.5"/>
+  <text x="958" y="658" text-anchor="middle" class="s12 b t">快应用 · 代码执行，模型只在判断处出现</text>
+</svg>

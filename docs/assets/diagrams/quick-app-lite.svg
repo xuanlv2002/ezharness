@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+    </style>
+  </defs>
+  <rect width="1200" height="300" fill="#ffffff"/>
+
+  <!-- 目录 -->
+  <rect x="60" y="50" width="340" height="200" rx="12" fill="#fafbfc" stroke="#dee0e3" stroke-width="1.5"/>
+  <text x="84" y="86" font-size="16" class="mono b t">apps/&lt;id&gt;/</text>
+  <rect x="84" y="108" width="292" height="36" rx="8" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="100" y="132" font-size="14" class="mono b" fill="#3370ff">app.quick</text>
+  <text x="360" y="132" text-anchor="end" font-size="12" class="m">声明</text>
+  <rect x="84" y="152" width="292" height="36" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="100" y="176" font-size="14" class="mono b" fill="#1e8e3e">index.html</text>
+  <text x="360" y="176" text-anchor="end" font-size="12" class="m">入口</text>
+  <rect x="84" y="196" width="292" height="36" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="100" y="220" font-size="14" class="mono b" fill="#d97706">APP.md</text>
+  <text x="360" y="220" text-anchor="end" font-size="12" class="m">agent 怎么调</text>
+
+  <!-- 箭头 -->
+  <line x1="402" y1="126" x2="548" y2="85" stroke="#3370ff" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="402" y1="170" x2="548" y2="150" stroke="#34c724" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="402" y1="214" x2="548" y2="215" stroke="#ff8800" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- 内核 -->
+  <rect x="560" y="50" width="580" height="70" rx="12" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="584" y="82" font-size="16" class="b t">内核</text>
+  <text x="584" y="104" font-size="13" class="m">扫 apps/ 发现 · /apps/&lt;id&gt;/ 伺服 · 起后端</text>
+
+  <!-- 人 -->
+  <rect x="560" y="135" width="580" height="70" rx="12" fill="#eaf8ee" stroke="#34c724" stroke-width="1.5"/>
+  <text x="584" y="167" font-size="16" class="b t">人</text>
+  <text x="584" y="189" font-size="13" class="m">卡片启动 · 钉侧栏 · 独立窗口</text>
+
+  <!-- agent -->
+  <rect x="560" y="220" width="580" height="70" rx="12" fill="#fff3e5" stroke="#ff8800" stroke-width="1.5"/>
+  <text x="584" y="252" font-size="16" class="b t">agent</text>
+  <text x="584" y="274" font-size="13" class="m">&lt;apps&gt; 清单发现 · load_app 读文档 · 按文档调用</text>
+</svg>
