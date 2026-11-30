@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 920" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .f { fill: #8f959e; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+      .s12 { font-size: 12px; }
+      .s13 { font-size: 13px; }
+      .s14 { font-size: 14.5px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="920" fill="#ffffff"/>
+
+  <!-- 标题 -->
+  <text x="40" y="46" font-size="24" class="t b">ezharness 架构</text>
+  <text x="40" y="74" font-size="13.5" class="m">一个常驻 core，三个入口；前端只构建一次，嵌进 core 二进制</text>
+
+  <!-- ───────────── 入口层 ───────────── -->
+  <rect x="40" y="96" width="1120" height="164" rx="12" fill="#fafbfc" stroke="#dee0e3"/>
+  <rect x="56" y="108" width="70" height="24" rx="6" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="91" y="124" text-anchor="middle" font-size="12" class="b" fill="#0e7c90">入口层</text>
+  <text x="1136" y="124" text-anchor="end" class="s12 f">三个入口都只是 core 的客户端；退出任何一个都不碰 core</text>
+
+  <!-- 桌面壳 -->
+  <rect x="64" y="146" width="340" height="98" rx="8" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="80" y="170" class="mono s14 b t">ezharness-desktop.exe</text>
+  <text x="80" y="190" class="s12 m">Electron 壳 · 只做壳，不做业务</text>
+  <text x="80" y="208" class="s12 m">窗口 · 托盘 · 悬浮球 · 便签小窗 · 通知窗</text>
+  <text x="80" y="226" class="s12 m">WebContentsView 浏览器桥（WS 连 core）</text>
+
+  <!-- 浏览器 -->
+  <rect x="424" y="146" width="340" height="98" rx="8" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="440" y="170" class="s14 b t">浏览器（web 形态）</text>
+  <text x="440" y="190" class="s12 m">任意浏览器打开 http://127.0.0.1:5260</text>
+  <text x="440" y="208" class="s12 m">与桌面端加载同一份内嵌 SPA</text>
+  <text x="440" y="226" class="s12 m">没有桥 → 浏览器工具走无头后端</text>
+
+  <!-- CLI -->
+  <rect x="784" y="146" width="352" height="98" rx="8" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="800" y="170" class="mono s14 b t">ezharness.exe</text>
+  <text x="800" y="190" class="s12 m">CLI / TUI · 纯 HTTP 客户端，不 import core</text>
+  <text x="800" y="208" class="s12 m">无参进 TUI · chat 单轮 · server / stop / status / logs</text>
+  <text x="800" y="226" class="s12 m">读 server.json → 探活 → 附着或 detached 拉起</text>
+
+  <!-- 入口 → core -->
+  <line x1="234" y1="244" x2="234" y2="298" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="234" y="266" text-anchor="middle" class="s12 m">HTTP · SSE · WS</text>
+  <text x="234" y="284" text-anchor="middle" class="s12 f">spawn --root → 等 /api/app/health 就绪</text>
+  <line x1="594" y1="244" x2="594" y2="298" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="594" y="266" text-anchor="middle" class="s12 m">HTTP · SSE · WS</text>
+  <line x1="960" y1="244" x2="960" y2="298" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="960" y="266" text-anchor="middle" class="s12 m">HTTP · SSE · WS</text>
+  <text x="960" y="284" text-anchor="middle" class="s12 f">ensureCore：server.json → 探活 → 附着或拉起</text>
+
+  <!-- ───────────── 服务层 ───────────── -->
+  <rect x="40" y="300" width="1120" height="352" rx="12" fill="#fafbfc" stroke="#dee0e3"/>
+  <rect x="56" y="312" width="70" height="24" rx="6" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="91" y="328" text-anchor="middle" font-size="12" class="b" fill="#0e7c90">服务层</text>
+  <text x="140" y="329" class="mono s14 b t">ezharness-core.exe</text>
+  <text x="310" y="329" class="s12 m">Go · gin · 常驻单实例 · 只绑 127.0.0.1 · bind 成功即写 server.json {port, pid, version, dataDir}，退出即删</text>
+
+  <!-- 内嵌 SPA -->
+  <rect x="64" y="346" width="1072" height="40" rx="8" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="80" y="364" class="s13 b t">内嵌前端 SPA</text>
+  <text x="190" y="364" class="s12 m">Svelte 5 · Vite 构建到 web/dist → go:embed all:web/dist → 随 core 二进制走；桌面端与浏览器加载的是同一份</text>
+  <text x="80" y="380" class="s12 f">App.svelte 用 $state 切视图（对话 · 便签 · 模型 · 多媒体 · 记忆 · 快应用 · 回调 · MCP · 安全 · 设置）；桌面多窗靠 query（?pet / ?notice / ?pins / ?popout）</text>
+
+  <!-- 两面 API + 实时通道 -->
+  <rect x="64" y="398" width="260" height="90" rx="8" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="76" y="418" class="mono s13 b t">会话面 /api/*</text>
+  <text x="76" y="436" class="s12 m">EzHarnessToken 头 · 只读请求认 cookie</text>
+  <text x="76" y="452" class="s12 m">WS 令牌走子协议 ["agent-auth", token]</text>
+  <text x="76" y="468" class="s12 m">sessions · topics · settings · memory</text>
+  <text x="76" y="484" class="s12 m">apps · callbacks · workspace · pinboard</text>
+
+  <rect x="336" y="398" width="260" height="90" rx="8" fill="#f5eeff" stroke="#8f4beb"/>
+  <text x="348" y="418" class="mono s13 b t">OpenAPI 面 /api/open/*</text>
+  <text x="348" y="436" class="s12 m">EzHarnessOpenToken · CORS * · 不认登录态</text>
+  <text x="348" y="452" class="s12 m">model/call · mcp/call · mcp/oauth/*</text>
+  <text x="348" y="468" class="s12 m">image · audio · video /call</text>
+  <text x="348" y="484" class="s12 m">media/jobs · sdk.js</text>
+
+  <rect x="608" y="398" width="256" height="90" rx="8" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="620" y="418" class="s13 b t">SSE 事件流</text>
+  <text x="620" y="436" class="mono s12 m">GET /api/sessions/:id/events</text>
+  <text x="620" y="452" class="s12 m">首帧 replay.sync，之后增量推送</text>
+  <text x="620" y="468" class="s12 m">message · tool · decision</text>
+  <text x="620" y="484" class="s12 m">trim · compact · resource.change</text>
+
+  <rect x="876" y="398" width="260" height="90" rx="8" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="888" y="418" class="s13 b t">WebSocket</text>
+  <text x="888" y="436" class="mono s12 m">GET /api/terminal/ws</text>
+  <text x="888" y="452" class="s12 m">单连接多路复用，人 &amp; agent 共写</text>
+  <text x="888" y="468" class="mono s12 m">GET /api/browser/bridge</text>
+  <text x="888" y="484" class="s12 m">桌面壳连入，转发 browser_* 指令</text>
+
+  <!-- 能力模块 -->
+  <text x="64" y="508" class="s12 b f">能力模块</text>
+
+  <rect x="64" y="518" width="170" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="76" y="540" class="s13 b t">agent 引擎</text>
+  <text x="76" y="560" class="s12 m">ezloop 库 + hooks：</text>
+  <text x="76" y="576" class="s12 m">trim · archive · trace</text>
+  <text x="76" y="592" class="s12 m">remind · guard · sessionstore</text>
+  <text x="76" y="608" class="s12 m">memory · plan · reschange</text>
+
+  <rect x="246" y="518" width="170" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="258" y="540" class="s13 b t">终端池</text>
+  <text x="258" y="560" class="s12 m">每个标签一个真实</text>
+  <text x="258" y="576" class="s12 m">ConPTY 进程</text>
+  <text x="258" y="592" class="s12 m">人 &amp; agent 写同一个 shell</text>
+  <text x="258" y="608" class="s12 m">256KB 环形缓冲回放</text>
+
+  <rect x="428" y="518" width="170" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="440" y="540" class="s13 b t">浏览器</text>
+  <text x="440" y="560" class="s12 m">桥后端优先（桌面在场）</text>
+  <text x="440" y="576" class="s12 m">chromedp 无头兜底</text>
+  <text x="440" y="592" class="s12 m">不捆绑浏览器</text>
+  <text x="440" y="608" class="s12 m">探测不到给安装指引</text>
+
+  <rect x="610" y="518" width="170" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="622" y="540" class="s13 b t">MCP router</text>
+  <text x="622" y="560" class="s12 m">全局单例连接池</text>
+  <text x="622" y="576" class="s12 m">http · sse · stdio</text>
+  <text x="622" y="592" class="s12 m">OAuth 授权</text>
+  <text x="622" y="608" class="s12 m">allow 只约束模型</text>
+
+  <rect x="792" y="518" width="170" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="804" y="540" class="s13 b t">快应用</text>
+  <text x="804" y="560" class="s12 m">扫 apps/ 发现</text>
+  <text x="804" y="576" class="mono s12 m">GET /apps/&lt;id&gt;/</text>
+  <text x="804" y="592" class="s12 m">save_app · load_app</text>
+  <text x="804" y="608" class="s12 m">钉住 ≤ 3 个</text>
+
+  <rect x="974" y="518" width="170" height="118" rx="8" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="986" y="540" class="s13 b t">回调 · 多媒体</text>
+  <text x="986" y="560" class="s12 m">once / interval / cron</text>
+  <text x="986" y="576" class="s12 m">会话 · 快应用 · 脚本</text>
+  <text x="986" y="592" class="s12 m">image · audio · video</text>
+  <text x="986" y="608" class="s12 m">每日配额 20 / 20 / 3</text>
+
+  <!-- core → 数据 -->
+  <line x1="600" y1="652" x2="600" y2="684" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="616" y="674" class="s12 m">读写（core 启动即 chdir 到数据目录）</text>
+
+  <!-- ───────────── 数据层 ───────────── -->
+  <rect x="40" y="688" width="1120" height="150" rx="12" fill="#fafbfc" stroke="#dee0e3"/>
+  <rect x="56" y="700" width="70" height="24" rx="6" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="91" y="716" text-anchor="middle" font-size="12" class="b" fill="#0e7c90">数据层</text>
+  <text x="140" y="717" class="mono s13 b t">&lt;应用根&gt;/data</text>
+  <text x="262" y="717" class="s12 m">安装版 %APPDATA%\ezharness\data（macOS ~/Library/Application Support/ezharness · Linux ~/.config/ezharness）· 开发态 release/dev/data · 升级不丢</text>
+
+  <rect x="64" y="730" width="208" height="94" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="76" y="752" class="mono s13 b t">sessions/&lt;id&gt;/</text>
+  <text x="76" y="772" class="s12 m">trace.jsonl — 只追加</text>
+  <text x="76" y="788" class="s12 m">session.json · prefs.json</text>
+  <text x="76" y="804" class="s12 m">forks/&lt;forkId&gt;/ 分身增量</text>
+
+  <rect x="284" y="730" width="208" height="94" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="296" y="752" class="mono s13 b t">memory/</text>
+  <text x="296" y="772" class="s12 m">longterm/user · soul · projects</text>
+  <text x="296" y="788" class="s12 m">skills/&lt;name&gt;/SKILL.md</text>
+  <text x="296" y="804" class="s12 m">pending-ops.json 记忆提案</text>
+
+  <rect x="504" y="730" width="208" height="94" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="516" y="752" class="mono s13 b t">apps/&lt;app-id&gt;/</text>
+  <text x="516" y="772" class="s12 m">app.quick · index.html</text>
+  <text x="516" y="788" class="s12 m">APP.md · CHANGELOG.md</text>
+  <text x="516" y="804" class="s12 m">后端脚本 / 素材</text>
+
+  <rect x="724" y="730" width="208" height="94" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="736" y="752" class="mono s13 b t">workspace/</text>
+  <text x="736" y="772" class="s12 m">agent 默认工作目录</text>
+  <text x="736" y="788" class="s12 m">tmp/ 产物 · browser/ 截图</text>
+  <text x="736" y="804" class="s12 m">tasks/ 任务归档</text>
+
+  <rect x="944" y="730" width="208" height="94" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="956" y="752" class="s13 b t">配置与状态</text>
+  <text x="956" y="772" class="s12 m">models · media · mcp · callbacks</text>
+  <text x="956" y="788" class="s12 m">settings · topics · pinboard</text>
+  <text x="956" y="804" class="s12 m">toolRules · stats · auth · openapi</text>
+
+  <!-- ───────────── 外部 ───────────── -->
+  <rect x="40" y="852" width="1120" height="46" rx="10" fill="#ffffff" stroke="#8f959e" stroke-dasharray="6 4"/>
+  <text x="600" y="880" text-anchor="middle" font-size="12.5" class="m">外部 ｜ 模型 API（openai · responses · anthropic 协议）· 图 / 音 / 视频生成模型 · MCP servers（http · sse · stdio）· 本机 Chrome / Edge（无头后端）</text>
+</svg>

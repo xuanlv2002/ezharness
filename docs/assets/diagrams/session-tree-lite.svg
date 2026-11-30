@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <marker id="arro" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#ff8800"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+    </style>
+  </defs>
+  <rect width="1200" height="300" fill="#ffffff"/>
+
+  <!-- 线 A -->
+  <path d="M100 52 L100 44 L640 44 L640 52" fill="none" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="370" y="36" text-anchor="middle" font-size="12" class="b" fill="#3370ff">线 A</text>
+  <line x1="120" y1="90" x2="298" y2="90" stroke="#646a73" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="210" y="80" text-anchor="middle" font-size="12" class="m">归档</text>
+  <line x1="320" y1="90" x2="498" y2="90" stroke="#646a73" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="410" y="80" text-anchor="middle" font-size="12" class="m">归档</text>
+  <circle cx="110" cy="90" r="14" fill="#f5f6f7" stroke="#8f959e" stroke-width="2.5"/>
+  <circle cx="310" cy="90" r="14" fill="#f5f6f7" stroke="#8f959e" stroke-width="2.5"/>
+  <circle cx="510" cy="90" r="14" fill="#eaf8ee" stroke="#34c724" stroke-width="2.5"/>
+  <text x="540" y="95" font-size="12" fill="#1e8e3e">当前叶</text>
+
+  <!-- fork A → B -->
+  <line x1="310" y1="104" x2="310" y2="174" stroke="#ff8800" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arro)"/>
+  <text x="322" y="145" font-size="12" fill="#d97706">分叉</text>
+
+  <!-- 线 B -->
+  <path d="M288 222 L288 230 L640 230 L640 222" fill="none" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="464" y="248" text-anchor="middle" font-size="12" class="b" fill="#3370ff">线 B</text>
+  <line x1="320" y1="190" x2="498" y2="190" stroke="#646a73" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="410" y="180" text-anchor="middle" font-size="12" class="m">归档</text>
+  <circle cx="310" cy="190" r="14" fill="#f5f6f7" stroke="#8f959e" stroke-width="2.5"/>
+  <circle cx="510" cy="190" r="14" fill="#eaf8ee" stroke="#34c724" stroke-width="2.5"/>
+  <text x="540" y="195" font-size="12" fill="#1e8e3e">当前叶</text>
+
+  <!-- fork B → C -->
+  <line x1="300" y1="200" x2="148" y2="262" stroke="#ff8800" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#arro)"/>
+  <text x="180" y="240" font-size="12" fill="#d97706">分叉</text>
+  <circle cx="140" cy="270" r="14" fill="#eaf8ee" stroke="#34c724" stroke-width="2.5"/>
+  <text x="164" y="275" font-size="12" class="b" fill="#3370ff">线 C</text>
+
+  <!-- 图例 -->
+  <rect x="720" y="50" width="420" height="200" rx="12" fill="#fafbfc" stroke="#dee0e3" stroke-width="1.5"/>
+  <circle cx="752" cy="88" r="9" fill="#f5f6f7" stroke="#8f959e" stroke-width="2"/>
+  <text x="778" y="93" font-size="13" class="t"><tspan class="b">节点</tspan> = 一个世代 sessions/&lt;id&gt;/</text>
+  <circle cx="752" cy="126" r="9" fill="#eaf8ee" stroke="#34c724" stroke-width="2"/>
+  <text x="778" y="131" font-size="13" class="t"><tspan class="b">线</tspan> = 根 → 当前叶，身份是根</text>
+  <line x1="740" y1="164" x2="764" y2="164" stroke="#646a73" stroke-width="2" marker-end="url(#arr)"/>
+  <text x="778" y="169" font-size="13" class="t"><tspan class="b">归档</tspan>：旧节点封存，新节点带摘要起步</text>
+  <line x1="740" y1="202" x2="764" y2="202" stroke="#ff8800" stroke-width="2" stroke-dasharray="5 3" marker-end="url(#arro)"/>
+  <text x="778" y="207" font-size="13" class="t"><tspan class="b">分叉</tspan>：复制前缀，新线独立跑</text>
+</svg>

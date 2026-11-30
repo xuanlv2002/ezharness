@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 410" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+    </style>
+  </defs>
+  <rect width="1200" height="410" fill="#ffffff"/>
+
+  <!-- 入口 -->
+  <rect x="100" y="30" width="300" height="64" rx="12" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="250" y="58" text-anchor="middle" font-size="15" class="b t">桌面端</text>
+  <text x="250" y="80" text-anchor="middle" font-size="12" class="m">Electron 壳</text>
+  <rect x="450" y="30" width="300" height="64" rx="12" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="600" y="58" text-anchor="middle" font-size="15" class="b t">浏览器</text>
+  <text x="600" y="80" text-anchor="middle" font-size="12" class="m">同一份页面</text>
+  <rect x="800" y="30" width="300" height="64" rx="12" fill="#eef4ff" stroke="#3370ff" stroke-width="1.5"/>
+  <text x="950" y="58" text-anchor="middle" font-size="15" class="b t">CLI / TUI</text>
+  <text x="950" y="80" text-anchor="middle" font-size="12" class="m">纯 HTTP 客户端</text>
+
+  <line x1="250" y1="94" x2="250" y2="136" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="600" y1="94" x2="600" y2="136" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <line x1="950" y1="94" x2="950" y2="136" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="262" y="120" font-size="11" class="m">HTTP · SSE · WS</text>
+
+  <!-- core -->
+  <rect x="100" y="140" width="1000" height="170" rx="14" fill="#fff3e5" stroke="#ff8800" stroke-width="2"/>
+  <text x="124" y="172" font-size="16" class="mono b t">ezharness-core.exe</text>
+  <text x="1076" y="172" text-anchor="end" font-size="12" class="m">Go · 常驻单实例 · 只绑 127.0.0.1 · 前端 go:embed 嵌入</text>
+
+  <rect x="124" y="194" width="224" height="92" rx="10" fill="#ffffff" stroke="#ffb366"/>
+  <text x="236" y="226" text-anchor="middle" font-size="14" class="b t">agent 引擎</text>
+  <text x="236" y="248" text-anchor="middle" font-size="12" class="m">ezloop · trim · archive</text>
+  <text x="236" y="266" text-anchor="middle" font-size="12" class="m">trace · remind · guard</text>
+
+  <rect x="368" y="194" width="224" height="92" rx="10" fill="#ffffff" stroke="#ffb366"/>
+  <text x="480" y="226" text-anchor="middle" font-size="14" class="b t">终端 · 浏览器</text>
+  <text x="480" y="248" text-anchor="middle" font-size="12" class="m">真实 PTY · Chromium</text>
+  <text x="480" y="266" text-anchor="middle" font-size="12" class="m">人和 agent 共用</text>
+
+  <rect x="612" y="194" width="224" height="92" rx="10" fill="#ffffff" stroke="#ffb366"/>
+  <text x="724" y="226" text-anchor="middle" font-size="14" class="b t">MCP · 回调 · 多媒体</text>
+  <text x="724" y="248" text-anchor="middle" font-size="12" class="m">连接池 · cron · 配额</text>
+  <text x="724" y="266" text-anchor="middle" font-size="12" class="m">/api/open/* 给脚本</text>
+
+  <rect x="856" y="194" width="224" height="92" rx="10" fill="#ffffff" stroke="#ffb366"/>
+  <text x="968" y="226" text-anchor="middle" font-size="14" class="b t">记忆 · 技能 · 快应用</text>
+  <text x="968" y="248" text-anchor="middle" font-size="12" class="m">清单进 system</text>
+  <text x="968" y="266" text-anchor="middle" font-size="12" class="m">正文按需加载</text>
+
+  <line x1="600" y1="310" x2="600" y2="340" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <!-- 数据 -->
+  <rect x="100" y="344" width="1000" height="56" rx="12" fill="#eaf8ee" stroke="#34c724" stroke-width="1.5"/>
+  <text x="124" y="378" font-size="15" class="mono b t">data/</text>
+  <text x="200" y="378" font-size="13" class="m">sessions/ · memory/ · apps/ · workspace/ · topics · models · mcp · callbacks · pinboard</text>
+  <text x="1076" y="378" text-anchor="end" font-size="12" class="m">本机 · 升级不丢</text>
+</svg>

@@ -4,17 +4,12 @@
 
 # ezharness
 
-**把 AI 放进电脑，而不是关在浏览器里。**
-
-翻文件、跑终端、开网页、做图配音剪视频；不断沉淀为你的专用工作台。
+**一个不断沉淀个人资产的桌面端个人助手。**
 
 [![Release](https://img.shields.io/github/v/release/xuanlv2002/ezharness?logo=github)](https://github.com/xuanlv2002/ezharness/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](https://github.com/xuanlv2002/ezharness/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-online-38bdf8?logo=readthedocs)](https://xuanlv2002.github.io/ezharness/)
-[![Go Version](https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go)](https://go.dev)
-[![Frontend](https://img.shields.io/badge/frontend-Svelte%205-ff3e00?logo=svelte)](https://svelte.dev)
-[![Desktop](https://img.shields.io/badge/desktop-Electron-47848f?logo=electron)](https://www.electronjs.org/)
 
 **简体中文** · [English](README.en.md)
 
@@ -24,117 +19,139 @@
   <img src="docs/assets/demo.gif" alt="ezharness" width="860">
 </p>
 
-ezharness 是一个桌面 Agent 工作台。它直接在真实的终端、浏览器和文件上干活；做的小工具、学到的流程、记下的偏好会留下来，下次接着用。
+在你的电脑上跑 agent：真实的终端、浏览器、文件。做出来的东西不随对话消失——小工具变快应用，流程变技能，偏好变记忆，常做的事变定时任务。
 
 ## 特点
 
-| | |
+### 追加式上下文
+
+<img src="docs/assets/diagrams/context-lite.svg" alt="追加式上下文">
+
+会话档案 `trace.jsonl` 只增不改。到水位就地折叠成四节摘要，模型只看摘要 + 最近两轮；时间线渲染全量，整理卡是懒加载边界。→ [详情](https://xuanlv2002.github.io/ezharness/#doc=上下文)
+
+### 快应用协议
+
+<img src="docs/assets/diagrams/quick-app-lite.svg" alt="快应用协议">
+
+一个目录就是一个应用：`app.quick` 声明，`APP.md` 告诉 agent 怎么调。人钉侧栏，agent 读文档调用，接口形态由应用自己定。→ [详情](https://xuanlv2002.github.io/ezharness/#doc=快应用)
+
+### 树状分支
+
+<img src="docs/assets/diagrams/session-tree-lite.svg" alt="会话树">
+
+任意一条消息分叉成新线，长对话归档换代；切线不打断后台轮次。→ [详情](https://xuanlv2002.github.io/ezharness/#doc=会话树)
+
+### 前后端分离
+
+<img src="docs/assets/diagrams/architecture-lite.svg" alt="架构">
+
+一个常驻 core 装下全部能力，前端构建一次嵌进去；桌面端、浏览器、CLI 都是它的入口。→ [详情](https://xuanlv2002.github.io/ezharness/#doc=架构)
+
+<p align="center">
+  <img src="docs/assets/frontend.png" alt="桌面端、浏览器、CLI 同框" width="72%">
+</p>
+<p align="center"><sub>桌面端 · 浏览器 · TUI 同框：同一份页面，三个入口</sub></p>
+
+<details>
+<summary><b>功能一览</b></summary>
+
+| 模块 | 能做什么 |
 | --- | --- |
-| **同一份环境** | 同一个 shell、同一个原生网页；AI 操作时可见，忙时上锁，闲时可直接接管 |
-| **产出留得下** | 流程先写成技能，跑顺后固化成快应用；偏好进记忆，常做的事变定时任务 |
-| **会话是一棵树** | 任意消息分叉，长对话归档换代，分支在后台继续跑 |
-| **本机、单实例、自选模型** | 一个安装包三个入口，core 常驻；文件密钥数据在本机，模型接哪家都行 |
+| 对话 | 时间线、工具卡；审批 / 提问 / 计划确认卡就地决策；`task` 分身并行 |
+| 共享终端 | 每标签一个真实 PTY，人和 agent 写同一个 shell |
+| 共享浏览器 | 内嵌真实 Chromium；AI 操作时上锁，闲时直接接管 |
+| 资源页 | 文本 / Markdown / HTML 编辑保存、Git 对比；Word / PDF / Excel / PPT 预览；图片画板圈注回填 |
+| 便签 | 自由摆放的便签板：截止时间、贴图、关联会话、按天归档；桌面端独立小窗 |
+| 定时回调 | `once` / `interval` / `cron`：给会话发消息、触发快应用端点、跑脚本 |
+| 多媒体 | 图片 / 语音 / 视频生成，统一任务流与每日配额 |
+| 记忆 | `memory` 工具提案，你确认后写入 user / soul / 项目记忆 |
+| 技能 | 内建 8 个，自建放 `memory/skills/`；清单常驻，正文按需 |
+| MCP | http / sse / stdio，OAuth；模型侧只有一个 `mcp_router` |
+| 安全 | 四档审批、命令与路径白名单、OpenAPI 令牌与审计 |
+| 桌面 | 托盘、悬浮球 / 桌面宠物、通知窗、便签窗 |
 
-## 几个例子
+</details>
 
-- **收拾电脑**：「把下载文件夹按项目归好类，重名自动编号。」它去翻目录、建文件夹、改文件名。
-- **修 Bug**：在项目里读代码、跑测试，出错就接着修。
-- **查资料**：「把这几家网站的价格抄成表格。」它开网页、翻页、读表。
-- **做设计**：截图圈出要改的地方，发回去；它接着改。
-- **做素材**：海报、配音、短视频，在同一个工作台里排队生成。
-- **做小工具**：「做个番茄钟。」生成后点开就用，钉在侧栏，下次直接叫。
-- **定时干活**：每天早上九点发日报，每小时同步一次数据，或者跑个备份脚本。
-- **搭自动化**：把跑顺的流程固化成快应用，交给代码执行，不再每轮让模型重跑。
+## 沉淀
+
+| 你做的事 | 留下的东西 | 下一轮 system 里 |
+| --- | --- | --- |
+| 说出偏好、项目约束 | 记忆条目（提案 → 你确认） | `<memory>` |
+| 讲清一套流程 | `SKILL.md` | `<skills>` |
+| 让它做个工具 | `apps/<id>/` 快应用 | `<apps>` |
+| 定一件常做的事 | `callbacks.json` 任务 | `<callbacks>` |
 
 ## 界面
 
 <p align="center">
-  <img src="docs/assets/workspace-drawer.png" width="32%" alt="共享终端">
-  <img src="docs/assets/browser-lock.png" width="32%" alt="共享浏览器">
-  <img src="docs/assets/workbench-accumulated.png" width="32%" alt="快应用与积累">
+  <img src="docs/assets/overview.png" alt="ezharness 主界面" width="92%">
 </p>
-<p align="center"><sub>共享终端 · 共享浏览器 · 快应用与积累</sub></p>
 
 <p align="center">
-  <img src="docs/assets/media-workbench.png" width="49%" alt="多媒体工作台">
-  <img src="docs/assets/image-annotate.gif" width="49%" alt="图片画板标注">
+  <img src="docs/assets/workspace-drawer.png" width="24%" alt="共享终端">
+  <img src="docs/assets/browser-lock.png" width="24%" alt="共享浏览器">
+  <img src="docs/assets/workbench-accumulated.png" width="24%" alt="快应用">
+  <img src="docs/assets/pinboard.png" width="24%" alt="便签板">
 </p>
-<p align="center"><sub>多媒体工作台 · 图片画板标注</sub></p>
-
-## 越用越顺手
-
-| 留下的东西 | 变成什么 |
-| --- | --- |
-| 讲清一次的流程 | 技能，下次它自己读，不用再说一遍 |
-| 跑顺的流程 | 固化成快应用，钉在侧栏或交给代码执行 |
-| 确认过的偏好 | 长期记忆，项目和习惯不用反复交代 |
-| 常做的事 | 定时任务，到点自己跑 |
-
-台面会越用越厚。
 
 ## 快速开始
 
-从 [Releases](https://github.com/xuanlv2002/ezharness/releases) 下载：
+**1. 安装** — 从 [Releases](https://github.com/xuanlv2002/ezharness/releases) 下载，一个包装齐桌面端 + CLI + core：
 
-- **Windows**：`ezharness-desktop-v<版本>-setup.exe`，一次装好桌面端、CLI 和 core；默认写入系统 PATH。配置和数据在 `%APPDATA%\ezharness`，升级不丢。
-- **macOS / Linux**：`.dmg` / `.AppImage` 里带齐三件套。
-- **纯服务端**：跑 `ezharness-core.exe`（或 `ezharness server --detach`），浏览器打开 `http://127.0.0.1:<端口>`。
+| 平台 | 文件 |
+| --- | --- |
+| Windows | `ezharness-desktop-v<版本>-setup.exe`（写入 PATH） |
+| macOS / Linux | `.dmg` / `.AppImage` |
 
-三端用默认密码 `ezharness` 隐式登录，不弹登录页。OpenAPI 没有默认令牌，AI 需要时自己生成。
+ad-hoc 签名，被系统拦下属正常：SmartScreen 点「更多信息 → 仍要运行」，macOS 右键「打开」。
 
-1. 打开「模型」页填 apiKey，点亮新会话默认模型；要生成图片/语音/视频，再到「多媒体 · 模型与限额」配置。
-2. 回对话，把任务交给它。输入框上方可切换本会话的模型、思考强度、审批档位。
-3. 它需要人时（审批、提问、计划确认），决策卡出现在时间线里，顶栏也会提醒。
+**2. 启动** — 打开桌面端，它在后台拉起 core（常驻、只监听 `127.0.0.1:5260`），默认密码静默登录，没有登录页。关掉窗口不停 core。
 
-每个平台附 `SHA256SUMS`；产物为 ad-hoc 签名，被系统拦截时（SmartScreen「更多信息 → 仍要运行」；macOS 右键「打开」）属正常现象。
+**3. 配模型** — 左侧「模型」选预设（智谱 GLM / DeepSeek / 硅基流动）或手填，填 apiKey，点亮默认。要生成图 / 音 / 视频再去「多媒体」配。
 
-## 它由什么组成
+**4. 开始用** — 回到对话直接说。工具卡、审批卡出现在时间线里；AI 跑的命令在右侧「终端」页可见，它开的网页在「浏览器」页。
 
-三个 exe，一个常驻 core。CLI 和桌面端都是 core 的入口，退出都不碰 core。
+**5. CLI**
 
-```mermaid
-flowchart TB
-    CLI["ezharness.exe · CLI / TUI"]
-    DESK["ezharness-desktop.exe · Electron 壳"]
-    WEB["浏览器（web 端形态）"]
-    CORE["ezharness-core.exe · Go + gin · 常驻单实例<br/>REST / SSE / WS · agent 引擎 · 内嵌页面"]
-    HE["无头浏览器<br/>chromedp → 本机 Chrome/Edge"]
-    CLI -- "ensureCore：附着或拉起" --> CORE
-    DESK -- "ensureCore：附着或拉起" --> CORE
-    WEB -- "默认密码隐式登录" --> CORE
-    CORE -. "浏览器桥（桌面端在场时优先）" .-> DESK
-    CORE -. "桥未连接时兜底" .-> HE
+```sh
+ezharness                      # TUI
+ezharness chat "一句话问它"     # 单轮
+ezharness stop                 # 停 core
+ezharness server --detach      # 纯服务端，浏览器开 127.0.0.1:5260
 ```
 
-接口鉴权用 `EzHarnessToken`；脚本和快应用走 `/api/open/*`，用 `EzHarnessOpenToken`。详见[三分架构](docs/md/三分架构.md)。agent 引擎来自姊妹仓库 [ezloop](https://github.com/xuanlv2002/ezloop)。
+<details>
+<summary><b>数据在哪</b></summary>
+
+安装版在 `%APPDATA%\ezharness\data`（macOS `~/Library/Application Support/ezharness/data`，Linux `~/.config/ezharness/data`），升级不丢。
+
+```
+data/
+├── sessions/<id>/        会话档案：trace.jsonl · session.json · prefs.json
+├── memory/               longterm/{user,soul,projects}.json · skills/ · pending-ops.json
+├── apps/<app-id>/        快应用
+├── workspace/            agent 工作目录
+├── callbacks.json        定时回调
+├── models.json           语言模型
+├── mcp.json              MCP 服务器
+├── topics.json           会话树索引
+└── pinboard.json         便签板
+```
+
+设置页「格式化」清空全部并恢复首次运行状态。
+
+</details>
 
 ## 文档
 
-[在线文档](https://xuanlv2002.github.io/ezharness/)（中英文切换）
+[在线文档](https://xuanlv2002.github.io/ezharness/)：[架构](https://xuanlv2002.github.io/ezharness/#doc=架构) · [上下文](https://xuanlv2002.github.io/ezharness/#doc=上下文) · [会话树](https://xuanlv2002.github.io/ezharness/#doc=会话树) · [快应用](https://xuanlv2002.github.io/ezharness/#doc=快应用) · [技能](https://xuanlv2002.github.io/ezharness/#doc=技能) · [记忆](https://xuanlv2002.github.io/ezharness/#doc=记忆) · [定时回调](https://xuanlv2002.github.io/ezharness/#doc=定时回调) · [共享工作区](https://xuanlv2002.github.io/ezharness/#doc=共享工作区) · [多媒体](https://xuanlv2002.github.io/ezharness/#doc=多媒体) · [MCP](https://xuanlv2002.github.io/ezharness/#doc=MCP) · [模型](https://xuanlv2002.github.io/ezharness/#doc=模型) · [工具速查](https://xuanlv2002.github.io/ezharness/#doc=工具速查) · [认证与 OpenAPI](https://xuanlv2002.github.io/ezharness/#doc=认证与OpenAPI) · [计划](https://xuanlv2002.github.io/ezharness/#doc=计划)
 
-[三分架构](docs/md/三分架构.md) · [模型配置](docs/md/模型配置.md) · [多媒体](docs/md/多媒体.md) · [session](docs/md/session设计.md) · [上下文](docs/md/上下文设计.md) · [协同](docs/md/协同设计.md) · [快应用](docs/md/快应用.md) · [定时回调](docs/md/定时回调.md) · [工具快查](docs/md/external.md) · [认证与 OpenAPI](docs/md/认证与openapi.md) · [skill](docs/md/skill设计.md) · [MCP](docs/md/mcp设计.md) · [计划](docs/md/plan设计.md) · [设计理念](docs/md/设计理念.md)
+agent 引擎来自 [ezloop](https://github.com/xuanlv2002/ezloop)。
 
 ## 从源码构建
 
-前置：[Go 1.26+](https://go.dev/dl/)、[Node.js](https://nodejs.org/)。版本单源为 `script/version.yaml`：
-
-```sh
-script\dev.bat      # 调试：前端构建 + core/cli 编译，前台启动 Electron
-script\build.bat    # 发布打包 -> release\v<版本>\
-
-script/dev.sh       # macOS / Linux 同 dev.bat
-```
-
-需要修改 [ezloop](https://github.com/xuanlv2002/ezloop) 时，在 `core/go.mod` 用 `replace` 指向本地仓库。
+前置 [Go 1.26+](https://go.dev/dl/)、[Node.js](https://nodejs.org/)。`script\dev.bat` 调试（macOS / Linux 用 `script/dev.sh`），`script\build.bat` 打包到 `release\v<版本>\`。
 
 ## 许可
 
 [Apache-2.0](LICENSE)
-
----
-
-<div align="center">
-
-**ezharness** — 自己用着顺手，就分享给你。
-
-</div>

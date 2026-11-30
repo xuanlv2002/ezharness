@@ -1,0 +1,176 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 760" font-family="'PingFang SC','Microsoft YaHei','Segoe UI',sans-serif">
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0L10 5L0 10z" fill="#646a73"/>
+    </marker>
+    <style>
+      .t { fill: #1f2329; }
+      .m { fill: #646a73; }
+      .f { fill: #8f959e; }
+      .b { font-weight: 700; }
+      .mono { font-family: 'JetBrains Mono','Cascadia Mono',Consolas,monospace; }
+      .s11 { font-size: 11px; }
+      .s12 { font-size: 12px; }
+      .s13 { font-size: 13px; }
+    </style>
+  </defs>
+
+  <rect width="1200" height="760" fill="#ffffff"/>
+
+  <text x="40" y="46" font-size="24" class="t b">追加式上下文：一份只增不改的档案，三种视图</text>
+  <text x="40" y="74" font-size="13.5" class="m">盘上存的、模型看到的、人看到的，是同一份 trace.jsonl 的三种投影</text>
+
+  <!-- ═══════════ ① 档案 ═══════════ -->
+  <rect x="40" y="96" width="380" height="30" rx="7" fill="#ffece8" stroke="#f54a45"/>
+  <text x="230" y="116" text-anchor="middle" class="s13 b" fill="#c0392b">① 档案 · sessions/&lt;id&gt;/trace.jsonl — 只追加</text>
+
+  <!-- 折叠区 / 保留区 括线 -->
+  <line x1="88" y1="140" x2="88" y2="424" stroke="#f54a45" stroke-width="1.5"/>
+  <line x1="84" y1="140" x2="92" y2="140" stroke="#f54a45" stroke-width="1.5"/>
+  <line x1="84" y1="424" x2="92" y2="424" stroke="#f54a45" stroke-width="1.5"/>
+  <text x="76" y="282" text-anchor="middle" class="s11" fill="#c0392b" transform="rotate(-90 76 282)">折叠区 · 仍在档案里</text>
+  <line x1="88" y1="432" x2="88" y2="588" stroke="#34c724" stroke-width="1.5"/>
+  <line x1="84" y1="432" x2="92" y2="432" stroke="#34c724" stroke-width="1.5"/>
+  <line x1="84" y1="588" x2="92" y2="588" stroke="#34c724" stroke-width="1.5"/>
+  <text x="76" y="510" text-anchor="middle" class="s11" fill="#1e8e3e" transform="rotate(-90 76 510)">保留区 · kept+1 次交互</text>
+
+  <!-- 消息行 -->
+  <rect x="100" y="140" width="320" height="28" rx="6" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="112" y="159" class="s12 t"><tspan class="mono" fill="#3370ff">user</tspan> · 第 1 轮输入</text>
+
+  <rect x="100" y="172" width="320" height="28" rx="6" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="112" y="191" class="s12 t"><tspan class="mono" fill="#1e8e3e">assistant</tspan> · 回复 + tool_calls</text>
+
+  <rect x="100" y="204" width="320" height="28" rx="6" fill="#fff3e5" stroke="#ff8800"/>
+  <text x="112" y="223" class="s12 t"><tspan class="mono" fill="#d97706">tool</tspan> · read_file → 结果（&gt; 4 KB 已卸载）</text>
+
+  <rect x="100" y="236" width="320" height="28" rx="6" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="112" y="255" class="s12 m mono">&lt;end_reason&gt; 轮次 · 时长 · 结束原因</text>
+
+  <rect x="100" y="272" width="320" height="36" rx="6" fill="#fafbfc" stroke="#8f959e" stroke-dasharray="5 4"/>
+  <text x="260" y="295" text-anchor="middle" class="s12 f">… 第 2–30 轮，同理 …</text>
+
+  <rect x="100" y="316" width="320" height="28" rx="6" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="112" y="335" class="s12 t"><tspan class="mono" fill="#1e8e3e">assistant</tspan> · 回复 + tool_calls</text>
+
+  <rect x="100" y="348" width="320" height="28" rx="6" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="112" y="367" class="s12 m mono">&lt;end_reason&gt;</text>
+
+  <rect x="100" y="384" width="320" height="40" rx="6" fill="#ffece8" stroke="#f54a45" stroke-width="1.5"/>
+  <text x="112" y="401" class="s12 mono" fill="#c0392b">&lt;context_trim kept="1"&gt;</text>
+  <text x="112" y="417" class="s11" fill="#c0392b">四节摘要 ≤ 400 字 + 存档绝对路径</text>
+
+  <rect x="100" y="432" width="320" height="28" rx="6" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="112" y="451" class="s12 t"><tspan class="mono" fill="#3370ff">user</tspan> · 第 31 轮输入（触发整理）</text>
+
+  <rect x="100" y="464" width="320" height="28" rx="6" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="112" y="483" class="s12 t"><tspan class="mono" fill="#1e8e3e">assistant</tspan> · 回复 + tool_calls</text>
+
+  <rect x="100" y="496" width="320" height="28" rx="6" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="112" y="515" class="s12 m mono">&lt;end_reason&gt;</text>
+
+  <rect x="100" y="528" width="320" height="28" rx="6" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="112" y="547" class="s12 t"><tspan class="mono" fill="#3370ff">user</tspan> · 第 32 轮输入</text>
+
+  <rect x="100" y="560" width="320" height="28" rx="6" fill="#eaf8ee" stroke="#34c724" stroke-dasharray="5 4"/>
+  <text x="112" y="579" class="s12 t"><tspan class="mono" fill="#1e8e3e">assistant</tspan> · 流式回复中 …</text>
+
+  <text x="100" y="616" class="s12 m">每轮结束 AppendMessages(本轮新增尾部)；</text>
+  <text x="100" y="634" class="s12 m">内存视图回缩 → 跳过追加，不动已有行。</text>
+  <text x="100" y="652" class="s12 m">span 行（turn / model / tool / fork / compact）</text>
+  <text x="100" y="670" class="s12 m">与消息行同文件，按 kind 区分。</text>
+
+  <!-- 档案 → 模型视图 / 时间线 -->
+  <line x1="422" y1="250" x2="464" y2="250" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="443" y="242" text-anchor="middle" class="s11 f">折叠</text>
+  <line x1="422" y1="530" x2="464" y2="530" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+  <text x="443" y="522" text-anchor="middle" class="s11 f">全量</text>
+
+  <!-- ═══════════ ② 模型视图 ═══════════ -->
+  <rect x="470" y="96" width="690" height="30" rx="7" fill="#f5eeff" stroke="#8f4beb"/>
+  <text x="815" y="116" text-anchor="middle" class="s13 b" fill="#6b3fc0">② 模型视图 · 下一轮请求 = system + 从最后一个 marker 回溯 kept+1 次交互</text>
+
+  <rect x="470" y="150" width="140" height="116" rx="8" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="482" y="172" class="mono s13 b t">system</text>
+  <text x="482" y="192" class="s11 m">base（创建时组装一次）</text>
+  <text x="482" y="208" class="s11 m mono">&lt;session&gt;</text>
+  <text x="482" y="224" class="s11 m mono">&lt;compact-summary&gt;</text>
+  <text x="482" y="244" class="s11 f">清单段轮内不重写</text>
+
+  <line x1="612" y1="208" x2="630" y2="208" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="634" y="150" width="100" height="116" rx="8" fill="#fafbfc" stroke="#8f959e" stroke-dasharray="5 4"/>
+  <text x="684" y="198" text-anchor="middle" class="s13 f">…</text>
+  <text x="684" y="218" text-anchor="middle" class="s11 m">第 1–30 轮</text>
+  <text x="684" y="234" text-anchor="middle" class="s11 f">不进窗口</text>
+
+  <line x1="736" y1="208" x2="754" y2="208" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="758" y="150" width="190" height="116" rx="8" fill="#ffece8" stroke="#f54a45" stroke-width="1.5"/>
+  <text x="770" y="170" class="s11 mono" fill="#c0392b">&lt;context_trim kept="1"&gt;</text>
+  <text x="770" y="188" class="s11 t">【已完成】【正在做】</text>
+  <text x="770" y="204" class="s11 t">【待办】【关键事实】</text>
+  <text x="770" y="222" class="s11 m">末尾附 trace.jsonl 绝对路径</text>
+  <text x="770" y="240" class="s11 f">需要时按路径分段读回原文</text>
+  <text x="770" y="258" class="s11 f">（系统自动整理，非用户发言）</text>
+
+  <line x1="950" y1="208" x2="968" y2="208" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="972" y="150" width="110" height="116" rx="8" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="984" y="172" class="s12 b t">第 31 轮</text>
+  <text x="984" y="192" class="s11 m">触发整理的</text>
+  <text x="984" y="208" class="s11 m">这次恒在内</text>
+  <text x="984" y="234" class="s11 f">user + assistant</text>
+  <text x="984" y="250" class="s11 f">+ tool 结果</text>
+
+  <line x1="1084" y1="208" x2="1102" y2="208" stroke="#646a73" stroke-width="1.5" marker-end="url(#arr)"/>
+
+  <rect x="1106" y="150" width="54" height="116" rx="8" fill="#eef4ff" stroke="#3370ff"/>
+  <text x="1133" y="198" text-anchor="middle" class="s12 b t">第</text>
+  <text x="1133" y="214" text-anchor="middle" class="s12 b t">32</text>
+  <text x="1133" y="230" text-anchor="middle" class="s12 b t">轮</text>
+
+  <text x="470" y="294" class="s12 m">ViewStart = groupStart(最后一个 marker, kept)：从 marker 向上数 kept+1 条真实 user 输入，</text>
+  <text x="484" y="312" class="s12 m">边界落在 user 输入处，不会切出「有 tool_result 没有 tool_call」的孤儿序列。</text>
+  <text x="470" y="334" class="s12 m">触发：每轮 OnLoop 读上一次模型响应的 PromptTokens &gt; contextWindow × 75%</text>
+  <text x="484" y="352" class="s12 m">（trimPercent，0 = 禁用）；或模型主动调 trim_context。</text>
+  <text x="470" y="374" class="s12 m">整理在 OnLoop 立即生效（下一次模型调用即新上下文）；marker 暂存到 OnEnd 才落位，</text>
+  <text x="484" y="392" class="s12 m">追加在本轮 &lt;end_reason&gt; 之后 — 历史不回插、不改写。摘要 5 分钟超时不阻塞；分身内同样支持。</text>
+
+  <!-- ═══════════ ③ 时间线 ═══════════ -->
+  <rect x="470" y="414" width="690" height="30" rx="7" fill="#e8f7f8" stroke="#14a9c7"/>
+  <text x="815" y="434" text-anchor="middle" class="s13 b" fill="#0e7c90">③ 时间线 · 前端渲染全量历史；trim / archive 块是懒加载边界</text>
+
+  <rect x="470" y="458" width="300" height="28" rx="6" fill="#f5f6f7" stroke="#8f959e"/>
+  <text x="482" y="477" class="s12 m">archive 卡 · 上一代标题 + 交接摘要</text>
+
+  <rect x="470" y="490" width="300" height="28" rx="6" fill="#fafbfc" stroke="#8f959e" stroke-dasharray="5 4"/>
+  <text x="482" y="509" class="s12 f">早先轮次 … 滚到顶再载 5 轮</text>
+
+  <rect x="470" y="522" width="300" height="28" rx="6" fill="#ffece8" stroke="#f54a45"/>
+  <text x="482" y="541" class="s12" fill="#c0392b">整理卡 · 一行【关键事实】，点开看四节</text>
+
+  <rect x="470" y="554" width="300" height="40" rx="6" fill="#eaf8ee" stroke="#34c724"/>
+  <text x="482" y="571" class="s12 t">第 31 轮 … 第 40 轮（最近 10 轮 = 初始窗口）</text>
+  <text x="482" y="587" class="s11 f">工具卡 · 审批卡 · 分身入口卡 · 计划卡</text>
+
+  <rect x="470" y="600" width="300" height="24" rx="6" fill="#ffffff" stroke="#8f959e"/>
+  <text x="482" y="616" class="s12 f">输入框</text>
+
+  <text x="790" y="470" class="s12 m">• 消息序列 → Block[]：user / assistant / tool /</text>
+  <text x="804" y="488" class="s12 m">fork / decision / trim / archive / status …</text>
+  <text x="790" y="512" class="s12 m">• 实时 trim 完成 → foldAt 收拢窗口到新边界，</text>
+  <text x="804" y="530" class="s12 m">整理卡就地出现</text>
+  <text x="790" y="554" class="s12 m">• 跨世代：loadPrev() 沿 compact 链拉上一代，</text>
+  <text x="804" y="572" class="s12 m">插入 archive 边界卡</text>
+  <text x="790" y="596" class="s12 m">• 整理卡：折叠区不建行、不进轮次导航；</text>
+  <text x="804" y="614" class="s12 m">滚到顶继续上拉会载入早期对话</text>
+  <text x="790" y="638" class="s12 m">• SSE 重连：首帧 replay.sync，有轮则截断</text>
+  <text x="804" y="656" class="s12 m">本地本轮块，待回放重建</text>
+
+  <!-- ═══════════ 不变量 ═══════════ -->
+  <rect x="40" y="680" width="1120" height="66" rx="10" fill="#fff8e1" stroke="#f5b00e"/>
+  <text x="600" y="706" text-anchor="middle" class="mono s13 b t">最终历史 = MergeFull(last, state) = last[:ViewStart(last)] + FoldedOf(state) + state.Messages</text>
+  <text x="600" y="728" text-anchor="middle" class="s12 m">落盘（store.OnEnd）与内存收尾（FinishRun）共用这一个式子：marker 之前的档案永远不会被丢弃。</text>
+  <text x="600" y="742" text-anchor="middle" class="s12 m">卸载：工具结果 &gt; 4096 B → 写 .ezloop/offload/&lt;tool&gt;-&lt;hash&gt;.txt，上下文只留头尾各 512 B + 绝对路径；guard 按窗口余量兜底。</text>
+</svg>

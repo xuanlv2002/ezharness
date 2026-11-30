@@ -4,17 +4,12 @@
 
 # ezharness
 
-**An AI that lives on your machine, not in a browser tab.**
-
-Files, shells, web pages, images, voices and videos; it settles into a dedicated workbench.
+**A desktop assistant that keeps accumulating your personal assets.**
 
 [![Release](https://img.shields.io/github/v/release/xuanlv2002/ezharness?logo=github)](https://github.com/xuanlv2002/ezharness/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](https://github.com/xuanlv2002/ezharness/releases)
 [![License](https://img.shields.io/badge/license-Apache--2.0-green)](LICENSE)
 [![Docs](https://img.shields.io/badge/docs-online-38bdf8?logo=readthedocs)](https://xuanlv2002.github.io/ezharness/)
-[![Go Version](https://img.shields.io/badge/go-1.26%2B-00ADD8?logo=go)](https://go.dev)
-[![Frontend](https://img.shields.io/badge/frontend-Svelte%205-ff3e00?logo=svelte)](https://svelte.dev)
-[![Desktop](https://img.shields.io/badge/desktop-Electron-47848f?logo=electron)](https://www.electronjs.org/)
 
 [简体中文](README.md) · **English**
 
@@ -24,117 +19,139 @@ Files, shells, web pages, images, voices and videos; it settles into a dedicated
   <img src="docs/assets/demo.gif" alt="ezharness" width="860">
 </p>
 
-A desktop agent workbench. It works in the terminal, browser and files directly; the tools it makes, the processes it learns and the preferences it records stay for next time.
+Runs an agent on your computer with a real terminal, browser and files. What it builds outlives the conversation — tools become quick apps, processes become skills, preferences become memory, chores become scheduled jobs.
 
-## Features
+## Highlights
 
-| | |
+### Append-only context
+
+<img src="docs/assets/diagrams/context-lite.svg" alt="Append-only context">
+
+The session archive `trace.jsonl` is append-only. At the water mark it folds in place into a four-part summary; the model sees the summary plus the last two turns, the timeline renders everything with trim cards as lazy-load boundaries. → [Details](https://xuanlv2002.github.io/ezharness/#doc=上下文)
+
+### Quick app protocol
+
+<img src="docs/assets/diagrams/quick-app-lite.svg" alt="Quick app protocol">
+
+One directory is one app: `app.quick` declares it, `APP.md` tells the agent how to call it. People pin it to the sidebar, the agent reads the doc and calls it; the interface shape is the app's call. → [Details](https://xuanlv2002.github.io/ezharness/#doc=快应用)
+
+### Session tree
+
+<img src="docs/assets/diagrams/session-tree-lite.svg" alt="Session tree">
+
+Fork any message into a new line, archive long conversations into the next generation; switching lines never cancels a running turn. → [Details](https://xuanlv2002.github.io/ezharness/#doc=会话树)
+
+### Front / back separation
+
+<img src="docs/assets/diagrams/architecture-lite.svg" alt="Architecture">
+
+One resident core holds every capability with the frontend embedded once; desktop app, browser and CLI are all just entry points. → [Details](https://xuanlv2002.github.io/ezharness/#doc=架构)
+
+<p align="center">
+  <img src="docs/assets/frontend.png" alt="Desktop, browser and TUI side by side" width="72%">
+</p>
+<p align="center"><sub>Desktop · browser · TUI side by side: one page, three entry points</sub></p>
+
+<details>
+<summary><b>Everything else</b></summary>
+
+| Module | What it does |
 | --- | --- |
-| **One shared environment** | The same shell, the same native page; visible at all times, with take-over when needed, and the address bar locked while the agent works |
-| **Output that stays** | Processes become skills, then settle into quick apps; preferences become memory, routines become scheduled jobs |
-| **A session tree** | Fork any message, archive into a new generation, keep branches running in the background |
-| **One machine, one core, any model** | One installer with three entry points; files, keys and data stay here; point it at any model endpoint |
+| Chat | Timeline with tool cards; approval / question / plan-review cards decided in place; parallel `task` forks |
+| Shared terminal | One real PTY per tab; you and the agent write to the same shell |
+| Shared browser | Embedded real Chromium; locked while the agent works, yours to click when idle |
+| Resources | Edit and save text / Markdown / HTML, diff against Git; Word / PDF / Excel / PPT preview; annotate images and send back |
+| Pinboard | Free-form sticky notes with due dates, pictures and linked sessions, archived by day; a dedicated desktop window |
+| Scheduled callbacks | `once` / `interval` / `cron`: message a session, hit a quick-app endpoint, run a script |
+| Media | Image / speech / video generation with one job queue and a daily quota |
+| Memory | The `memory` tool proposes, you confirm, it lands in user / soul / project memory |
+| Skills | 8 built in, custom ones in `memory/skills/`; manifest resident, bodies on demand |
+| MCP | http / sse / stdio with OAuth; the model sees a single `mcp_router` |
+| Security | Four approval levels, command and path allowlists, OpenAPI tokens and audit |
+| Desktop | Tray, floating ball / desktop pet, notification window, pin window |
 
-## What it can do
+</details>
 
-- **File cleanup**: "Sort Downloads by project, number duplicate names." It walks the folders and renames the files.
-- **Fix a bug**: reads the code, runs the tests, keeps going until they pass.
-- **Research**: "Pull the prices from these sites into a table." It opens pages, pages through, reads tables.
-- **Iterate on design**: screenshot it, circle what to change, send it back; it edits, and the change shows.
-- **Make media**: posters, voiceovers and short clips, queued in one workbench.
-- **Build a small tool**: "Make a pomodoro timer." Open it, pin it to the sidebar, call it again later.
-- **Automate on a schedule**: a daily report at nine, an hourly sync, a backup script.
-- **Wire things up**: turn a settled flow into a quick app, so code runs it instead of the model re-deriving it every time.
+## Accumulation
+
+| What you do | What stays | In the next system prompt |
+| --- | --- | --- |
+| State a preference or project constraint | Memory entry (proposed → confirmed) | `<memory>` |
+| Explain a process once | `SKILL.md` | `<skills>` |
+| Ask it to build a tool | `apps/<id>/` quick app | `<apps>` |
+| Set up a recurring chore | `callbacks.json` job | `<callbacks>` |
 
 ## Screenshots
 
 <p align="center">
-  <img src="docs/assets/workspace-drawer.png" width="32%" alt="Shared terminal">
-  <img src="docs/assets/browser-lock.png" width="32%" alt="Shared browser">
-  <img src="docs/assets/workbench-accumulated.png" width="32%" alt="Quick apps and memory">
+  <img src="docs/assets/overview.png" alt="ezharness main window" width="92%">
 </p>
-<p align="center"><sub>Shared terminal · Shared browser · Quick apps and memory</sub></p>
 
 <p align="center">
-  <img src="docs/assets/media-workbench.png" width="49%" alt="Media workbench">
-  <img src="docs/assets/image-annotate.gif" width="49%" alt="Image annotation">
+  <img src="docs/assets/workspace-drawer.png" width="24%" alt="Shared terminal">
+  <img src="docs/assets/browser-lock.png" width="24%" alt="Shared browser">
+  <img src="docs/assets/workbench-accumulated.png" width="24%" alt="Quick apps">
+  <img src="docs/assets/pinboard.png" width="24%" alt="Pinboard">
 </p>
-<p align="center"><sub>Media workbench · Image annotation</sub></p>
-
-## It accumulates
-
-| What stays | What it becomes |
-| --- | --- |
-| A process explained once | A skill it follows step by step |
-| A flow that settles | A quick app, pinned to the sidebar or run by code |
-| Confirmed preferences | Long-term memory, for projects and habits |
-| Frequent tasks | Scheduled jobs that run on time |
-
-The workbench grows with use.
 
 ## Getting started
 
-Download from [Releases](https://github.com/xuanlv2002/ezharness/releases):
+**1. Install** — download from [Releases](https://github.com/xuanlv2002/ezharness/releases); one package with desktop app + CLI + core:
 
-- **Windows** — `ezharness-desktop-v<version>-setup.exe` installs the desktop app, the CLI and core; the installer adds the install directory to PATH. Config and data live in `%APPDATA%\ezharness` and survive upgrades.
-- **macOS / Linux** — the `.dmg` / `.AppImage` bundles all three.
-- **Headless server** — run `ezharness-core.exe` (or `ezharness server --detach`) and open `http://127.0.0.1:<port>`.
+| Platform | File |
+| --- | --- |
+| Windows | `ezharness-desktop-v<version>-setup.exe` (adds to PATH) |
+| macOS / Linux | `.dmg` / `.AppImage` |
 
-All three clients sign in silently with the default password `ezharness`; there is no login page. The OpenAPI has no default token — the agent creates one when needed.
+Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More info → Run anyway", macOS right-click → Open.
 
-1. Open **Models**, enter an API key and pick the default model for new sessions. For images, speech or video, configure those models under **Media · Models & quotas**.
-2. Go back to chat and hand over a task. The bar above the input switches this session's model, reasoning effort and approval level.
-3. When it needs a person (approval, a question, a plan review), a decision card appears in the timeline and the notification bell rings.
+**2. Launch** — open the desktop app. It spawns the core in the background (resident, bound to `127.0.0.1:5260` only); silent sign-in with the default password, no login page. Closing the window does not stop the core.
 
-Every platform ships a `SHA256SUMS` file. Builds are ad-hoc signed; if the OS blocks them (Windows SmartScreen → "More info → Run anyway"; macOS right-click → Open), that is expected.
+**3. Add a model** — **Models** in the sidebar: pick a preset (Zhipu GLM / DeepSeek / SiliconFlow) or fill in manually, add the apiKey, mark it default. For image / speech / video, configure those under **Media**.
 
-## What it is made of
+**4. Use it** — go back to chat and just say it. Tool cards and approval cards appear in the timeline; commands the agent runs show on the **Terminal** tab, pages it opens on the **Browser** tab.
 
-Three executables and one resident core. The CLI and desktop app are both clients; neither stops the core on exit.
+**5. CLI**
 
-```mermaid
-flowchart TB
-    CLI["ezharness.exe · CLI / TUI"]
-    DESK["ezharness-desktop.exe · Electron shell"]
-    WEB["Browser (web mode)"]
-    CORE["ezharness-core.exe · Go + gin · resident single instance<br/>REST / SSE / WS · agent engine · embedded UI"]
-    HE["Headless browser<br/>chromedp → local Chrome/Edge"]
-    CLI -- "ensureCore: attach or spawn" --> CORE
-    DESK -- "ensureCore: attach or spawn" --> CORE
-    WEB -- "silent default-password login" --> CORE
-    CORE -. "browser bridge (preferred when desktop is present)" .-> DESK
-    CORE -. "fallback when the bridge is absent" .-> HE
+```sh
+ezharness                      # TUI
+ezharness chat "one question"  # single shot
+ezharness stop                 # stop the core
+ezharness server --detach      # headless; open 127.0.0.1:5260 in a browser
 ```
 
-API auth uses `EzHarnessToken`; scripts and quick apps call `/api/open/*` with `EzHarnessOpenToken`. See [Three-part architecture](docs/md/三分架构.md) (Chinese). The agent engine comes from the sister repo [ezloop](https://github.com/xuanlv2002/ezloop).
+<details>
+<summary><b>Where the data lives</b></summary>
+
+Installed builds keep data in `%APPDATA%\ezharness\data` (macOS `~/Library/Application Support/ezharness/data`, Linux `~/.config/ezharness/data`); upgrades don't touch it.
+
+```
+data/
+├── sessions/<id>/        session archive: trace.jsonl · session.json · prefs.json
+├── memory/               longterm/{user,soul,projects}.json · skills/ · pending-ops.json
+├── apps/<app-id>/        quick apps
+├── workspace/            agent working directory
+├── callbacks.json        scheduled callbacks
+├── models.json           language models
+├── mcp.json              MCP servers
+├── topics.json           session tree index
+└── pinboard.json         pinboard
+```
+
+"Format" on the Settings page wipes everything and restores first-run state.
+
+</details>
 
 ## Documentation
 
-The **[docs site](https://xuanlv2002.github.io/ezharness/)** has a Chinese/English toggle. The design notes are in Chinese:
+The **[docs site](https://xuanlv2002.github.io/ezharness/)** (design notes in Chinese): [Architecture](https://xuanlv2002.github.io/ezharness/#doc=架构) · [Context](https://xuanlv2002.github.io/ezharness/#doc=上下文) · [Session tree](https://xuanlv2002.github.io/ezharness/#doc=会话树) · [Quick apps](https://xuanlv2002.github.io/ezharness/#doc=快应用) · [Skills](https://xuanlv2002.github.io/ezharness/#doc=技能) · [Memory](https://xuanlv2002.github.io/ezharness/#doc=记忆) · [Callbacks](https://xuanlv2002.github.io/ezharness/#doc=定时回调) · [Workspace](https://xuanlv2002.github.io/ezharness/#doc=共享工作区) · [Media](https://xuanlv2002.github.io/ezharness/#doc=多媒体) · [MCP](https://xuanlv2002.github.io/ezharness/#doc=MCP) · [Models](https://xuanlv2002.github.io/ezharness/#doc=模型) · [Tools](https://xuanlv2002.github.io/ezharness/#doc=工具速查) · [Auth & OpenAPI](https://xuanlv2002.github.io/ezharness/#doc=认证与OpenAPI) · [Plan](https://xuanlv2002.github.io/ezharness/#doc=计划)
 
-[Architecture](docs/md/三分架构.md) · [Models](docs/md/模型配置.md) · [Media](docs/md/多媒体.md) · [Sessions](docs/md/session设计.md) · [Context](docs/md/上下文设计.md) · [Collaboration](docs/md/协同设计.md) · [Quick apps](docs/md/快应用.md) · [Schedules](docs/md/定时回调.md) · [Tools](docs/md/external.md) · [OpenAPI](docs/md/认证与openapi.md) · [Skills](docs/md/skill设计.md) · [MCP](docs/md/mcp设计.md) · [Planning](docs/md/plan设计.md) · [Design](docs/md/设计理念.md)
+The agent engine comes from [ezloop](https://github.com/xuanlv2002/ezloop).
 
 ## Building from source
 
-Prerequisites: [Go 1.26+](https://go.dev/dl/) and [Node.js](https://nodejs.org/). The version has a single source of truth in `script/version.yaml`:
-
-```sh
-script\dev.bat      # debug: build frontend + core/cli, run Electron
-script\build.bat    # release: package into release\v<version>\
-
-script/dev.sh       # macOS / Linux equivalent
-```
-
-To modify [ezloop](https://github.com/xuanlv2002/ezloop) itself, point the `replace` in `core/go.mod` at a local checkout.
+Needs [Go 1.26+](https://go.dev/dl/) and [Node.js](https://nodejs.org/). `script\dev.bat` to debug (`script/dev.sh` on macOS / Linux), `script\build.bat` to package into `release\v<version>\`.
 
 ## License
 
 [Apache-2.0](LICENSE)
-
----
-
-<div align="center">
-
-**ezharness** — tried it, liked it, sharing it.
-
-</div>

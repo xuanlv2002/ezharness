@@ -56,11 +56,17 @@ func TestChatSendInterruptsRunningTurn(t *testing.T) {
 	if err := svc.Send(sess.RootID, "first", nil, ""); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, 2*time.Second, sess.Busy)
+	/* Busy 在 RunAsync 返回后即置位，但 provider 要等循环 goroutine 跑起来才被
+	   调用；慢机器上只等 Busy 就发打断，第一轮可能在 Invoke 之前被取消，
+	   calls 永远到不了 2。这里等到第一次调用真的发生。 */
+	waitUntil(t, 5*time.Second, func() bool {
+		calls, _ := p.snapshot()
+		return sess.Busy() && calls >= 1
+	})
 	if err := svc.Send(sess.RootID, "second", nil, ""); err != nil {
 		t.Fatalf("interrupting send: %v", err)
 	}
-	waitUntil(t, 2*time.Second, func() bool {
+	waitUntil(t, 5*time.Second, func() bool {
 		calls, _ := p.snapshot()
 		return calls >= 2
 	})
@@ -69,7 +75,7 @@ func TestChatSendInterruptsRunningTurn(t *testing.T) {
 		t.Fatalf("provider calls=%d last=%q", calls, last)
 	}
 	svc.Cancel(sess.RootID)
-	waitUntil(t, 2*time.Second, func() bool { return !sess.Busy() })
+	waitUntil(t, 5*time.Second, func() bool { return !sess.Busy() })
 }
 
 func waitUntil(t *testing.T, limit time.Duration, ok func() bool) {
