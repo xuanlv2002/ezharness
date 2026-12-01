@@ -497,8 +497,8 @@
   <section id="set-display">
     <h2 title="只影响前端怎么画时间线，不改对话数据；即时生效，刷新后保持。">对话显示</h2>
     {#each TIMELINE_MODES as m (m.key)}
-      <label class="switch-row">
-        <span>{m.label} · {m.desc}</span>
+      <label class="switch-row" title={m.desc}>
+        <span>{m.label}</span>
         <input
           type="radio"
           name="timelineMode"
