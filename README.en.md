@@ -15,9 +15,8 @@
 
 </div>
 
-<p align="center">
-  <img src="https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88" alt="ezharness 80-second demo" width="860">
-</p>
+![ezharness 80-second demo](https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88)
+
 <p align="center"><sub>80-second demo · <a href="docs/assets/demo.mp4">download 1080p</a></sub></p>
 
 Runs an agent on your computer with a real terminal, browser and files. What it builds outlives the conversation — tools become quick apps, processes become skills, preferences become memory, chores become scheduled jobs.
