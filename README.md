@@ -18,6 +18,9 @@
 <p align="center">
   <img src="docs/assets/demo.gif" alt="ezharness" width="860">
 </p>
+<p align="center">
+  ▶ <b><a href="docs/assets/demo.mp4">80 秒演示视频</a></b>（1080p，14 MB）· <a href="https://xuanlv2002.github.io/ezharness/#video">在线播放</a>
+</p>
 
 在你的电脑上跑 agent：真实的终端、浏览器、文件。做出来的东西不随对话消失——小工具变快应用，流程变技能，偏好变记忆，常做的事变定时任务。
 

@@ -18,6 +18,9 @@
 <p align="center">
   <img src="docs/assets/demo.gif" alt="ezharness" width="860">
 </p>
+<p align="center">
+  ▶ <b><a href="docs/assets/demo.mp4">80-second demo video</a></b> (1080p, 14 MB) · <a href="https://xuanlv2002.github.io/ezharness/#video">play online</a>
+</p>
 
 Runs an agent on your computer with a real terminal, browser and files. What it builds outlives the conversation — tools become quick apps, processes become skills, preferences become memory, chores become scheduled jobs.
 
