@@ -213,13 +213,13 @@
       {/if}
     </main>
     <!-- 工作区抽屉（终端/文件/画板三工具页）：推挤式右布局列（.app flex
-    行内，打开挤窄 main；pane 常驻挂载保活）。内嵌快应用页也允许抽屉
-    并存——后端日志/文件可以和应用同屏对照 -->
-    <WorkspaceDrawer visible={view === 'chat' || view === 'app'} />
+    行内，打开挤窄 main；pane 常驻挂载保活）。只在对话页上屏：内嵌快应用
+    页整列交给应用，不沿用对话页的抽屉开合状态 -->
+    <WorkspaceDrawer visible={view === 'chat'} />
   </div>
 </div>
 
-<footer class="brand-foot" class:away={(view === 'chat' || view === 'app') && store.termDrawerOpen}>
+<footer class="brand-foot" class:away={view === 'chat' && store.termDrawerOpen}>
   <a href="https://github.com/xuanlv2002/ezharness" target="_blank" rel="noreferrer">ezharness-{pkg.version}</a>
   <span>·</span>
   <a href="https://github.com/xuanlv2002/ezloop" target="_blank" rel="noreferrer">powered by ezloop</a>

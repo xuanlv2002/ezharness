@@ -9,7 +9,7 @@
       store.toggleDrawerTool(t)
       return
     }
-    if (store.view !== 'chat' && store.view !== 'app') {
+    if (store.view !== 'chat') {
       store.jumpView = 'chat'
       store.drawerTool = t
       store.termDrawerOpen = true
