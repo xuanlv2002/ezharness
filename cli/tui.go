@@ -1348,8 +1348,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			recentInput := (!m.lastInput.IsZero() && time.Since(m.lastInput) < pasteKeyGap) ||
 				(!m.lastBatch.IsZero() && time.Since(m.lastBatch) < pasteBurst)
 			if recentInput {
-				// 紧跟在粘贴文字后的 Enter 是粘贴内容里的换行，不是发送
-				m.lastInput, m.lastBatch = time.Time{}, time.Time{}
+				// 紧跟在输入后的 Enter 是粘贴流里的换行，不是发送。计时刷新
+				// 而非清零：连续空行的下一个 Enter 同样紧挨着，清零会把它当发送
+				m.lastInput = now
 				m.input.InsertString("\n")
 				return m, nil
 			}
