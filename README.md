@@ -87,12 +87,20 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
   <img src="docs/assets/overview.png" alt="ezharness 主界面" width="92%">
 </p>
 
+
+
 <p align="center">
-  <img src="docs/assets/workspace-drawer.png" width="24%" alt="共享终端">
-  <img src="docs/assets/browser-lock.png" width="24%" alt="共享浏览器">
-  <img src="docs/assets/workbench-accumulated.png" width="24%" alt="快应用">
-  <img src="docs/assets/pinboard.png" width="24%" alt="便签板">
+  <img src="docs/assets/workspace-drawer.png" width="32%" alt="共享终端">
+  <img src="docs/assets/browser-lock.png" width="32%" alt="共享浏览器">
+  <img src="docs/assets/workbench-accumulated.png" width="32%" alt="快应用">
 </p>
+
+<p align="center">
+  <img src="docs/assets/pinboard.png" width="32%" alt="便签板">
+  <img src="docs/assets/media-workbench.png" width="32%" alt="多媒体工作台">
+  <img src="docs/assets/image-annotate.gif" width="32%" alt="资源页图片画板圈注">
+</p>
+
 
 ## 快速开始
 
