@@ -15,10 +15,9 @@
 
 </div>
 
-<p align="center">
-  <img src="docs/assets/demo.gif" alt="ezharness 80 秒演示" width="860">
-</p>
-<p align="center"><sub>80 秒演示 · <a href="docs/assets/demo.mp4">下载 1080p（有声音）</a></sub></p>
+https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
+
+<p align="center"><sub>80 秒演示 · <a href="docs/assets/demo.mp4">下载 1080p</a></sub></p>
 
 在你的电脑上跑 agent：真实的终端、浏览器、文件。做出来的东西不随对话消失——小工具变快应用，流程变技能，偏好变记忆，常做的事变定时任务。
 
