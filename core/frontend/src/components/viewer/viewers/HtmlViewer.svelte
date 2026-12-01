@@ -114,11 +114,9 @@
     font-size: var(--font-size-small);
     color: var(--faint);
   }
-  .viewer.flush {
-    gap: 0;
-  }
+  /* 树开合只改水平：bar 左右缩进随树变，上下留白两态恒定 */
   .viewer.flush .bar {
-    padding: 2px 8px;
+    padding: 0 8px;
   }
   .viewer.flush :global(.editor-wrap) {
     border: none;
