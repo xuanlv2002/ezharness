@@ -3,8 +3,15 @@
   import pkg from '../../package.json'
   import { api, type AppConfig } from '../lib/api'
   import { store } from '../lib/store.svelte'
+  import { timelineMode, setTimelineMode, type TimelineMode } from '../lib/timelineMode.svelte'
 
   const ez = (window as any).ez
+
+  const TIMELINE_MODES: { key: TimelineMode; label: string; desc: string }[] = [
+    { key: 'standard', label: '标准模式', desc: '连续 ≥2 个工具调用折成一条，思考默认收起' },
+    { key: 'minimal', label: '极简模式', desc: '没有正文的思考与工具整段折成一条，直到出现正文' },
+    { key: 'full', label: '全量模式', desc: '不折叠，每个工具单独一张卡' },
+  ]
 
   /* 设置页 = 应用结构配置（服务端）+ 上下文管理 + 数据/配置文件路径。 */
   let cfg = $state<AppConfig | null>(null)
@@ -485,6 +492,21 @@
     >
       {savingWorkDir ? '保存中…' : '保存'}
     </button>
+  </section>
+
+  <section id="set-display">
+    <h2 title="只影响前端怎么画时间线，不改对话数据；即时生效，刷新后保持。">对话显示</h2>
+    {#each TIMELINE_MODES as m (m.key)}
+      <label class="switch-row">
+        <span>{m.label} · {m.desc}</span>
+        <input
+          type="radio"
+          name="timelineMode"
+          checked={timelineMode.current === m.key}
+          onchange={() => setTimelineMode(m.key)}
+        />
+      </label>
+    {/each}
   </section>
 
   <section id="set-window">

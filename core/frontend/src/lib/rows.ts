@@ -4,30 +4,34 @@ trim / archive 是上下文边界，独立成行，方便时间线从边界处�
 */
 
 import type { Block } from './store.svelte'
+import type { TimelineMode } from './timelineMode.svelte'
 
-export const TOOL_GROUP_MIN = 2
+/* 过程段至少两块才折成一条；单独一个工具/思考照常平铺 */
+const STEP_GROUP_MIN = 2
 
 export type ToolBlockB = Extract<Block, { kind: 'tool' }>
-export type Seg = { type: 'one'; b: Block } | { type: 'tools'; blocks: ToolBlockB[] }
+export type AssistantB = Extract<Block, { kind: 'assistant' }>
+export type Seg = { type: 'one'; b: Block } | { type: 'steps'; blocks: (ToolBlockB | AssistantB)[] }
 export type Row =
   | { kind: 'leader'; key: 'L'; segs: Seg[] }
   | { kind: 'user'; key: string; b: Extract<Block, { kind: 'user' }> }
   | { kind: 'marker'; key: string; b: Extract<Block, { kind: 'trim' | 'archive' }> }
   | { kind: 'group'; key: string; segs: Seg[] }
 
-export function buildRows(blocks: Block[]): Row[] {
+/* 过程段按渲染方案分：standard 只收连续工具调用；minimal 连没有正文的
+   思考块一起收，正文一到即独立成卡；full 不成段，逐个工具平铺 */
+export function buildRows(blocks: Block[], mode: TimelineMode): Row[] {
   const out: Row[] = []
   let segs: Seg[] = []
-  let toolRun: ToolBlockB[] = []
+  let run: (ToolBlockB | AssistantB)[] = []
   let curKey = 'L'
-  const flushTools = () => {
-    if (toolRun.length) {
-      segs.push({ type: 'tools', blocks: toolRun })
-      toolRun = []
-    }
+  const flushRun = () => {
+    if (run.length >= STEP_GROUP_MIN) segs.push({ type: 'steps', blocks: run })
+    else for (const b of run) segs.push({ type: 'one', b })
+    run = []
   }
   const flushGroup = () => {
-    flushTools()
+    flushRun()
     if (!segs.length) return
     if (curKey === 'L') out.push({ kind: 'leader', key: 'L', segs })
     else out.push({ kind: 'group', key: 'g' + curKey, segs })
@@ -45,15 +49,20 @@ export function buildRows(blocks: Block[]): Row[] {
     } else if (b.kind === 'tool') {
       // 被分身入口卡接管的 task 工具卡不参与组装
       if (b.hidden) continue
+      // 记忆变更卡常显：不折进过程段，避免 diff 被"N 个工具调用"盖住
       if (b.name === 'memory') {
-        // 记忆变更卡常显：不折进工具组，避免 diff 被"N 个工具调用"盖住
-        flushTools()
+        flushRun()
+        segs.push({ type: 'one', b })
+      } else if (mode === 'full') {
         segs.push({ type: 'one', b })
       } else {
-        toolRun.push(b)
+        run.push(b)
       }
+    } else if (mode === 'minimal' && b.kind === 'assistant' && !b.text.trim()) {
+      // 纯思考（含流式中）并入过程段；流式转到正文时 text 非空，重算即独立
+      run.push(b)
     } else {
-      flushTools()
+      flushRun()
       segs.push({ type: 'one', b })
     }
   }

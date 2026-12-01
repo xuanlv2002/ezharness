@@ -1,43 +1,62 @@
 <script lang="ts">
-  import type { Block } from '../lib/store.svelte'
+  /* 过程组：连续工具调用（极简模式下连没有正文的思考块一起）折成一条，
+     展开后工具走 ToolBlock、思考走 MessageItem（details 直接摊开） */
+  import type { AssistantB, ToolBlockB } from '../lib/rows'
   import ToolBlock from './ToolBlock.svelte'
+  import MessageItem from './MessageItem.svelte'
 
-  let { blocks, open, onToggle }: { blocks: Extract<Block, { kind: 'tool' }>[]; open: boolean; onToggle: () => void } =
+  let { blocks, open, onToggle }: { blocks: (ToolBlockB | AssistantB)[]; open: boolean; onToggle: () => void } =
     $props()
 
-  /* 名称统计（terminal ×6、read_file ×2…）与当前执行中的工具 */
+  /* 思考计数、工具名统计（terminal ×6、read_file ×2…）与进行中的那一步 */
   const info = $derived.by(() => {
     const m = new Map<string, number>()
+    let reasons = 0
+    let tools = 0
     let active = ''
+    let thinking = false
     for (const b of blocks) {
+      if (b.kind === 'assistant') {
+        reasons++
+        if (b.streaming) thinking = true
+        continue
+      }
+      tools++
       const n = b.name || 'tool'
       m.set(n, (m.get(n) || 0) + 1)
       if (b.state === 'running' || b.state === 'building') active = n
     }
     return {
+      reasons,
       list: [...m].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join('、'),
-      active,
+      spinner: !!active || thinking,
+      tail: active ? `⚙ ${active} 执行中…` : thinking ? '思考中…' : '',
+      label: [reasons ? (reasons > 1 ? `思考 ×${reasons}` : '思考') : '', tools ? `${tools} 个工具调用` : '']
+        .filter(Boolean)
+        .join(' · '),
     }
   })
 </script>
 
 {#if open}
   {#each blocks as b (b.uid)}
-    <ToolBlock data={b} />
+    {#if b.kind === 'tool'}
+      <ToolBlock data={b} />
+    {:else}
+      <MessageItem text={b.text} reasoning={b.reasoning} streaming={b.streaming} role="assistant" bare reasoningOpen />
+    {/if}
   {/each}
-  <button class="fold" onclick={onToggle}>⌃ 收起这 {blocks.length} 个工具</button>
+  <button class="fold" onclick={onToggle}>⌃ 收起这 {blocks.length} {info.reasons ? '步' : '个工具'}</button>
 {:else}
   <button class="gbar" onclick={onToggle}>
-    {#if info.active}
+    {#if info.spinner}
       <span class="spinner"></span>
     {:else}
       <span class="dot"></span>
     {/if}
-    <span class="cnt">{blocks.length} 个工具调用</span>
-    <span class="names">{info.list}</span>
-    {#if info.active}
-      <span class="active">⚙ {info.active} 执行中…</span>
-    {/if}
+    <span class="cnt">{info.label}</span>
+    {#if info.list}<span class="names">{info.list}</span>{/if}
+    {#if info.tail}<span class="active">{info.tail}</span>{/if}
   </button>
 {/if}
 
