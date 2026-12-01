@@ -321,6 +321,7 @@
     <a class="brand" href="#overview"><img src="assets/avatar.webp" alt=""><b>ezharness</b></a>
     <nav class="site-nav">
       <a href="#overview" data-nav="home" class="on">主页</a>
+      <a href="#video">演示视频</a>
       <a href="#doc=架构" data-nav="docs">设计文档</a>
     </nav>
     <div class="right">
@@ -361,6 +362,21 @@
     </div>
   </section>
 
+  <section class="section" id="video">
+    <div class="wrap">
+      <div class="section-head">
+        <div class="kicker">演示</div>
+        <h2>80 秒看完全部亮点</h2>
+        <p>快应用、树状分支、追加式上下文、共享终端与浏览器、三端同框，全部是真实录屏。<a href="assets/demo.mp4" download>下载 mp4</a>（14 MB）。</p>
+      </div>
+      <div class="demo">
+        <video controls preload="metadata" poster="assets/demo-poster.jpg" style="display: block; width: 100%; aspect-ratio: 16 / 9; border-radius: 12px; box-shadow: var(--shadow-md); background: #000">
+          <source src="assets/demo.mp4" type="video/mp4">
+        </video>
+      </div>
+    </div>
+  </section>
+
   <section class="section" id="feature">
     <div class="wrap">
       <div class="section-head">
@@ -369,7 +385,14 @@
         <p>四个自己的设计：追加式上下文、快应用协议、树状分支、前后端分离。其余是围绕它们配置的能力。</p>
       </div>
       <div class="demo">
-        <div class="media"><img src="assets/demo.gif" alt="ezharness 功能演示" loading="lazy"></div>
+        <a href="#video" style="position: relative; display: block; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 12px; box-shadow: var(--shadow-md); background: #0e1116">
+          <img src="assets/demo-poster.jpg" alt="ezharness 演示视频预览" style="display: block; width: 100%; height: 100%; object-fit: cover" loading="lazy">
+          <span style="position: absolute; inset: 0; display: grid; place-items: center; background: rgba(14, 17, 22, 0.35)">
+            <span style="width: 84px; height: 84px; border-radius: 50%; background: rgba(255, 255, 255, 0.92); display: grid; place-items: center; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.35)">
+              <svg viewBox="0 0 24 24" width="34" height="34" fill="#0e1112" style="margin-left: 4px"><path d="M8 5.5v13l11-6.5z"/></svg>
+            </span>
+          </span>
+        </a>
       </div>
       <div class="feature-grid">
         <div class="feature">
