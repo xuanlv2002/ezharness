@@ -11,23 +11,53 @@ const STEP_GROUP_MIN = 2
 
 export type ToolBlockB = Extract<Block, { kind: 'tool' }>
 export type AssistantB = Extract<Block, { kind: 'assistant' }>
-export type Seg = { type: 'one'; b: Block } | { type: 'steps'; blocks: (ToolBlockB | AssistantB)[] }
+export type StepB = ToolBlockB | AssistantB
+/* steps = 折叠条；segs 是它展开后的二级段（纯工具段平铺，带思考的极简段落到标准形态），
+   里面只会出现工具与思考块 */
+export type StepSeg = { type: 'one'; b: StepB } | { type: 'steps'; blocks: StepB[]; segs: StepSeg[] }
+export type Seg = { type: 'one'; b: Block } | { type: 'steps'; blocks: StepB[]; segs: StepSeg[] }
 export type Row =
   | { kind: 'leader'; key: 'L'; segs: Seg[] }
   | { kind: 'user'; key: string; b: Extract<Block, { kind: 'user' }> }
   | { kind: 'marker'; key: string; b: Extract<Block, { kind: 'trim' | 'archive' }> }
   | { kind: 'group'; key: string; segs: Seg[] }
 
+const flat = (blocks: StepB[]): StepSeg[] => blocks.map((b) => ({ type: 'one', b }))
+
+/* 极简段展开 = 标准形态：思考回 details、连续 ≥2 个工具再折一层子组 */
+function splitStandard(blocks: StepB[]): StepSeg[] {
+  const out: StepSeg[] = []
+  let tools: ToolBlockB[] = []
+  const flush = () => {
+    if (tools.length >= STEP_GROUP_MIN) out.push({ type: 'steps', blocks: tools, segs: flat(tools) })
+    else for (const b of tools) out.push({ type: 'one', b })
+    tools = []
+  }
+  for (const b of blocks) {
+    if (b.kind === 'tool') tools.push(b)
+    else {
+      flush()
+      out.push({ type: 'one', b })
+    }
+  }
+  flush()
+  return out
+}
+
 /* 过程段按渲染方案分：standard 只收连续工具调用；minimal 连没有正文的
    思考块一起收，正文一到即独立成卡；full 不成段，逐个工具平铺 */
 export function buildRows(blocks: Block[], mode: TimelineMode): Row[] {
   const out: Row[] = []
   let segs: Seg[] = []
-  let run: (ToolBlockB | AssistantB)[] = []
+  let run: StepB[] = []
   let curKey = 'L'
   const flushRun = () => {
-    if (run.length >= STEP_GROUP_MIN) segs.push({ type: 'steps', blocks: run })
-    else for (const b of run) segs.push({ type: 'one', b })
+    if (run.length >= STEP_GROUP_MIN) {
+      const nested = mode === 'minimal' && run.some((b) => b.kind === 'assistant')
+      segs.push({ type: 'steps', blocks: run, segs: nested ? splitStandard(run) : flat(run) })
+    } else {
+      for (const b of run) segs.push({ type: 'one', b })
+    }
     run = []
   }
   const flushGroup = () => {

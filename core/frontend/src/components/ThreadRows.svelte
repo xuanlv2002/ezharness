@@ -34,8 +34,8 @@
     showAvatar?: boolean
     liveBusy?: boolean
     eager?: boolean
-    openGroups: Set<number>
-    onToggleGroup: (key: number) => void
+    openGroups: Set<string>
+    onToggleGroup: (key: string) => void
     boundaryKey?: string
     boundaryLoading?: boolean
     onLoadEarlier?: () => void
@@ -94,8 +94,13 @@
         <div class="gbody">
           {#each row.segs as seg}
             {#if seg.type === 'steps'}
-              {@const key = seg.blocks[0].uid}
-              <ToolGroup blocks={seg.blocks} open={openGroups.has(key)} onToggle={() => onToggleGroup(key)} />
+              <ToolGroup
+                blocks={seg.blocks}
+                segs={seg.segs}
+                groupKey={'g' + seg.blocks[0].uid}
+                {openGroups}
+                {onToggleGroup}
+              />
             {:else if seg.b.kind === 'tool'}
               <ToolBlock data={seg.b} />
             {:else if seg.b.kind === 'assistant'}

@@ -370,9 +370,9 @@
     ),
   )
 
-  let openGroups = $state<Set<number>>(new Set())
+  let openGroups = $state<Set<string>>(new Set())
 
-  function toggleGroup(key: number) {
+  function toggleGroup(key: string) {
     const s = new Set(openGroups)
     if (s.has(key)) s.delete(key)
     else s.add(key)

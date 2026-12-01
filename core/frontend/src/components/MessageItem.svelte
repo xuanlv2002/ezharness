@@ -16,7 +16,6 @@
     fileRefs,
     reasoning = '',
     streaming = false,
-    reasoningOpen = false,
     role,
     bare = false,
     eager = false,
@@ -29,7 +28,6 @@
     fileRefs?: { path: string; count: number }[]
     reasoning?: string
     streaming?: boolean
-    reasoningOpen?: boolean /* 过程组展开时思考直接摊开，省一次点击 */
     role: 'user' | 'assistant'
     bare?: boolean /* 无头像形态：回复组内由组头提供唯一头像 */
     eager?: boolean /* 主时间线窗口有限，正文全部渲染：避免首次上滚时占位换真身的高度闪动 */
@@ -519,7 +517,7 @@
     {#if !bare}<span class="tag">ez</span>{/if}
     <div class="body">
       {#if reasoning}
-        <details class="reasoning" open={reasoningOpen}>
+        <details class="reasoning">
           <summary>思考 · {reasoning.length} 字</summary>
           {#if reasoningClipped}<div class="rclip">…（流式中，前文暂折叠，结束后展开全文）</div>{/if}
           <div class="reasoning-text">{reasoningView}</div>

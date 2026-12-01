@@ -1,12 +1,29 @@
 <script lang="ts">
-  /* 过程组：连续工具调用（极简模式下连没有正文的思考块一起）折成一条，
-     展开后工具走 ToolBlock、思考走 MessageItem（details 直接摊开） */
-  import type { AssistantB, ToolBlockB } from '../lib/rows'
+  /* 过程组：连续工具调用（极简模式下连没有正文的思考块一起）折成一条。
+     展开态按 segs 渲染——带思考的极简段落到标准形态：思考回 details、
+     连续工具再折一层子组。展开 key 顶层 g 前缀、嵌套 n 前缀，段以工具
+     开头时父子首块相同也不撞 */
+  import type { StepB, StepSeg } from '../lib/rows'
+  import { store } from '../lib/store.svelte'
+  import Self from './ToolGroup.svelte'
   import ToolBlock from './ToolBlock.svelte'
   import MessageItem from './MessageItem.svelte'
 
-  let { blocks, open, onToggle }: { blocks: (ToolBlockB | AssistantB)[]; open: boolean; onToggle: () => void } =
-    $props()
+  let {
+    blocks,
+    segs,
+    groupKey,
+    openGroups,
+    onToggleGroup,
+  }: {
+    blocks: StepB[]
+    segs: StepSeg[]
+    groupKey: string
+    openGroups: Set<string>
+    onToggleGroup: (key: string) => void
+  } = $props()
+
+  const open = $derived(openGroups.has(groupKey))
 
   /* 思考计数、工具名统计（terminal ×6、read_file ×2…）与进行中的那一步 */
   const info = $derived.by(() => {
@@ -39,16 +56,30 @@
 </script>
 
 {#if open}
-  {#each blocks as b (b.uid)}
-    {#if b.kind === 'tool'}
-      <ToolBlock data={b} />
+  {#each segs as seg (seg.type === 'steps' ? 's' + seg.blocks[0].uid : 'b' + seg.b.uid)}
+    {#if seg.type === 'steps'}
+      <Self blocks={seg.blocks} segs={seg.segs} groupKey={'n' + seg.blocks[0].uid} {openGroups} {onToggleGroup} />
+    {:else if seg.b.kind === 'tool'}
+      <ToolBlock data={seg.b} />
     {:else}
-      <MessageItem text={b.text} reasoning={b.reasoning} streaming={b.streaming} role="assistant" bare reasoningOpen />
+      {@const ab = seg.b}
+      <MessageItem
+        text={ab.text}
+        reasoning={ab.reasoning}
+        streaming={ab.streaming}
+        role="assistant"
+        bare
+        onFork={ab.owner && ab.msgIdx !== undefined && !ab.streaming
+          ? () => void store.forkFrom(ab.owner!, ab.msgIdx!)
+          : undefined}
+      />
     {/if}
   {/each}
-  <button class="fold" onclick={onToggle}>⌃ 收起这 {blocks.length} {info.reasons ? '步' : '个工具'}</button>
+  <button class="fold" onclick={() => onToggleGroup(groupKey)}>
+    ⌃ 收起这 {blocks.length} {info.reasons ? '步' : '个工具'}
+  </button>
 {:else}
-  <button class="gbar" onclick={onToggle}>
+  <button class="gbar" onclick={() => onToggleGroup(groupKey)}>
     {#if info.spinner}
       <span class="spinner"></span>
     {:else}
