@@ -1083,7 +1083,7 @@
     flex: 1;
     min-height: 0;
     overflow: auto;
-    padding: 4px 0 8px;
+    padding: 4px 4px 8px; /* 两侧留白：选中玻璃框不贴死树缘 */
     scrollbar-width: thin;
     scrollbar-color: var(--line-strong) transparent;
   }
@@ -1119,11 +1119,13 @@
   .row:hover {
     background: var(--bg-soft);
   }
-  /* 当前打开的文件在树内高亮 */
+  /* 当前打开的文件在树内高亮：与左侧菜单同一套选中玻璃材质 */
   .row.active {
-    background: var(--accent-soft, color-mix(in srgb, #2563eb 10%, transparent));
-    color: var(--accent, #2563eb);
+    background: var(--sel-bg);
+    color: var(--fg);
     font-weight: 600;
+    border-radius: 6px;
+    box-shadow: var(--sel-shadow);
   }
   .chev {
     flex: none;

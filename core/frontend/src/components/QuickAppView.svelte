@@ -7,9 +7,11 @@
   const cur = $derived(quickApp.current)
   let loading = $state(true)
 
-  /* 换应用/入口：重新进入加载态（iframe src 由模板驱动） */
+  /* 换应用/入口才重新进入加载态：只盯 path 字符串——同一应用再点一次
+     会赋入同 path 的新对象，iframe 不重载、onload 不再触发，进了加载态就出不来 */
+  const entryPath = $derived(cur?.path)
   $effect(() => {
-    void cur?.path
+    void entryPath
     loading = true
   })
 </script>

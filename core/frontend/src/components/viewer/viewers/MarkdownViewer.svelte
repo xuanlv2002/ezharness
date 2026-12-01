@@ -224,12 +224,10 @@
     line-height: 1.75;
     overflow-x: hidden;
   }
-  /* 满铺模式（目录钉住展开）：内容区是一整面，取消内层卡片边框与圆角 */
-  .viewer.flush {
-    gap: 0;
-  }
+  /* 满铺模式（目录钉住展开）：内容区是一整面，取消内层卡片边框与圆角；
+     bar 只改左右缩进，上下留白两态恒定 */
   .viewer.flush .bar {
-    padding: 2px 8px;
+    padding: 0 8px;
   }
   .viewer.flush .md-body,
   .viewer.flush .editor-wrap {

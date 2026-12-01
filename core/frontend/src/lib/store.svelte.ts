@@ -970,11 +970,10 @@ class AppStore {
     this.termDrawerOpen = true
   }
 
-  /* toChatView 明确的「打开」动作发生在管理页（快应用/回调/设置
-     …）时先切回工作区——抽屉只在对话与内嵌快应用页上屏，不切回去拉开了
-     也看不见（此前快应用卡片「查看终端」无效即此因）。 */
+  /* toChatView 明确的「打开」动作发生在非对话页（快应用/回调/设置
+     …）时先切回工作区——抽屉只在对话页上屏，不切回去拉开了也看不见。 */
   private toChatView() {
-    if (this.view !== 'chat' && this.view !== 'app') this.jumpView = 'chat'
+    if (this.view !== 'chat') this.jumpView = 'chat'
   }
 
   /* openTermAt 拉开终端抽屉并定位到指定终端（supper_url term:// 点击；

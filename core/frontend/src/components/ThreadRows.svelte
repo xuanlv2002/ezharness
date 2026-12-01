@@ -2,7 +2,7 @@
   /* 时间线行渲染的唯一实现：主会话与分身抽屉共用，保证两处块类型、工具卡
      等渲染完全一致；差异只有头像与入场动画，由 props 控制。 */
   import { store } from '../lib/store.svelte'
-  import { TOOL_GROUP_MIN, type Row } from '../lib/rows'
+  import { type Row } from '../lib/rows'
   import EzAvatar from './EzAvatar.svelte'
   import MessageItem from './MessageItem.svelte'
   import ToolBlock from './ToolBlock.svelte'
@@ -34,8 +34,8 @@
     showAvatar?: boolean
     liveBusy?: boolean
     eager?: boolean
-    openGroups: Set<number>
-    onToggleGroup: (key: number) => void
+    openGroups: Set<string>
+    onToggleGroup: (key: string) => void
     boundaryKey?: string
     boundaryLoading?: boolean
     onLoadEarlier?: () => void
@@ -93,15 +93,14 @@
         {/if}
         <div class="gbody">
           {#each row.segs as seg}
-            {#if seg.type === 'tools'}
-              {@const key = seg.blocks[0].uid}
-              {#if seg.blocks.length >= TOOL_GROUP_MIN}
-                <ToolGroup blocks={seg.blocks} open={openGroups.has(key)} onToggle={() => onToggleGroup(key)} />
-              {:else}
-                {#each seg.blocks as b (b.uid)}
-                  <ToolBlock data={b} />
-                {/each}
-              {/if}
+            {#if seg.type === 'steps'}
+              <ToolGroup
+                blocks={seg.blocks}
+                segs={seg.segs}
+                groupKey={'g' + seg.blocks[0].uid}
+                {openGroups}
+                {onToggleGroup}
+              />
             {:else if seg.b.kind === 'tool'}
               <ToolBlock data={seg.b} />
             {:else if seg.b.kind === 'assistant'}

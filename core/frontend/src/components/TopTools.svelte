@@ -9,7 +9,7 @@
       store.toggleDrawerTool(t)
       return
     }
-    if (store.view !== 'chat' && store.view !== 'app') {
+    if (store.view !== 'chat') {
       store.jumpView = 'chat'
       store.drawerTool = t
       store.termDrawerOpen = true
@@ -92,10 +92,15 @@
     width: 14px;
     height: 14px;
   }
-  .tbtn:hover,
-  .tbtn.on {
-    background: var(--bg);
+  .tbtn:hover {
+    background: var(--hover-bg);
     color: var(--fg);
+  }
+  /* 激活 = 抽屉开着且停在该工具页：与左侧菜单同一套选中玻璃材质 */
+  .tbtn.on {
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   /* tab 数角标：反色小胶囊（浅色深底白字 / 深色浅底黑字，两模式高对比） */
   .badge {

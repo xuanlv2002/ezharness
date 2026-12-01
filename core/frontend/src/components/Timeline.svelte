@@ -2,6 +2,7 @@
   import { onMount, tick } from 'svelte'
   import { store } from '../lib/store.svelte'
   import { buildRows, type Row } from '../lib/rows'
+  import { timelineMode } from '../lib/timelineMode.svelte'
   import Logo from './Logo.svelte'
   import EzAvatar from './EzAvatar.svelte'
   import ThreadRows from './ThreadRows.svelte'
@@ -20,7 +21,7 @@
   /* 向上滚动加载：箭头出现后持续滚动 0.5s 才载入；中途停下就收起箭头 */
   const PULL_HOLD = 500
   const PULL_IDLE = 80
-  const rows = $derived(buildRows(store.blocks))
+  const rows = $derived(buildRows(store.blocks, timelineMode.current))
   let rowStart = $state(0)
   let rowSession = $state('')
   let loadingEarlier = $state(false)
@@ -369,9 +370,9 @@
     ),
   )
 
-  let openGroups = $state<Set<number>>(new Set())
+  let openGroups = $state<Set<string>>(new Set())
 
-  function toggleGroup(key: number) {
+  function toggleGroup(key: string) {
     const s = new Set(openGroups)
     if (s.has(key)) s.delete(key)
     else s.add(key)

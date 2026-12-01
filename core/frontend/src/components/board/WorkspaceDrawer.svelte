@@ -1,7 +1,8 @@
 <script lang="ts">
-  import { store } from '../../lib/store.svelte'
+  import { store, type DrawerTool } from '../../lib/store.svelte'
   import { filePane } from '../../lib/filePaneState'
   import { explorerUI, setExplorerOpen } from '../../lib/explorerState.svelte'
+  import { paneTabs } from '../../lib/paneTabs.svelte'
   import TerminalTab from './TerminalTab.svelte'
   import ResourcePane from '../viewer/ResourcePane.svelte'
   import BrowserPane from './BrowserPane.svelte'
@@ -132,6 +133,16 @@
     animating = true
     const timer = setTimeout(() => (animating = false), 300)
     return () => clearTimeout(timer)
+  })
+
+  /* 最后一个 tab 关掉即收抽屉：只认当前工具页 tab 数「有→无」这一跳——
+     刚拉开时清单未到(0)、工具页本来空着、弹出窗里关的(本窗口数不变)都不算 */
+  let lastTabs: Record<DrawerTool, number> = { term: 0, browser: 0, file: 0 }
+  $effect(() => {
+    const n = paneTabs[tool]
+    const had = lastTabs[tool]
+    lastTabs[tool] = n
+    if (open && had > 0 && n === 0) store.closeTermDrawer()
   })
 
   function sidebarW(): number {

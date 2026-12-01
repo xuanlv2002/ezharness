@@ -3,18 +3,19 @@
      路由到此（非模态半开，主对话仍可见），多分身时顶部 tab 切换。 */
   import { store } from '../lib/store.svelte'
   import { buildRows } from '../lib/rows'
+  import { timelineMode } from '../lib/timelineMode.svelte'
   import ThreadRows from './ThreadRows.svelte'
 
   let body: HTMLDivElement | undefined = $state()
   let stick = $state(true) // 贴底才跟随流式（上翻看历史时不拽回）
   let lastFid = ''
-  let openGroups = $state<Set<number>>(new Set())
+  let openGroups = $state<Set<string>>(new Set())
 
   const fork = $derived(store.forks[store.activeForkId])
   /* 分身抽屉是完整执行记录，不做折叠：整理标记只作信息条展示 */
-  const rows = $derived(fork ? buildRows(fork.blocks) : [])
+  const rows = $derived(fork ? buildRows(fork.blocks, timelineMode.current) : [])
 
-  function toggleGroup(key: number) {
+  function toggleGroup(key: string) {
     const s = new Set(openGroups)
     if (s.has(key)) s.delete(key)
     else s.add(key)

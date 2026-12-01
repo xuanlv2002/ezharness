@@ -274,8 +274,8 @@ func cmdTUI(server string) {
 
 	/* 进入前净屏（含滚动区）：部分终端切备用屏不擦已滚出的旧内容 */
 	fmt.Print("\x1b[2J\x1b[3J\x1b[H")
-	/* 捕获鼠标只为滚轮翻历史；拖选复制用终端自带的 Shift+拖选 */
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(out))
+	/* 不开鼠标捕获：终端的拖选复制保持原生可用，翻历史走 PgUp/PgDn */
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(out))
 	final, err := p.Run()
 	if mm, ok := final.(*tuiModel); ok && mm.stopSse != nil {
 		mm.stopSse()
@@ -1298,19 +1298,6 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.st
 		}
 		return m, nil
-	case tea.MouseMsg:
-		/* 鼠标捕获只为滚轮翻历史；点击/拖选不在这里处理 */
-		if msg.Action == tea.MouseActionPress {
-			switch msg.Button {
-			case tea.MouseButtonWheelUp:
-				m.scrollChat(3)
-				return m, nil
-			case tea.MouseButtonWheelDown:
-				m.scrollChat(-3)
-				return m, nil
-			}
-		}
-		return m, nil
 	case tea.KeyMsg:
 		now := time.Now()
 		if msg.Paste || len(msg.Runes) > 1 {
@@ -1361,8 +1348,9 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			recentInput := (!m.lastInput.IsZero() && time.Since(m.lastInput) < pasteKeyGap) ||
 				(!m.lastBatch.IsZero() && time.Since(m.lastBatch) < pasteBurst)
 			if recentInput {
-				// 紧跟在粘贴文字后的 Enter 是粘贴内容里的换行，不是发送
-				m.lastInput, m.lastBatch = time.Time{}, time.Time{}
+				// 紧跟在输入后的 Enter 是粘贴流里的换行，不是发送。计时刷新
+				// 而非清零：连续空行的下一个 Enter 同样紧挨着，清零会把它当发送
+				m.lastInput = now
 				m.input.InsertString("\n")
 				return m, nil
 			}

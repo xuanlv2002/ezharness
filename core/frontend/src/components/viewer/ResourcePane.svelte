@@ -845,12 +845,10 @@
     grid-column: 2;
     grid-row: 3;
   }
+  /* 状态条 / tab 条的上下留白两态恒定：目录树开合只改右列宽度，
+     竖直方向不跳（左右缩进随树开合变） */
   .file-pane.treeopen > .statusbar {
     padding: 0 10px 6px;
-  }
-  /* 树展开时 tab 条成栏、内容是一块整面（去圆角贴齐树缘与 tab 条） */
-  .file-pane.treeopen > .strip {
-    padding: 0 0 6px;
   }
   .img-slot {
     display: flex;
@@ -868,12 +866,6 @@
     flex-wrap: wrap;
     flex: none;
     padding: 0 0 6px;
-    /* padding / 分隔线与目录栏收放同步过渡，展开时竖直方向不跳 */
-    padding: 0;
-    border-bottom: 1px solid transparent;
-    transition:
-      padding 0.24s var(--ease-out),
-      border-color 0.24s var(--ease-out);
   }
   .strip-item {
     display: flex;
@@ -1038,6 +1030,7 @@
     align-items: center;
     gap: 8px;
     min-height: 24px;
+    padding: 0 0 6px;
     font-size: var(--font-size-small);
     color: var(--faint);
     transition: padding 0.24s var(--ease-out);
