@@ -274,8 +274,8 @@ func cmdTUI(server string) {
 
 	/* 进入前净屏（含滚动区）：部分终端切备用屏不擦已滚出的旧内容 */
 	fmt.Print("\x1b[2J\x1b[3J\x1b[H")
-	/* 捕获鼠标只为滚轮翻历史；拖选复制用终端自带的 Shift+拖选 */
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithOutput(out))
+	/* 不开鼠标捕获：终端的拖选复制保持原生可用，翻历史走 PgUp/PgDn */
+	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithOutput(out))
 	final, err := p.Run()
 	if mm, ok := final.(*tuiModel); ok && mm.stopSse != nil {
 		mm.stopSse()
@@ -1296,19 +1296,6 @@ func (m *tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusMsg:
 		if msg.st != nil {
 			m.status = msg.st
-		}
-		return m, nil
-	case tea.MouseMsg:
-		/* 鼠标捕获只为滚轮翻历史；点击/拖选不在这里处理 */
-		if msg.Action == tea.MouseActionPress {
-			switch msg.Button {
-			case tea.MouseButtonWheelUp:
-				m.scrollChat(3)
-				return m, nil
-			case tea.MouseButtonWheelDown:
-				m.scrollChat(-3)
-				return m, nil
-			}
 		}
 		return m, nil
 	case tea.KeyMsg:
