@@ -88,6 +88,7 @@ func workspaceSection(dataDir, workDir string) string {
 		"# - " + filepath.ToSlash(workDir) + "  工作目录——草稿/脚本/命令产物一律放这里（terminal 默认执行目录）；其下 tmp/ 是上传附件暂存处，read_file 按路径读取（图片会作为图片消息进入上下文）\n" +
 		"# - " + p("memory/skills") + "  技能库——每技能一个子目录（SKILL.md 指令 + scripts/ 脚本），新建后下个 session 进清单\n" +
 		"# - " + p("apps") + "  快应用——apps/<名>/，构建约定见 quick-app 技能\n" +
+		"# - " + p(MediaDir) + "  多媒体生成产物（图/音/视频）——media 工具的成品在这里，按路径读取/交付\n" +
 		"# 路径纪律：文件读写与命令一律绝对路径；用户给了路径就把检索与读写限定在该路径内，没给路径就只在上面的可写位置内；" +
 		"禁止对盘符根、用户主目录、桌面等宽泛位置做递归搜索或遍历（全盘 find/grep 极易超时卡死）；缺少路径信息先问用户，不要自行上溯目录猜路径；临时文件不要丢在工作目录外\n" +
 		"# 任务归档：一个任务一个目录——没有既定归属的新产物（草稿/脚本/生成文件/命令中间产物）统一放 工作目录/tasks/<YYYYMMDD>-<任务英文短名>/（如 tasks/20261115-img-resize/），" +

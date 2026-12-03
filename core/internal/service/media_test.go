@@ -129,7 +129,7 @@ func TestMediaImageJob(t *testing.T) {
 	if final.Files[0].Size == 0 || final.Files[1].B64 != png {
 		t.Fatalf("产物形态不对: %+v", final.Files)
 	}
-	if !strings.Contains(final.Files[0].Path, "/tmp/gen-") || !strings.HasSuffix(final.Files[0].Path, ".png") {
+	if !strings.Contains(final.Files[0].Path, "/media/gen-") || !strings.HasSuffix(final.Files[0].Path, ".png") {
 		t.Fatalf("落盘路径约定: %s", final.Files[0].Path)
 	}
 	if final.Quota.Used != 2 || final.Quota.Limit != domain.DefaultGenQuotaImage {
