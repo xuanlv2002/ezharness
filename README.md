@@ -4,7 +4,7 @@
 
 # ezharness
 
-**一个完全免费的 Local-First Harness：把用过的工具，沉淀成你自己的工具链。**
+**一个完全开源、免费的 Local-First Harness：可以持续沉淀你自己的工具链。**
 
 [![Release](https://img.shields.io/github/v/release/xuanlv2002/ezharness?logo=github)](https://github.com/xuanlv2002/ezharness/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](https://github.com/xuanlv2002/ezharness/releases)
