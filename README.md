@@ -127,6 +127,11 @@ data/
 | Windows | `ezharness-desktop-v<版本>-setup.exe`（写入 PATH） |
 | macOS / Linux | `.dmg` / `.AppImage` |
 
+Mac 由于安全问题， 安装完成之后需要做设置内允许启动
+<img width="793" height="384" alt="截屏2026-12-03 21 58 16" src="https://github.com/user-attachments/assets/0dab4def-59bc-44cd-8225-d32353489704" />
+
+
+
 ad-hoc 签名，被系统拦下属正常：SmartScreen 点「更多信息 → 仍要运行」，macOS 右键「打开」。
 
 **2. 配模型** — 打开桌面端，左侧「模型」选预设或手填 apiKey，点亮默认。 这里非常推荐使用便宜且快速的deepseek-flash。
