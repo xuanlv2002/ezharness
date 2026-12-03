@@ -4,7 +4,7 @@
 
 # ezharness
 
-**A desktop assistant that keeps accumulating your personal assets.**
+**A completely free, local-first harness: your tools accumulate into your own toolchain.**
 
 [![Release](https://img.shields.io/github/v/release/xuanlv2002/ezharness?logo=github)](https://github.com/xuanlv2002/ezharness/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](https://github.com/xuanlv2002/ezharness/releases)
@@ -15,46 +15,171 @@
 
 </div>
 
+https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
+
+<p align="center"><sub>80-second demo · <a href="docs/assets/demo.mp4">download 1080p</a></sub></p>
+
 <p align="center">
-  <img src="docs/assets/demo.gif" alt="ezharness 80-second demo" width="860">
+  <img src="docs/assets/diagrams/architecture-lite.svg" alt="Architecture">
 </p>
-<p align="center"><sub>80-second demo · <a href="docs/assets/demo.mp4">download 1080p (with sound)</a></sub></p>
 
-Runs an agent on your computer with a real terminal, browser and files. What it builds outlives the conversation — tools become quick apps, processes become skills, preferences become memory, chores become scheduled jobs.
+## What it does
 
-## Highlights
+<br>
 
-### Append-only context
+<img src="docs/assets/协同-终端.gif" width="46%" align="right" alt="Shared terminal">
 
-<img src="docs/assets/diagrams/context-lite.svg" alt="Append-only context">
+**Terminal**
+
+One real PTY per tab. The agent runs commands in this shell and you can type into it too — you both see the same terminal.
+
+<br clear="right">
+
+<img src="docs/assets/协同-浏览器.gif" width="46%" align="right" alt="Shared browser">
+
+**Browser**
+
+An embedded Chromium. While the agent drives the page the UI locks and mirrors it to you; between actions you can take the mouse back.
+
+<br clear="right">
+
+<img src="docs/assets/快应用.gif" width="46%" align="right" alt="Quick apps">
+
+**Quick apps**
+
+Ask it to build you a small tool and it gets saved as a directory. Pin it to the sidebar and it's one click away — no need to explain the request again. The agent can read the app's doc and call it on its own.
+
+<br clear="right">
+
+<img src="docs/assets/pinboard.png" width="46%" align="right" alt="Pinboard">
+
+**Pinboard**
+
+A small side design: jot down what you're doing today, archived by day. Sticky notes, pictures, due dates, links to sessions; the desktop build can open it as its own window. Nothing ambitious — it's just pleasant to use.
+
+<br clear="right">
+
+<img src="docs/assets/media-workbench.png" width="46%" align="right" alt="Media workbench">
+
+**Media**
+
+Image, speech and video generation go through one job queue, with a daily quota.
+
+<br clear="right">
+
+<img src="docs/assets/image-annotate.gif" width="46%" align="right" alt="Image annotation">
+
+**Files**
+
+Read and write local files; edit text, Markdown and HTML with Git diffs; preview Word / PDF / Excel / PPT in place; annotate an image on a canvas and hand it back to the agent.
+
+<br clear="right">
+
+<img src="docs/assets/callbacks.png" width="46%" align="right" alt="Scheduled callbacks">
+
+**Scheduled callbacks**
+
+Pick a time: once, every so often, or a cron expression. Three things can happen:
+
+- **Message a session** — as if you'd said something at that moment; the agent carries on and reports back when done
+- **Call a quick-app endpoint** — runs your app's backend directly, no model in the loop
+- **Run a script** — starts a shell in the working directory and captures the exit code and output tail
+
+All three write a run record — successes and failures are both visible on the page.
+
+<br clear="right">
+
+The core sits in the tray and keeps running when the window is closed; results come back as notifications.
+
+<img src="docs/assets/frontend.png" width="46%" align="right" alt="Desktop, browser, CLI">
+
+**Three entry points**
+
+One resident core, and the desktop app, the browser page and the CLI all share the same frontend.
+
+<br clear="right">
+
+## Where the data lives
+
+Everything stays on your machine; the core only binds `127.0.0.1`. No sign-in after install, and you bring your own model: Zhipu GLM / DeepSeek / SiliconFlow, or any OpenAI-compatible endpoint.
+
+```
+data/
+├── sessions/<id>/        trace.jsonl · session.json · prefs.json
+├── memory/               longterm/ · skills/ · pending-ops.json
+├── apps/<app-id>/        quick apps
+├── workspace/            agent working directory
+├── callbacks.json        scheduled callbacks
+├── models.json           language models
+├── mcp.json              MCP servers
+├── topics.json           session tree index
+└── pinboard.json         pinboard
+```
+
+Installed builds keep data in `%APPDATA%\ezharness\data` (macOS `~/Library/Application Support/ezharness/data`, Linux `~/.config/ezharness/data`); upgrades don't touch it. "Format" on the Settings page wipes everything and restores first-run state.
+
+## Getting started
+
+**1. Install** — download from [Releases](https://github.com/xuanlv2002/ezharness/releases); one package with desktop app + CLI + core.
+
+| Platform | File |
+| --- | --- |
+| Windows | `ezharness-desktop-v<version>-setup.exe` (adds to PATH) |
+| macOS / Linux | `.dmg` / `.AppImage` |
+
+Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More info → Run anyway", macOS right-click → Open.
+
+**2. Add a model** — open the desktop app, pick a preset under **Models** in the sidebar (Zhipu GLM / DeepSeek / SiliconFlow) or fill in an apiKey, and mark it default.
+
+**3. Use it** — go back to chat and just say it. Approval and tool cards appear in the timeline; commands it runs show on the **Terminal** tab, pages it opens on the **Browser** tab.
+
+**4. CLI**
+
+```sh
+ezharness                      # TUI
+ezharness chat "one question"  # single shot
+ezharness stop                 # stop the core
+ezharness server --detach      # headless; open 127.0.0.1:5260 in a browser
+```
+
+## Some design notes
+
+<details>
+<summary><b>Append-only context</b></summary>
 
 The session archive `trace.jsonl` is append-only. At the water mark it folds in place into a four-part summary; the model sees the summary plus the last two turns, the timeline renders everything with trim cards as lazy-load boundaries. → [Details](https://xuanlv2002.github.io/ezharness/#doc=上下文)
 
-### Quick app protocol
+<img src="docs/assets/diagrams/context-lite.svg" alt="Append-only context">
 
-<img src="docs/assets/diagrams/quick-app-lite.svg" alt="Quick app protocol">
+</details>
 
-One directory is one app: `app.quick` declares it, `APP.md` tells the agent how to call it. People pin it to the sidebar, the agent reads the doc and calls it; the interface shape is the app's call. → [Details](https://xuanlv2002.github.io/ezharness/#doc=快应用)
+<details>
+<summary><b>Session tree</b></summary>
 
-### Session tree
+Fork any message into a new line; long conversations archive into the next generation, and switching lines never cancels a running turn. → [Details](https://xuanlv2002.github.io/ezharness/#doc=会话树)
 
 <img src="docs/assets/diagrams/session-tree-lite.svg" alt="Session tree">
 
-Fork any message into a new line, archive long conversations into the next generation; switching lines never cancels a running turn. → [Details](https://xuanlv2002.github.io/ezharness/#doc=会话树)
-
-### Front / back separation
-
-<img src="docs/assets/diagrams/architecture-lite.svg" alt="Architecture">
-
-One resident core holds every capability with the frontend embedded once; desktop app, browser and CLI are all just entry points. → [Details](https://xuanlv2002.github.io/ezharness/#doc=架构)
-
-<p align="center">
-  <img src="docs/assets/frontend.png" alt="Desktop, browser and TUI side by side" width="72%">
-</p>
-<p align="center"><sub>Desktop · browser · TUI side by side: one page, three entry points</sub></p>
+</details>
 
 <details>
-<summary><b>Everything else</b></summary>
+<summary><b>Quick app protocol</b></summary>
+
+One directory is one app: `app.quick` declares the endpoints, `APP.md` tells the agent how to call them. → [Details](https://xuanlv2002.github.io/ezharness/#doc=快应用)
+
+<img src="docs/assets/diagrams/quick-app-lite.svg" alt="Quick app protocol">
+
+</details>
+
+<details>
+<summary><b>Architecture: one core, three entry points</b></summary>
+
+One resident core holds every capability, with the frontend embedded once; the desktop app, browser and CLI are all just entry points. → [Details](https://xuanlv2002.github.io/ezharness/#doc=架构)
+
+</details>
+
+<details>
+<summary><b>Full feature list</b></summary>
 
 | Module | What it does |
 | --- | --- |
@@ -70,76 +195,6 @@ One resident core holds every capability with the frontend embedded once; deskto
 | MCP | http / sse / stdio with OAuth; the model sees a single `mcp_router` |
 | Security | Four approval levels, command and path allowlists, OpenAPI tokens and audit |
 | Desktop | Tray, floating ball / desktop pet, notification window, pin window |
-
-</details>
-
-## Accumulation
-
-| What you do | What stays | In the next system prompt |
-| --- | --- | --- |
-| State a preference or project constraint | Memory entry (proposed → confirmed) | `<memory>` |
-| Explain a process once | `SKILL.md` | `<skills>` |
-| Ask it to build a tool | `apps/<id>/` quick app | `<apps>` |
-| Set up a recurring chore | `callbacks.json` job | `<callbacks>` |
-
-## Screenshots
-
-<p align="center">
-  <img src="docs/assets/overview.png" alt="ezharness main window" width="92%">
-</p>
-
-<p align="center">
-  <img src="docs/assets/workspace-drawer.png" width="24%" alt="Shared terminal">
-  <img src="docs/assets/browser-lock.png" width="24%" alt="Shared browser">
-  <img src="docs/assets/workbench-accumulated.png" width="24%" alt="Quick apps">
-  <img src="docs/assets/pinboard.png" width="24%" alt="Pinboard">
-</p>
-
-## Getting started
-
-**1. Install** — download from [Releases](https://github.com/xuanlv2002/ezharness/releases); one package with desktop app + CLI + core:
-
-| Platform | File |
-| --- | --- |
-| Windows | `ezharness-desktop-v<version>-setup.exe` (adds to PATH) |
-| macOS / Linux | `.dmg` / `.AppImage` |
-
-Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More info → Run anyway", macOS right-click → Open.
-
-**2. Launch** — open the desktop app. It spawns the core in the background (resident, bound to `127.0.0.1:5260` only); silent sign-in with the default password, no login page. Closing the window does not stop the core.
-
-**3. Add a model** — **Models** in the sidebar: pick a preset (Zhipu GLM / DeepSeek / SiliconFlow) or fill in manually, add the apiKey, mark it default. For image / speech / video, configure those under **Media**.
-
-**4. Use it** — go back to chat and just say it. Tool cards and approval cards appear in the timeline; commands the agent runs show on the **Terminal** tab, pages it opens on the **Browser** tab.
-
-**5. CLI**
-
-```sh
-ezharness                      # TUI
-ezharness chat "one question"  # single shot
-ezharness stop                 # stop the core
-ezharness server --detach      # headless; open 127.0.0.1:5260 in a browser
-```
-
-<details>
-<summary><b>Where the data lives</b></summary>
-
-Installed builds keep data in `%APPDATA%\ezharness\data` (macOS `~/Library/Application Support/ezharness/data`, Linux `~/.config/ezharness/data`); upgrades don't touch it.
-
-```
-data/
-├── sessions/<id>/        session archive: trace.jsonl · session.json · prefs.json
-├── memory/               longterm/{user,soul,projects}.json · skills/ · pending-ops.json
-├── apps/<app-id>/        quick apps
-├── workspace/            agent working directory
-├── callbacks.json        scheduled callbacks
-├── models.json           language models
-├── mcp.json              MCP servers
-├── topics.json           session tree index
-└── pinboard.json         pinboard
-```
-
-"Format" on the Settings page wipes everything and restores first-run state.
 
 </details>
 
