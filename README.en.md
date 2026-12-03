@@ -4,7 +4,7 @@
 
 # ezharness
 
-**A completely free, local-first harness: your tools accumulate into your own toolchain.**
+**A completely free, local-first harness that keeps accumulating into your own toolchain.**
 
 [![Release](https://img.shields.io/github/v/release/xuanlv2002/ezharness?logo=github)](https://github.com/xuanlv2002/ezharness/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-0078D6)](https://github.com/xuanlv2002/ezharness/releases)
