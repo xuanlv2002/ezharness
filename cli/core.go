@@ -33,6 +33,19 @@ type healthInfo struct {
 }
 
 /*
+exePath 自身真实路径：经软链启动（mac 上 /usr/local/bin/ezharness →
+app 包内的 ezharness.exe）时 os.Executable 给的是链不是本体，按同目录
+定位 core 会落空。
+*/
+func exePath() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	return filepath.EvalSymlinks(exe)
+}
+
+/*
 rootDir 是 core 的应用根（ezharness.json/server.json 所在）：
 EZHARNESS_ROOT > exe 同目录（便携/开发布局，目录里有 ezharness.json 或
 server.json 即认定）> 用户配置目录（安装布局）。
@@ -41,8 +54,7 @@ func rootDir() string {
 	if v := strings.TrimSpace(os.Getenv("EZHARNESS_ROOT")); v != "" {
 		return v
 	}
-	exe, err := os.Executable()
-	if err == nil {
+	if exe, err := exePath(); err == nil {
 		dir := filepath.Dir(exe)
 		if _, err := os.Stat(filepath.Join(dir, "ezharness.json")); err == nil {
 			return dir
@@ -66,7 +78,7 @@ func coreExe() string {
 		return v
 	}
 	names := []string{"ezharness-core.exe", "ezharness-core"}
-	if exe, err := os.Executable(); err == nil {
+	if exe, err := exePath(); err == nil {
 		dir := filepath.Dir(exe)
 		for _, n := range names {
 			if p := filepath.Join(dir, n); fileExists(p) {
@@ -362,7 +374,7 @@ func cmdWeb() {
 
 /* cmdDesktop 拉起桌面端（自己做 ensureCore，这里只负责启动）。 */
 func cmdDesktop() {
-	exe, err := os.Executable()
+	exe, err := exePath()
 	if err != nil {
 		fatalf("定位自身失败: %v", err)
 	}

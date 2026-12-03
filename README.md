@@ -130,9 +130,13 @@ data/
 Mac 由于安全问题， 安装完成之后需要做设置内允许启动
 <img width="793" height="384" alt="截屏2026-12-03 21 58 16" src="https://github.com/user-attachments/assets/0dab4def-59bc-44cd-8225-d32353489704" />
 
+dmg 没有安装脚本，CLI 不会自动进 PATH；要在终端直接敲 `ezharness`，把包里的 CLI（`ezharness.app/Contents/ezharness.exe`）链一下：
 
+```sh
+sudo ln -sfn /Applications/ezharness.app/Contents/ezharness.exe /usr/local/bin/ezharness
+```
 
-ad-hoc 签名，被系统拦下属正常：SmartScreen 点「更多信息 → 仍要运行」，macOS 右键「打开」。
+ad-hoc 签名，被系统拦下属正常：SmartScreen 点「更多信息 → 仍要运行」，macOS 右键「打开」；CLI 在终端被拦就 `xattr -dr com.apple.quarantine /Applications/ezharness.app`。
 
 **2. 配模型** — 打开桌面端，左侧「模型」选预设或手填 apiKey，点亮默认。 这里非常推荐使用便宜且快速的deepseek-flash。
 

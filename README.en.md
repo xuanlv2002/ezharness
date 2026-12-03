@@ -127,7 +127,13 @@ Installed builds keep data in `%APPDATA%\ezharness\data` (macOS `~/Library/Appli
 | Windows | `ezharness-desktop-v<version>-setup.exe` (adds to PATH) |
 | macOS / Linux | `.dmg` / `.AppImage` |
 
-Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More info → Run anyway", macOS right-click → Open.
+A dmg has no install script, so the CLI is not added to PATH automatically. To get the `ezharness` command, link the bundled CLI (`ezharness.app/Contents/ezharness.exe`) once:
+
+```sh
+sudo ln -sfn /Applications/ezharness.app/Contents/ezharness.exe /usr/local/bin/ezharness
+```
+
+Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More info → Run anyway", macOS right-click → Open; if the CLI is blocked in a terminal, run `xattr -dr com.apple.quarantine /Applications/ezharness.app`.
 
 **2. Add a model** — open the desktop app, pick a preset under **Models** in the sidebar (Zhipu GLM / DeepSeek / SiliconFlow) or fill in an apiKey, and mark it default.
 
