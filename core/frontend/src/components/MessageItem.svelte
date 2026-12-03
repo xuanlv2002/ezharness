@@ -75,10 +75,22 @@
   const ICON_VIDEO = '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/>'
   const ICON_FOLDER = '<path d="M3 8a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'
 
+  /* file:// 内文是 URL，空格等按惯例被百分号编码（mac 数据目录在
+     ~/Library/Application Support，agent 一律写 %20）；映射到文件系统
+     路径前先解码。裸 % 解码失败（文件名里就有 %）保留原文 */
+  function decodePath(s: string): string {
+    try {
+      return decodeURIComponent(s)
+    } catch {
+      return s
+    }
+  }
+
   /* file:// 附件卡（按类型特殊渲染）：图片大缩略图、音/视频内嵌播放器、
      办公文档类型块（页数/大小由后端 meta 异步补齐）。整卡点击开资源页；
      播放器自己的点击不触发（onBodyClick 跳过 audio/video）。 */
   function fileChip(raw: string): string {
+    raw = decodePath(raw)
     const { path: p, line, endLine } = splitLineAnchor(raw)
     /* 目录路径常带尾斜杠，fileBaseName 取不到名字——先去掉再取 */
     const clean = p.replace(/[\\/]+$/, '')
