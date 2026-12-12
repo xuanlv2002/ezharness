@@ -8,7 +8,7 @@ require (
 	github.com/chromedp/chromedp v0.13.6
 	github.com/coder/websocket v1.8.14
 	github.com/gin-gonic/gin v1.12.0
-	github.com/xuanlv2002/ezloop v1.5.3
+	github.com/xuanlv2002/ezloop v1.6.0
 	golang.org/x/crypto v0.53.0
 )
 
