@@ -453,7 +453,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 仍返回 ErrBusy 保持前端提示语义。
 */
 func (a *AgentService) Reassemble(st domain.Settings) error {
-	if a.Hub.ActiveSession().Busy() {
+	if s := a.Hub.ActiveSession(); s != nil && s.Busy() {
 		return domain.ErrBusy
 	}
 	for _, s := range a.Hub.Sessions() {

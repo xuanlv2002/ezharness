@@ -42,7 +42,7 @@ TrimPercent/WorkDir/CloseToTray/MaxIterations 用指针：区分"未提交该
 */
 type SettingsView struct {
 	SystemExtra      string  `json:"systemExtra"`
-	TrimPercent      *int    `json:"compactPercent,omitempty"`
+	TrimPercent      *int    `json:"trimPercent,omitempty"`
 	WorkDir          *string `json:"workDir,omitempty"`
 	CloseToTray      *bool   `json:"closeToTray,omitempty"`
 	PetEnabled       *bool   `json:"petEnabled,omitempty"`
