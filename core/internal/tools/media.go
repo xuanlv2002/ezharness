@@ -43,6 +43,10 @@ type MediaJobs interface {
 const toolWait = 15 * time.Second
 
 /* Media 返回统一的媒体工具（一个工具按 action 分派四类动作）。 */
+/* MediaActions：media 工具的全部 action，与 ArgsSchema 的 enum、Invoke 的分派
+同源维护；安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。 */
+var MediaActions = []string{"image", "audio", "video", "status"}
+
 func Media(m MediaJobs) types.Tool { return mediaTool{m} }
 
 type mediaTool struct{ m MediaJobs }

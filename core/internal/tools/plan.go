@@ -130,6 +130,13 @@ type planProgressArgs struct {
 	Status string `json:"status" enum:"pending|running|completed" desc:"pending=待执行;running=执行中;completed=已完成"`
 }
 
+/*
+	PlanActions：plan 工具的全部 action，与 switch 分支同源维护；
+
+安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。
+*/
+var PlanActions = []string{"new", "update", "clear"}
+
 type planArgs struct {
 	Action   string             `json:"action" enum:"new|update|clear" desc:"new=提交新方案（等用户确认）;update=更新进度;clear=清除计划"`
 	Goal     string             `json:"goal,omitempty" desc:"目标：要达成什么、做成什么样算完成，一句话（new 必填，≤200 字；update 可选，缺省保留原值）"`

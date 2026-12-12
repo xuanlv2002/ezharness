@@ -38,6 +38,15 @@ type TermIO interface {
 	ListTermsJSON() string
 }
 
+/*
+	TermTabActions / TermActionActions 是两个工具各自的全部 action——与下面
+
+switch 分支同源维护；安全策略表（DefaultToolRules）的键必须与它一一对应，
+由 TestToolRulesCoverActions 校验。
+*/
+var TermTabActions = []string{"new", "list", "close"}
+var TermActionActions = []string{"send", "read"}
+
 type tabArgs struct {
 	Action string `json:"action" desc:"new=新建终端;list=列出全部终端;close=关闭终端"`
 	Name   string `json:"name,omitempty" desc:"new:终端名称,简短标识(如 build-server、日志监控),term_tab list 与看板中展示"`

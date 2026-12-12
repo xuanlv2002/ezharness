@@ -30,6 +30,10 @@ type CallbackAPI interface {
 }
 
 /* callbackArgs 是 callback 工具的参数面。 */
+/* CallbackActions：callback 工具的全部 action，与 switch 分支同源维护；
+安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。 */
+var CallbackActions = []string{"list", "create", "update", "delete", "enable", "disable", "run"}
+
 type callbackArgs struct {
 	Action      string                 `json:"action" desc:"list | create | update | delete | enable | disable | run"`
 	ID          string                 `json:"id,omitempty" desc:"任务 ID（update/delete/enable/disable/run 必填；list 可省略）"`

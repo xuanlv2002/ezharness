@@ -285,20 +285,28 @@ func (s *SettingsService) SecurityRules() []domain.ToolRule {
 	return out
 }
 
-/* UpdateSecurity 保存审批策略。needsApprove 运行时读设置快照，即时生效。 */
+/* UpdateSecurity 保存审批策略。needsApprove 运行时读设置快照，即时生效。
+保存按当前合法键全集过滤：工具/动作已经删了的旧键不落盘——留着只会在下次
+改动时被当成「还在用」而没人敢删。 */
 func (s *SettingsService) UpdateSecurity(ctx context.Context, rules []domain.ToolRule) error {
+	known := map[string]bool{}
+	for _, r := range domain.DefaultToolRules() {
+		known[r.Key] = true
+	}
+	kept := make([]domain.ToolRule, 0, len(rules))
 	for _, r := range rules {
-		if r.Key == "" {
-			return errors.New("工具策略缺少 key")
+		if r.Key == "" || !known[r.Key] {
+			continue
 		}
 		if !domain.ValidLevel(r.Key, r.Level) {
 			return fmt.Errorf("非法档位 %q（%s）", r.Level, r.Key)
 		}
+		kept = append(kept, r)
 	}
-	if err := SaveToolRules(ctx, s.Hub.Fsys, rules); err != nil {
+	if err := SaveToolRules(ctx, s.Hub.Fsys, kept); err != nil {
 		return err
 	}
-	s.Hub.ApplyToolRules(rules)
+	s.Hub.ApplyToolRules(kept)
 	return nil
 }
 

@@ -52,6 +52,14 @@ type BrowserIO interface {
 	ModelSeesImages() bool
 }
 
+/*
+	BrowserTabActions / BrowserActionActions：全部 action，与 switch 分支同源维护；
+
+安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。
+*/
+var BrowserTabActions = []string{"open", "list", "select", "close"}
+var BrowserActionActions = []string{"navigate", "read", "eval", "console", "network", "screenshot", "upload"}
+
 type browserTabArgs struct {
 	Action    string `json:"action" desc:"open=新建标签(可带首跳网址);list=列出全部标签;select=切到前台(用户也会看到);close=关闭标签"`
 	Name      string `json:"name,omitempty" desc:"open:标签名称,简短标识(如 查竞品、看文档),list 与看板中展示"`
