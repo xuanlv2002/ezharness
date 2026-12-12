@@ -259,7 +259,7 @@ function createTab(name, desc, origin, startURL) {
     createTab(hostOf(target) || '新标签', '', '用户', target)
     return { action: 'deny' }
   })
-  attachInspectMenu(wc)
+  attachInspectMenu(wc, true) // 用户在看的网页：不出调试入口
   /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发） */
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return

@@ -44,7 +44,7 @@ function getPreview(win) {
   })
   wc.on('did-navigate', (_e, url) => (entry.url = url))
   wc.on('did-navigate-in-page', (_e, url) => (entry.url = url))
-  attachInspectMenu(wc)
+  attachInspectMenu(wc, true) // 预览的是用户的 HTML：不出调试入口
   previews.set(win, entry)
   win.on('closed', () => {
     previews.delete(win)
