@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xuanlv2002/ezloop/types"
 
@@ -187,13 +188,13 @@ func (t mediaTool) status(rawID string) (string, error) {
 }
 
 /*
-jobResult 统一的结果文案：完成给产物路径，未完成给任务 id 与查询方式。
+jobResult 统一的结果文案：完成给产物路径与交付入口，未完成给任务 id。
 
-图片产物附带 image_loaded 标记：filetools 的 OnLoop 会把它转成带图的 user
-消息——对话里出缩略图行、图进模型上下文都靠它。不带标记时对话里只有一行
-裸路径，预览不了，模型也看不到自己生成的是什么（多媒体页能预览是因为它
-直接按任务档案取图，不经过对话链路）。音/视频产物给 file:// 入口，对话里
-渲染成可播放的卡片。
+每个产物给一行现成的交付入口——路径已按 file:// 的 URL 规则编码好，模型在
+回复里原样照抄即可。不给现成入口时模型会按归档习惯自己脑补一个「应该放在
+哪」的路径（实测：写成不存在的 tasks/… 路径，卡片点开 404）。
+图片产物另带 image_loaded 标记：filetools 的 OnLoop 把它转成带图的 user 消息
+——对话里出缩略图行、图进模型上下文都靠它。
 */
 func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 	switch {
@@ -210,14 +211,13 @@ func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 		fmt.Fprintf(&b, "%s已生成 %d 个产物：\n", kindLabel, len(j.Files))
 		for _, f := range j.Files {
 			fmt.Fprintf(&b, "- %s（%s KB）\n", f.Path, sizeKB(f.Size))
-			switch {
-			case strings.HasPrefix(f.Mime, "image/"):
+			if strings.HasPrefix(f.Mime, "image/") {
 				/* 生成结果要不要给模型看图由主模型视觉能力决定；无视觉时标记
 				   会被 imageHandler 拒载，这里照给，拒载方负责出引导文案 */
-				fmt.Fprintf(&b, "<image_loaded path=\"%s\" note=\"刚生成的图片：确认是否符合用户要求\"/>\n", f.Path)
-			default:
-				fmt.Fprintf(&b, "<$supper_url>file://%s</$supper_url>\n", f.Path)
+				fmt.Fprintf(&b, "<image_loaded path=%q note=\"刚生成的图片：确认是否符合用户要求\"/>\n", f.Path)
 			}
+			fmt.Fprintf(&b, "交付入口（回复里原样照抄，不要改写路径）：<$supper_url>file://%s</$supper_url>\n",
+				fileURLPath(f.Path))
 		}
 		if j.Err != "" { // 部分成功的备注
 			b.WriteString(j.Err + "\n")
@@ -228,6 +228,38 @@ func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 		return fmt.Sprintf("%s任务已提交，仍在生成中（id: %s）。%s不要空转轮询：先做别的或告知用户，隔开时间后再用 media {\"action\":\"status\",\"id\": %q} 查询；完成会拿到产物落盘路径。",
 			kindLabel, j.ID, etaNote, j.ID)
 	}
+}
+
+/*
+	fileURLPath 把文件系统路径编成 file:// 里可用的形式：与前端解码
+
+（decodeURIComponent）对称，只保留 URL 安全字符与路径分隔符 /。mac 数据
+目录带空格（Application Support），不编码会在卡片解析时被截断。
+*/
+func fileURLPath(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); {
+		c := p[i]
+		if c < 0x80 {
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-_.!~*'()/:@", c) >= 0 {
+				b.WriteByte(c)
+			} else {
+				fmt.Fprintf(&b, "%%%02X", c)
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if r == utf8.RuneError && size <= 1 {
+			i++
+			continue
+		}
+		for _, by := range []byte(p[i : i+size]) {
+			fmt.Fprintf(&b, "%%%02X", by)
+		}
+		i += size
+	}
+	return b.String()
 }
 
 func sizeKB(n int) string {
