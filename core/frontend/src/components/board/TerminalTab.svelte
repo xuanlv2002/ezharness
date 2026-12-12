@@ -170,6 +170,14 @@
       terms.set(id, t)
     }
     t.term.open(el)
+    /* 快照必须在真实列宽下回放：zsh 的 PROMPT_SP 标记行按后端初始列宽（120）
+       打印，open 后默认 80 列时它会折行，随后的擦除序列只擦得到第一行，反白 %
+       就残留在首屏。先 fit 到容器实际尺寸再写，擦除序列才对得上位置。 */
+    try {
+      t.fit.fit()
+    } catch {
+      /* 容器尺寸不可测（抽屉未展开）：按默认列宽回放，切到该终端时 fit 会重排 */
+    }
     const snap = pendingSnaps.get(id)
     if (snap) {
       pendingSnaps.delete(id)
@@ -292,6 +300,12 @@
       termManager.onSnapshot((id, bytes) => {
         const t = terms.get(id)
         if (t) {
+          /* 同上：先按当前列宽回放，再写快照 */
+          try {
+            t.fit.fit()
+          } catch {
+            /* 容器不可测：沿用现尺寸 */
+          }
           t.term.reset()
           t.term.write(bytes)
         } else {

@@ -144,22 +144,30 @@ func NewTerminalService(workDir string) *TerminalService {
 	}
 }
 
-func shellPath() string {
+/* shellCommand 返回登录 shell 的路径与启动参数。 */
+func shellCommand() (string, []string) {
 	if runtime.GOOS == "windows" {
 		// 绝对路径:相对名会被按 cmd.Dir 解析(working dir 里没有 cmd.exe)
 		if root := os.Getenv("SystemRoot"); root != "" {
-			return filepath.Join(root, "System32", "cmd.exe")
+			return filepath.Join(root, "System32", "cmd.exe"), nil
 		}
-		return `C:\Windows\System32\cmd.exe`
+		return `C:\Windows\System32\cmd.exe`, nil
 	}
-	if sh := os.Getenv("SHELL"); sh != "" {
-		return sh
+	sh := os.Getenv("SHELL")
+	if sh == "" {
+		// 桌面会话未带 SHELL 时优先 bash（交互体验接近用户日常），再退到 sh
+		if _, err := os.Stat("/bin/bash"); err == nil {
+			sh = "/bin/bash"
+		} else {
+			sh = "/bin/sh"
+		}
 	}
-	// 桌面会话未带 SHELL 时优先 bash（交互体验接近用户日常），再退到 sh
-	if _, err := os.Stat("/bin/bash"); err == nil {
-		return "/bin/bash"
+	// zsh 的 PROMPT_SP 在首屏打一行反白 % 标记:终端按创建时的列宽打印,
+	// 观看端随后缩窄就露出来(多一行 %)。关掉它,用户 rc 与提示符不受影响。
+	if filepath.Base(sh) == "zsh" {
+		return sh, []string{"-o", "no_promptsp", "-i"}
 	}
-	return "/bin/sh"
+	return sh, []string{"-i"}
 }
 
 /*
@@ -194,7 +202,8 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 		_ = p.Close()
 		return nil, fmt.Errorf("pty resize: %w", err)
 	}
-	cmd := p.Command(shellPath())
+	shPath, shArgs := shellCommand()
+	cmd := p.Command(shPath, shArgs...)
 	cmd.Dir = dir
 	// 覆盖而非追加 TERM：桌面启动的环境里可能是 dumb/空，追加会保留旧值
 	env := make([]string, 0, len(os.Environ())+1)
@@ -357,9 +366,8 @@ func (s *TerminalService) Launch(dir, name, desc, origin, command string) (*Term
 	if !ok {
 		return nil, fmt.Errorf("终端 %q 创建后即失效", info.ID)
 	}
-	// 等提示符画完再写命令：zsh 起手先打 PROMPT_SP 标记（% + 一屏空格），紧跟着
-	// 才是提示符；卡在两者之间写，命令会留在标记行上，看起来多一行。首屏输出
-	// 静默一小段即视为提示符已就绪。
+	// 等提示符画完再写命令（首屏输出静默一小段即视为就绪），紧跟着写才不会
+	// 留在提示符上一行。
 	deadline := time.Now().Add(1500 * time.Millisecond)
 	for time.Now().Before(deadline) {
 		sess.mu.Lock()
@@ -370,10 +378,6 @@ func (s *TerminalService) Launch(dir, name, desc, origin, command string) (*Term
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	// 起手清屏：把 shell 的 PROMPT_SP 标记行（% + 一屏空格）抹掉。该行按创建时
-	// 的列宽打印，观看端随后按自己的宽度重排会把标记露出来——先清掉再写命令。
-	s.writeAI(sess, []byte{0x0c})
-	time.Sleep(60 * time.Millisecond)
 	s.writeAI(sess, termPayload(command))
 	return info, nil
 }
