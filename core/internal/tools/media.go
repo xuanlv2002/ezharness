@@ -186,7 +186,15 @@ func (t mediaTool) status(rawID string) (string, error) {
 	return jobResult(j, kindName(j.Kind), ""), nil
 }
 
-/* jobResult 统一的结果文案：完成给产物路径，未完成给任务 id 与查询方式。 */
+/*
+jobResult 统一的结果文案：完成给产物路径，未完成给任务 id 与查询方式。
+
+图片产物附带 image_loaded 标记：filetools 的 OnLoop 会把它转成带图的 user
+消息——对话里出缩略图行、图进模型上下文都靠它。不带标记时对话里只有一行
+裸路径，预览不了，模型也看不到自己生成的是什么（多媒体页能预览是因为它
+直接按任务档案取图，不经过对话链路）。音/视频产物给 file:// 入口，对话里
+渲染成可播放的卡片。
+*/
 func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 	switch {
 	case j == nil:
@@ -199,12 +207,16 @@ func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 		return fmt.Sprintf("%s生成失败：%s", kindLabel, msg)
 	case j.Status == domain.JobDone:
 		var b strings.Builder
-		if len(j.Files) == 1 {
-			fmt.Fprintf(&b, "%s已生成：%s（%s KB）", kindLabel, j.Files[0].Path, sizeKB(j.Files[0].Size))
-		} else {
-			fmt.Fprintf(&b, "%s已生成 %d 个产物：\n", kindLabel, len(j.Files))
-			for _, f := range j.Files {
-				fmt.Fprintf(&b, "- %s（%s KB）\n", f.Path, sizeKB(f.Size))
+		fmt.Fprintf(&b, "%s已生成 %d 个产物：\n", kindLabel, len(j.Files))
+		for _, f := range j.Files {
+			fmt.Fprintf(&b, "- %s（%s KB）\n", f.Path, sizeKB(f.Size))
+			switch {
+			case strings.HasPrefix(f.Mime, "image/"):
+				/* 生成结果要不要给模型看图由主模型视觉能力决定；无视觉时标记
+				   会被 imageHandler 拒载，这里照给，拒载方负责出引导文案 */
+				fmt.Fprintf(&b, "<image_loaded path=\"%s\" note=\"刚生成的图片：确认是否符合用户要求\"/>\n", f.Path)
+			default:
+				fmt.Fprintf(&b, "<$supper_url>file://%s</$supper_url>\n", f.Path)
 			}
 		}
 		if j.Err != "" { // 部分成功的备注

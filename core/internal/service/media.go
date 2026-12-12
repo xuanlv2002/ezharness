@@ -526,6 +526,12 @@ const MediaDir = "media"
 
 func (s *MediaService) saveGen(ctx context.Context, prefix, ext, mime string, data []byte, url string, embed bool) (domain.GenFile, error) {
 	dataDir, _ := os.Getwd() // 进程 cwd 即数据目录（启动时 chdir）
+	// 产物路径给绝对路径：模型拿它拼 file:// 入口、对话里的图片卡按它取图，
+	// 相对路径两边都解析不到
+	abs, err := filepath.Abs(dataDir)
+	if err == nil {
+		dataDir = abs
+	}
 	dir := filepath.ToSlash(filepath.Join(dataDir, MediaDir))
 	name := fmt.Sprintf("gen-%s-%d-%s.%s", time.Now().Format("20060102-150405"), s.genSeq.Add(1), prefix, ext)
 	path := dir + "/" + name
