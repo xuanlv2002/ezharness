@@ -554,7 +554,12 @@ func (h *headlessBrowser) ReadBrowser(ctx context.Context, tabID, mode, selector
 	case "frames":
 		body = h.frameReport(ctx, t)
 	default: // text
-		err = h.evalRaw(ctx, t, `document.body?document.body.innerText:'(空页面)'`, &body, false)
+		// selector 命中则只读该子树（门户站的整页正文是几千字导航，白占上下文）
+		if selector != "" {
+			err = h.evalRaw(ctx, t, `(()=>{const el=__ezOne(`+jsonString(selector)+`);return el?el.innerText:'(未找到元素 '+`+jsonString(selector)+`+')'})()`, &body, true)
+		} else {
+			err = h.evalRaw(ctx, t, `document.body?document.body.innerText:'(空页面)'`, &body, false)
+		}
 	}
 	if err != nil {
 		return "", err

@@ -66,13 +66,13 @@ type browserActionArgs struct {
 	TabID      string `json:"tabId" desc:"目标标签 id(browser_tab 的 list 可查)"`
 	URL        string `json:"url,omitempty" desc:"navigate:要打开的网址"`
 	TimeoutMs  int    `json:"timeoutMs,omitempty" desc:"navigate/screenshot/read:等待上限毫秒(navigate 默认 20000,截图 10000,读取 8000;慢页可调大)"`
-	Selector   string `json:"selector,omitempty" desc:"CSS 选择器(upload/screenshot/read mode=element·html;支持穿透 shadow DOM 与同源 iframe)"`
+	Selector   string `json:"selector,omitempty" desc:"CSS 选择器(upload/screenshot/read;read 的 text/html/element 用它只读该元素,选择器穿透 shadow DOM 与同源 iframe)"`
 	FullPage   bool   `json:"fullPage,omitempty" desc:"screenshot:截整页(默认只截当前视口;整页按视口高分段,段数超上限只截前几段并带说明)"`
 	Mode       string `json:"mode,omitempty" desc:"read:text=正文(默认);html=DOM;elements=可交互元素清单(含选择器);links=链接;element=单元素详情;frames=子帧清单。console:read(默认)/clear"`
 	Index      int    `json:"index,omitempty" desc:"network:清单里的序号 #n,给了就返回该条详情(请求/响应头 + 响应体)"`
 	ErrorsOnly bool   `json:"errorsOnly,omitempty" desc:"console:只看 error;network:只看失败/4xx/5xx"`
 	Filter     string `json:"filter,omitempty" desc:"network:URL 子串过滤"`
-	Chars      int    `json:"chars,omitempty" desc:"read:text/html/elements/links:返回字符数上限,默认 4000,上限 20000"`
+	Chars      int    `json:"chars,omitempty" desc:"read:text/html/elements/links:返回字符数上限(从头保留),默认 4000,上限 20000"`
 	Note       string `json:"note,omitempty" desc:"screenshot:本次看图要确认什么(验证哪个假设/看哪个区域);目的会随图片一起写入上下文"`
 	JS         string `json:"js,omitempty" desc:"eval:在页面内执行的 JS(自动按 async 函数包裹:顶层可直接 await,末尾表达式自动作为返回值(同浏览器 console),也可显式 return;真实异常含堆栈会回传。已注入 __ezOne/__ezAll 深查询辅助)"`
 	Files      string `json:"files,omitempty" desc:"upload:本机文件绝对路径,多个用逗号分隔"`

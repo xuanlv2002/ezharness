@@ -791,6 +791,13 @@ const executors = {
       `)
     } else if (mode === 'frames') {
       body = (await frameReport(tab)) || '(无子 frame)'
+    } else if (selector) {
+      /* 正文只读指定子树：门户站的整页正文是几千字导航，白占上下文。
+         深查询穿透 shadow DOM 与同源 iframe */
+      body = await runDeep(wc, `
+        const el = __ezOne(${JSON.stringify(selector)})
+        return el ? el.innerText : '(未找到元素 ' + ${JSON.stringify(selector)} + ')'
+      `)
     } else {
       body = await wc.executeJavaScript(`document.body ? document.body.innerText : '(空页面)'`, true)
     }
@@ -798,15 +805,17 @@ const executors = {
       const extra = await frameReport(tab)
       if (extra) body = String(body || '(无可交互元素)') + '\n' + extra
     }
+    /* 截断从头保留（正文开头才是要点），并标出总字数 */
     const text = String(body ?? '')
-    const truncated = text.length > limit
+    const total = [...text].length
+    const truncated = total > limit
     return {
       result: JSON.stringify({
         ...tabState(tab.id),
         output: truncated
-          ? `${text.slice(0, limit)}\n…(过长已截断)`
+          ? `${[...text].slice(0, limit).join('')}\n…(过长已截断，共 ${total} 字)`
           : text || (mode === 'links' ? '(无链接)' : '(空页面)'),
-        note: truncated ? '过长已截断' : undefined,
+        note: truncated ? `过长已截断（共 ${total} 字，返回前 ${limit} 字）` : undefined,
       }),
     }
   },
