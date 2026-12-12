@@ -12,9 +12,25 @@ const { startBrowserModule, overlayBrowser } = require('./browser')
 const { startPreviewModule, overlayPreview } = require('./preview')
 const { attachInspectMenu } = require('./inspect')
 
+/*
+testMode 自测模式（EZHARNESS_TEST=1）：给自动化验收用的第二个壳实例。
+正式端同时开着也不冲突——userData 跟着 EZHARNESS_ROOT 走（单实例锁按
+userData 目录算），不建托盘与悬浮球，按 EZHARNESS_CDP_PORT 开远程调试
+端口供 CDP 脚本驱动。不传该变量时一切照旧。
+*/
+const testMode = process.env.EZHARNESS_TEST === '1'
+
 /* 应用名先行确定：mac/Linux 的用户数据目录由 app.getPath('userData') 推导，
    不设置时开发态会用 package.json 的 name（ezharness-desktop）。 */
 app.setName('ezharness')
+if (testMode && process.env.EZHARNESS_ROOT) {
+  app.setPath('userData', path.join(path.resolve(process.env.EZHARNESS_ROOT), 'user-data'))
+  fs.mkdirSync(app.getPath('userData'), { recursive: true })
+}
+if (testMode && process.env.EZHARNESS_CDP_PORT) {
+  // 必须在 ready 前挂：之后 Chromium 不再接受该开关
+  app.commandLine.appendSwitch('remote-debugging-port', String(process.env.EZHARNESS_CDP_PORT))
+}
 
 let mainWindow = null
 let tray = null
@@ -997,13 +1013,13 @@ app.whenReady().then(async () => {
   if (!hasLock) return
   installAppMenu()
   migrateLegacyRoot()
-  repairAutoLaunch()
+  if (!testMode) repairAutoLaunch()
   loadSessionToken()
   await ensureCore()
   startPreviewModule()
   registerIpc()
   createMainWindow()
-  createTray()
+  if (!testMode) createTray()
   startBrowserModule({
     /* 桥断开后每 3s 重连一次：地址跟随本机 server.json */
     getBase: () => apiBase(),
@@ -1011,16 +1027,22 @@ app.whenReady().then(async () => {
     getParentWindow: () => mainWindow,
     findBrowserOwner: () => findBrowserPopout(),
   })
-  /* 悬浮球默认开：读 petEnabled !== false（coreSettings 失败返回 {} 时也开） */
-  const settings = await coreSettings()
-  if (settings.petEnabled !== false) petWindow = createPetWindow()
+  /* 悬浮球默认开：读 petEnabled !== false（coreSettings 失败返回 {} 时也开）。
+     自测模式不建：它常驻置顶，会挡住测试壳自己的窗口 */
+  if (!testMode) {
+    const settings = await coreSettings()
+    if (settings.petEnabled !== false) petWindow = createPetWindow()
+  }
 }).catch((err) => {
   console.error('启动失败:', err)
   failStart(String(err?.message || err))
 })
 
-/* 托盘常驻：全部窗口关闭不退出（退出只走托盘菜单/关闭确认） */
-app.on('window-all-closed', () => {})
+/* 托盘常驻：全部窗口关闭不退出（退出只走托盘菜单/关闭确认）。自测模式没有
+   托盘，关了最后一个窗口就没法再唤出——直接退出 */
+app.on('window-all-closed', () => {
+  if (testMode) app.quit()
+})
 
 /* macOS 点 Dock 图标恢复主窗（窗口是 hide 不是销毁，showMain 即可） */
 app.on('activate', () => {
