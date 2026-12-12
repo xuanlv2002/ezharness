@@ -47,6 +47,9 @@ func DefaultToolRules() []ToolRule {
 		read 只读免审 */
 		{Key: "term_tab", Level: LevelAsk},
 		{Key: "term_action:send", Level: LevelWhite, List: defaultCommandWhite},
+		/* run 与 send 同为可执行动作，共用命令白名单；result 只读 */
+		{Key: "term_action:run", Level: LevelWhite, List: defaultCommandWhite},
+		{Key: "term_action:result", Level: LevelAuto},
 		{Key: "term_action:read", Level: LevelAuto},
 		/* 共享浏览器：标签开关一档；观察类动作免审，改变页面/外发数据的动作
 		（导航、脚本、上传）默认审批。每一项都必须在这里列全——漏掉的 action 在
@@ -101,7 +104,7 @@ func ListKindOf(key string) string {
 	switch key {
 	case "write_file", "edit_file":
 		return "path"
-	case "terminal", "term_action:send":
+	case "terminal", "term_action:send", "term_action:run":
 		return "command"
 	case "mcp.*":
 		return "mcpTool"

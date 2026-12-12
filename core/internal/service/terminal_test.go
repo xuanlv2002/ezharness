@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -210,5 +211,115 @@ func TestTermZshNoPromptSp(t *testing.T) {
 		if strings.HasPrefix(line, "% ") || line == "%" {
 			t.Fatalf("首屏残留 PROMPT_SP 标记行: %q（全屏 %q）", line, lines)
 		}
+	}
+}
+
+/*
+run/result 真实链路（真 PTY + 真 shell）：run 立即返回 running，result 取到
+完成态、正确的退出码、以及该命令的输出。这是长任务走共享终端的核心。
+*/
+func TestTermRunAndResult(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+	info, err := s.Create("t-run", "", "AI", 120, 30)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	/* 等提示符就绪（zsh/bash 首屏要一点时间） */
+	sess, _ := s.Get(info.ID)
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		sess.mu.Lock()
+		idle := sess.gotOutput && time.Since(sess.lastOut) > 60*time.Millisecond
+		sess.mu.Unlock()
+		if idle {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	/* 快任务：run 后 result 一次拿到结果 */
+	out, err := s.RunTerm(info.ID, "echo RUN_OK_$$; exit 7")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	var r termResult
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("run result not json: %q", out)
+	}
+	if r.Job == "" || r.State != "running" {
+		t.Fatalf("run 应立即返回 running 与 job id: %q", out)
+	}
+	res, err := s.TermJobResult(context.Background(), info.ID, r.Job, 5*time.Second)
+	if err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	r = termResult{}
+	_ = json.Unmarshal([]byte(res), &r)
+	if r.State != "done" || r.ExitCode == nil || *r.ExitCode != 7 {
+		t.Fatalf("应完成且退出码 7: state=%s exit=%v note=%s", r.State, r.ExitCode, r.Note)
+	}
+	if !strings.Contains(r.Output, "RUN_OK_") {
+		t.Fatalf("输出应包含命令结果，不含哨兵: %q", r.Output)
+	}
+	if strings.Contains(r.Output, "7777") || strings.Contains(r.Output, "printf") {
+		t.Fatalf("哨兵与包装命令不得出现在输出里: %q", r.Output)
+	}
+
+	/* 慢任务：先 running（带进度尾部），等够后 done */
+	out, _ = s.RunTerm(info.ID, "sleep 2; echo SLOW_DONE")
+	_ = json.Unmarshal([]byte(out), &r)
+	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 0)
+	mid := termResult{}
+	_ = json.Unmarshal([]byte(res), &mid)
+	if mid.State != "running" {
+		t.Fatalf("慢任务立即查应为 running: %s", mid.State)
+	}
+	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 6*time.Second)
+	fin := termResult{}
+	_ = json.Unmarshal([]byte(res), &fin)
+	if fin.State != "done" || !strings.Contains(fin.Output, "SLOW_DONE") {
+		t.Fatalf("等待后应完成并拿到输出: state=%s out=%q", fin.State, fin.Output)
+	}
+
+	/* 不存在的 job 给明确错误 */
+	if _, err := s.TermJobResult(context.Background(), info.ID, "j999", 0); err == nil {
+		t.Fatal("不存在的 job 应报错")
+	}
+}
+
+/* 屏模型：run 的完成哨兵（OSC 7777）不上屏，只触发回调。 */
+func TestScreenJobSentinel(t *testing.T) {
+	sc := newTermScreen(80, 24)
+	var gotJob string
+	var gotCode int
+	sc.onJobDone = func(job string, code int) {
+		gotJob, gotCode = job, code
+	}
+	sc.write([]byte("before\n\x1b]7777;j3;5\x07after\r\n"))
+	if gotJob != "j3" || gotCode != 5 {
+		t.Fatalf("哨兵应触发回调 j3/5，得 %q/%d", gotJob, gotCode)
+	}
+	text := strings.Join(sc.visible(), "\n")
+	if strings.Contains(text, "7777") {
+		t.Fatalf("哨兵不得上屏: %q", text)
+	}
+	if !strings.Contains(text, "before") || !strings.Contains(text, "after") {
+		t.Fatalf("前后正文应保留: %q", text)
+	}
+	/* ST 结尾的变体（ESC \）也要认 */
+	gotJob = ""
+	sc.write([]byte("\x1b]7777;j4;0\x1b\\"))
+	if gotJob != "j4" || gotCode != 0 {
+		t.Fatalf("ST 结尾的哨兵应触发回调 j4/0，得 %q/%d", gotJob, gotCode)
+	}
+	/* 别的 OSC（窗口标题）不触发 */
+	gotJob = ""
+	sc.write([]byte("\x1b]0;my title\x07"))
+	if gotJob != "" {
+		t.Fatalf("普通 OSC 不应触发回调: %q", gotJob)
 	}
 }

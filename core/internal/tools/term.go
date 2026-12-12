@@ -16,9 +16,14 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/xuanlv2002/ezloop/types"
 )
+
+/* termResultMaxWait 是 result 单次等待的上限：工具调用不能挂太久，长任务分多次查。 */
+const termResultMaxWait = 30 * time.Second
 
 /*
 	TermIO 是共享终端服务的能力面(service.TerminalService 实现)。
@@ -32,6 +37,10 @@ type TermIO interface {
 	SendTerm(ctx context.Context, id, command string) (string, error)
 	/* ReadTerm 读终端末尾 lines 行(默认 100;命令回显与输出都在里面,非增量) */
 	ReadTerm(id string, lines int) (string, error)
+	/* RunTerm 发出命令并立即返回任务 id(不等跑完;长任务用这个) */
+	RunTerm(id, command string) (string, error)
+	/* TermJobResult 取 run 任务的状态:跑完给输出+退出码,没跑完给进度尾部;wait>0 时最多等这么久 */
+	TermJobResult(ctx context.Context, id, jobID string, wait time.Duration) (string, error)
 	/* CloseTerm 关闭终端,返回 {"id":..,"closed":true} */
 	CloseTerm(id string) (string, error)
 	/* ListTermsJSON 终端清单(JSON 数组,条目含 id/name/desc/origin/exited) */
@@ -45,7 +54,7 @@ switch 分支同源维护；安全策略表（DefaultToolRules）的键必须与
 由 TestToolRulesCoverActions 校验。
 */
 var TermTabActions = []string{"new", "list", "close"}
-var TermActionActions = []string{"send", "read"}
+var TermActionActions = []string{"send", "read", "run", "result"}
 
 type tabArgs struct {
 	Action string `json:"action" desc:"new=新建终端;list=列出全部终端;close=关闭终端"`
@@ -55,10 +64,12 @@ type tabArgs struct {
 }
 
 type actionArgs struct {
-	Action  string `json:"action" desc:"send=发送命令/控制键并等输出静默返回结果;read=读取终端末尾 n 行"`
+	Action  string `json:"action" desc:"run=发出命令立即返回任务id(长任务用这个,不阻塞);result=查 run 任务的状态与结果;send=发送命令并等输出静默返回(短命令用);read=读取终端末尾 n 行"`
 	TabID   string `json:"tabId" desc:"目标终端 id(term_tab 的 list 可查;必须显式指定,没有最近使用兜底)"`
-	Command string `json:"command,omitempty" desc:"send:要发送的命令或原始键入(\\u0003=Ctrl+C 中断当前命令;纯控制输入不会自动补回车)"`
+	Command string `json:"command,omitempty" desc:"send/run:要发送的命令;send 里原始键入 \\u0003=Ctrl+C 中断(纯控制输入不补回车)"`
 	Lines   int    `json:"lines,omitempty" desc:"read:返回末尾多少行,默认 100"`
+	Job     string `json:"job,omitempty" desc:"result:run 返回的任务 id"`
+	WaitMs  int    `json:"waitMs,omitempty" desc:"result:任务没跑完时最多等多少毫秒(默认 0 立即返回;短任务给 5000-20000 可一次调用直接拿到结果,省一次轮询)"`
 }
 
 /* SharedTerm 构造 term_tab / term_action(t 为 nil 返回 nil,测试装配可不注入)。 */
@@ -84,20 +95,36 @@ func SharedTerm(t TermIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(new/list/close)", in.Action)
 			}),
 		types.NewTool("term_action",
-			"对已存在的共享终端发命令或读输出(tabId 必填,term_tab 的 list 可查)。与用户看板是同一会话:输出对用户实时可见,cd/环境变量跨命令有效。"+
-				"action=send 发送命令(或原始键入:\\u0003=Ctrl+C 中断,此时不自动补回车)——**等输出静默后把这次命令的输出一并返回**(最多等 10 秒),"+
-				"所以短命令一条调用就能拿到结果;命令还在跑(超时)会带说明,后续输出用 action=read 取。要等命令**跑完**的长任务(下载/构建)直接用 terminal;定时等待用 sleep 工具(别往这里发睡眠命令)。"+
-				"action=read 读终端末尾 n 行(lines 默认 100)——命令回显和输出都在里面,就是肉眼看终端看到的那一块,适合看大段输出;"+
-				"**不是增量**:重复读拿到的是同一份内容,读多少次都一样。"+
-				"返回 JSON:{id,name,desc,exited,output,note}。output 是**终端屏幕还原后的多行文本**——命令回显、输出各占一行,提示符单独一行,跟人肉眼看终端一样。",
+			"操作已存在的共享终端(tabId 必填,term_tab 的 list 可查)。与用户看板是同一会话:输出对用户实时可见,cd/环境变量跨命令有效。"+
+				"**命令该走哪个动作,看它几秒内能不能跑完**:"+
+				"action=run 发出命令并**立即返回任务 id,不等它跑完**——会跑较久的都用它(下载、安装依赖、构建、测试套件、容器);"+
+				"用户在看板里实时看得到进度,你不用干等,可以先做别的;随后 action=result 取最终结果。"+
+				"action=result 查 run 任务(job 必填):跑完给**该命令的输出 + 退出码**,没跑完给已用时与进度尾部;"+
+				"waitMs 可让它顺手等一会(短任务给 5000 左右,一次调用直接拿到结果,不用轮询)。"+
+				"action=send 发送命令并等输出静默(最多 10 秒)把输出一并返回——只用于几秒内出结果的短命令、交互式输入(\\u0003=Ctrl+C 中断);"+
+				"到点没静默会带说明,这种情况说明你该用 run 而不是 send。"+
+				"action=read 读终端末尾 n 行(lines 默认 100)——命令回显和输出都在里面,就是肉眼看终端看到的那一块,适合看大段输出与实时进度;"+
+				"**不是增量**:重复读拿到的是同一份内容。"+
+				"返回 JSON:{id,name,desc,exited,output,note;run/result 另有 job,state(running|done),exitCode}。output 是**终端屏幕还原后的多行文本**。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
 					return t.SendTerm(ctx, in.TabID, in.Command)
 				case "read":
 					return t.ReadTerm(in.TabID, in.Lines)
+				case "run":
+					return t.RunTerm(in.TabID, in.Command)
+				case "result":
+					if strings.TrimSpace(in.Job) == "" {
+						return "", fmt.Errorf("result 需要 job(run 返回的任务 id)")
+					}
+					wait := time.Duration(in.WaitMs) * time.Millisecond
+					if wait > termResultMaxWait {
+						wait = termResultMaxWait
+					}
+					return t.TermJobResult(ctx, in.TabID, in.Job, wait)
 				}
-				return "", fmt.Errorf("未知 action %q(send/read)", in.Action)
+				return "", fmt.Errorf("未知 action %q(run/result/send/read)", in.Action)
 			}),
 	}
 }

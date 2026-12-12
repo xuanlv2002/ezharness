@@ -38,12 +38,15 @@ type TermInfo struct {
 
 /* termResult 是 term_* 工具的操作返回:身份/状态 + 输出 + 注记。 */
 type termResult struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Desc   string `json:"desc,omitempty"`
-	Exited bool   `json:"exited"`
-	Output string `json:"output,omitempty"`
-	Note   string `json:"note,omitempty"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Desc     string `json:"desc,omitempty"`
+	Exited   bool   `json:"exited"`
+	Output   string `json:"output,omitempty"`
+	Note     string `json:"note,omitempty"`
+	Job      string `json:"job,omitempty"`      // run/result：任务 id
+	State    string `json:"state,omitempty"`    // run/result：running | done
+	ExitCode *int   `json:"exitCode,omitempty"` // result：完成后的退出码
 }
 
 /* TermFrame 是 service → WS 订阅者的广播帧(controller 负责编码)。 */
@@ -92,6 +95,29 @@ func (r *ringBuffer) append(p []byte) {
 	}
 }
 
+/*
+since 返回累计写入偏移 after 之后的字节，以及这些字节的实际起始偏移。
+
+环形缓冲只保留最近 size 字节：after 落在已丢弃区间时只能从现存最旧处给，
+第二个返回值如实告知实际起点——调用方比较它和传入的 after 就知道有没有丢头。
+*/
+func (r *ringBuffer) since(after int64) ([]byte, int64) {
+	oldest := r.written - int64(r.size)
+	if after < oldest {
+		after = oldest
+	}
+	n := int(r.written - after)
+	out := make([]byte, 0, n)
+	start := (r.head + int(after-oldest)) % len(r.buf)
+	for n > 0 {
+		chunk := min(n, len(r.buf)-start)
+		out = append(out, r.buf[start:start+chunk]...)
+		start = (start + chunk) % len(r.buf)
+		n -= chunk
+	}
+	return out, after
+}
+
 /* snapshot 有序全量副本。 */
 func (r *ringBuffer) snapshot() []byte {
 	out := make([]byte, 0, r.size)
@@ -122,6 +148,8 @@ type TermSession struct {
 	gotOutput bool          // 是否收到过 shell 输出（Launch 等提示符用）
 	condCh    chan struct{} // 有输出即 close 广播(读泵唤醒等待者)
 	exited    bool
+	jobs      map[string]*termJob // run 动作的异步任务(id → 状态)
+	jobSeq    int
 }
 
 /* ── 服务 ── */
@@ -223,7 +251,16 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	sess := &TermSession{
 		ID: id, Name: name, Desc: desc, Origin: origin,
 		pty: p, cmd: cmd, ring: newRing(termRingSize), screen: newTermScreen(cols, rows),
-		lastOut: time.Now(), condCh: make(chan struct{}),
+		lastOut: time.Now(), condCh: make(chan struct{}), jobs: map[string]*termJob{},
+	}
+	/* run 的完成哨兵到达：记退出码与时刻，唤住在等的 result。
+	   screen.write 在 readPump 持有 sess.mu 时调用，这里**不能再加锁**。 */
+	sess.screen.onJobDone = func(jobID string, code int) {
+		if j := sess.jobs[jobID]; j != nil && !j.done {
+			j.done, j.exitCode, j.doneAt = true, code, time.Now()
+			close(sess.condCh)
+			sess.condCh = make(chan struct{})
+		}
 	}
 	s.sessions[id] = sess
 	s.mu.Unlock()
@@ -240,6 +277,47 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 	info := *sess.info()
 	return &info, nil
+}
+
+/*
+termJob 是 term_action run 的一条异步命令：发出即返回，完成后取结果。
+
+完成靠哨兵：命令后追加 OSC 7777;<job>;<退出码>，屏模型见到就回调 onJobDone。
+用 OSC 而不是 echo 一行标记——标记会混进 read 的输出被模型当正文。
+mark 是发出时输出环形缓冲的字节偏移，result 取这之后的**原始字节**重放成文本
+作为该命令的输出——不走主屏模型（屏幕是覆写语义，区分不出哪些行是这条命令写的）。
+*/
+type termJob struct {
+	id       string
+	command  string
+	info     *TermInfo // 发出时的终端身份（返回里带上，模型不必再查）
+	mark     int64     // 发出时环形缓冲的字节偏移：result 取这之后的原始输出
+	started  time.Time
+	done     bool
+	exitCode int
+	doneAt   time.Time
+}
+
+const termJobKeep = 30 // 每终端保留的已完成任务数(旧的丢弃)
+
+/* state 返回 result 给模型的任务状态 JSON：跑完给输出 + 退出码，没跑完给用时与查法。 */
+func (j *termJob) state(output string) string {
+	res := termResult{Output: output, Job: j.id, State: "running"}
+	if j.info != nil {
+		res.ID, res.Name, res.Desc, res.Exited = j.info.ID, j.info.Name, j.info.Desc, j.info.Exited
+	}
+	if j.done {
+		code := j.exitCode
+		res.State, res.ExitCode = "done", &code
+		res.Note = fmt.Sprintf("任务 %s 已完成，退出码 %d，用时 %ds", j.id, j.exitCode, int(j.doneAt.Sub(j.started).Seconds()))
+	} else {
+		res.Note = fmt.Sprintf("任务 %s 仍在运行（已 %ds）。不要空转等待：先做别的或告知用户，稍后用 action=result 查；进度可用 action=read 看", j.id, int(time.Since(j.started).Seconds()))
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
 }
 
 func (sess *TermSession) info() *TermInfo {
@@ -550,6 +628,154 @@ func termResultJSON(info TermInfo, text, note string) string {
 		return "{}"
 	}
 	return string(b)
+}
+
+/*
+RunTerm 发出一条命令并**立即返回**任务 id——不等它跑完。
+
+这是长任务（下载、构建、测试套件、dev server）该走的路：同步的 terminal
+会干等、看不见进度、被终止只剩尾部输出；这里发完就走，用户在看板里实时
+看得到进度，模型随后用 TermJobResult 取最终结果（输出 + 退出码）。
+
+完成检测靠哨兵：命令后追加 `; printf '\033]7777;<job>;$?\007'`，把 job id
+与退出码包进 OSC 私有序列。屏模型解析到它就标记任务完成，且**不上屏**——
+用 echo 一行标记的话会混进 read 的输出被模型当成正文。
+*/
+func (s *TerminalService) RunTerm(id, cmd string) (string, error) {
+	sess, err := s.Get(id)
+	if err != nil {
+		return "", err
+	}
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return "", fmt.Errorf("command 不能为空")
+	}
+	sess.mu.Lock()
+	if sess.exited {
+		sess.mu.Unlock()
+		return "", fmt.Errorf("终端 %q 的 shell 已退出", id)
+	}
+	sess.jobSeq++
+	jobID := fmt.Sprintf("j%d", sess.jobSeq)
+	j := &termJob{id: jobID, command: cmd, info: sess.info(), mark: sess.ring.written, started: time.Now()}
+	sess.jobs[jobID] = j
+	// 只保留最近若干条已完成任务，旧的丢掉（输出可能已滚出屏幕，留着也取不到）
+	done := make([]string, 0, len(sess.jobs))
+	for k, other := range sess.jobs {
+		if other.done && k != jobID {
+			done = append(done, k)
+		}
+	}
+	sess.lastOut = time.Now()
+	sess.mu.Unlock()
+	for i, k := range done {
+		if len(done)-i <= termJobKeep {
+			break
+		}
+		sess.mu.Lock()
+		delete(sess.jobs, k)
+		sess.mu.Unlock()
+	}
+
+	/* 哨兵取的是紧跟命令之后的 $?；命令本身以 & 结尾时 $? 是 0 且任务立即"完成"，
+	   这是对的——后台起的服务本来就不用等 */
+	/* 先把命令的退出码存进变量再输出哨兵：中间插别的命令会把 $? 冲掉。
+	   用子 shell 包一层，命令里的 cd/变量赋值不影响用户之后在这个终端里的会话；
+	   exit 只退子 shell，终端不会被命令带走。 */
+	payload := "( " + cmd + " ); __ez=$?; printf \"\\033]7777;" + jobID + ";%s\\007\" \"$__ez\"\r"
+	s.writeAI(sess, []byte(payload))
+	return j.state(""), nil
+}
+
+/*
+replayOutput 把环形缓冲里 mark 之后的原始字节重放进一块临时屏幕，还原成文本。
+
+不用主屏模型：它是覆写语义（进度条原地改写、旧内容被覆盖），没法回答"哪些
+内容是这条命令写的"。从头重放这段字节则天然只有这条命令的输出；完成哨兵
+（OSC 7777）在重放时被屏模型吞掉，不会出现在文本里。缓冲不够长时头部已丢，
+文本开头补一行说明。
+*/
+func replayOutput(r *ringBuffer, mark int64, cols, rows int) string {
+	raw, from := r.since(mark)
+	sc := newTermScreen(cols, rows)
+	sc.write(raw)
+	lines := make([]string, 0, len(sc.scroll)+len(sc.vis))
+	for _, row := range sc.scroll {
+		lines = append(lines, trimRow(row))
+	}
+	lines = append(lines, sc.visible()...)
+	/* 终端会回显输入的命令——连同我们的包装（子 shell、哨兵）。模型只该看到
+	   命令的输出：回显占据从 mark 起到第一个换行的部分，整段去掉。 */
+	for len(lines) > 0 {
+		t := strings.TrimSpace(lines[0])
+		if strings.HasPrefix(t, "( ") || strings.Contains(t, "__ez=$?") || t == "" {
+			lines = lines[1:]
+			continue
+		}
+		break
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
+		lines = lines[1:]
+	}
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	if from > mark {
+		lines = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", from-mark)}, lines...)
+	}
+	return strings.Join(lines, "\n")
+}
+
+/*
+TermJobResult 取 run 任务的状态：跑完给「该命令的输出 + 退出码」，没跑完给
+已用时与当前进度尾部。最多等 wait 这么久（没指定就立即返回）——给模型一个
+"顺手等一下"的选项，短任务一次调用就能拿到结果，不必轮询。
+*/
+func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, wait time.Duration) (string, error) {
+	sess, err := s.Get(id)
+	if err != nil {
+		return "", err
+	}
+	sess.mu.Lock()
+	j := sess.jobs[jobID]
+	if j == nil {
+		sess.mu.Unlock()
+		return "", fmt.Errorf("终端 %s 上没有任务 %q（run 的返回里有 job id）", id, jobID)
+	}
+	if wait > 0 && !j.done {
+		ch := sess.condCh
+		sess.mu.Unlock()
+		deadline := time.Now().Add(wait)
+		for {
+			sess.mu.Lock()
+			done := j.done
+			ch = sess.condCh
+			sess.mu.Unlock()
+			if done || time.Now().After(deadline) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				wait = 0
+			case <-ch:
+			case <-time.After(termPollStep):
+			}
+		}
+	} else {
+		sess.mu.Unlock()
+	}
+	sess.mu.Lock()
+	output := replayOutput(sess.ring, j.mark, sess.screen.cols, sess.screen.rows)
+	if !j.done {
+		/* 还在跑：只给进度尾部，别把几千行中间输出灌进上下文 */
+		lines := strings.Split(output, "\n")
+		if len(lines) > 30 {
+			output = strings.Join(lines[len(lines)-30:], "\n")
+		}
+	}
+	res := j.state(output)
+	sess.mu.Unlock()
+	return res, nil
 }
 
 /*

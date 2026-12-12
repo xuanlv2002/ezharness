@@ -16,6 +16,7 @@ ConPTY 发出来的**不是**纯文本,而是屏幕 diff——实测(120x30):
 package service
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -32,12 +33,31 @@ type termScreen struct {
 	scroll     [][]rune // 回滚(最旧在前)
 	r, c       int      // 光标(0 基)
 	hold       []byte   // 被分片截断的半个 rune / 半条转义序列,留给下次 write
+	// onJobDone 由 TerminalService 注入:run 动作的完成哨兵(OSC 7777)到达时回调,
+	// 参数是 job id 与退出码。屏模型本身不关心 job 的含义。
+	onJobDone func(job string, exitCode int)
 }
 
 func newTermScreen(cols, rows int) *termScreen {
 	s := &termScreen{}
 	s.resize(cols, rows)
 	return s
+}
+
+/* noteJobDone 解析哨兵载荷 "<job>;<exit>" 并回调。格式不对就忽略（不是我们的序列）。 */
+func (s *termScreen) noteJobDone(body string) {
+	if s.onJobDone == nil {
+		return
+	}
+	job, code, ok := strings.Cut(body, ";")
+	if !ok {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimRight(code, " \t\r"))
+	if err != nil {
+		return
+	}
+	s.onJobDone(job, n)
 }
 
 /* resize 屏尺寸变化:高度差在回滚缓冲与可视屏之间挪,光标夹回屏内。 */
@@ -194,11 +214,16 @@ func (s *termScreen) escape(p []byte) (int, bool) {
 		s.csi(string(params), p[i])
 		return i + 1, true
 	case ']': // OSC(窗口标题、ConPTY 通知):跳到 BEL 或 ST
+		/* 自定义 OSC 7777;<job>;<exit> 是 run 动作的完成哨兵：不上屏，只记完成状态。
+		   用 OSC 而不是 echo 一行标记——标记会混进 read 的输出被模型当正文。 */
 		for i := 2; i < len(p); i++ {
-			if p[i] == 0x07 {
-				return i + 1, true
-			}
-			if p[i] == 0x1b && i+1 < len(p) && p[i+1] == '\\' {
+			if p[i] == 0x07 || (p[i] == 0x1b && i+1 < len(p) && p[i+1] == '\\') {
+				if body := p[2:i]; len(body) > 5 && string(body[:5]) == "7777;" {
+					s.noteJobDone(string(body[5:]))
+				}
+				if p[i] == 0x07 {
+					return i + 1, true
+				}
 				return i + 2, true
 			}
 		}
