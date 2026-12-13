@@ -181,7 +181,7 @@ var ruleDescs = map[string]string{
 	"edit_file":                 "对既有文件做查找替换",
 	"terminal":                  "执行一条很快出结果的命令",
 	"term_tab":                  "新建 / 关闭共享终端",
-	"term_action:send":          "把命令原样打进共享终端并采集输出（默认 1 秒，静默即回；不返回退出码）",
+	"term_action:send":          "向共享终端打字",
 	"term_action:read":          "读取共享终端的屏幕内容（只读）",
 	"browser_tab":               "新建 / 切换 / 关闭浏览器标签",
 	"browser_action:navigate":   "打开网址",
