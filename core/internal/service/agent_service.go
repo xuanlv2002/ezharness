@@ -435,6 +435,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 					}
 					return p
 				})), // load_skill 返回的指令集是后续行动依据,卸载再回读纯浪费
+			hooks.NewOffloadHint(),                       // 卸载摘要后补一句：大结果用 grep 定位行号再读，不必整篇回读
 			hooks.NewGuard(s.Fsys, window, dataDirAbs()), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
 			trimHook, // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
 			/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */

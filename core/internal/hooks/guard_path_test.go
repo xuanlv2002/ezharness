@@ -39,7 +39,7 @@ func TestGuardHintUsesAbsolutePath(t *testing.T) {
 	}
 }
 
-/* 提示里要说明「按行分段读」，避免模型整文件回放又撑爆上下文。 */
+/* 提示里要说明「先 grep 定位、再按 offset/limit 分段读」，避免模型整文件回放又撑爆上下文。 */
 func TestGuardHintAdvisesPaging(t *testing.T) {
 	g := NewGuard(fs.NewLocal(t.TempDir()), 1000, t.TempDir())
 	state := &types.LoopState{LastResponse: &types.ModelResponse{
@@ -47,8 +47,9 @@ func TestGuardHintAdvisesPaging(t *testing.T) {
 	}}
 	res := &types.ToolResult{Name: "grep", Content: strings.Repeat("y", 3000)}
 	_ = g.OnToolEnd(context.Background(), state, res)
-	if !strings.Contains(res.Content, "offset") || !strings.Contains(res.Content, "不要整文件回放") {
-		t.Fatalf("应提示分段读取：%s", tailOf(res.Content))
+	if !strings.Contains(res.Content, "offset") || !strings.Contains(res.Content, "grep -n") ||
+		!strings.Contains(res.Content, "不必整篇回读") {
+		t.Fatalf("应提示先 grep 定位再分段读：%s", tailOf(res.Content))
 	}
 }
 
