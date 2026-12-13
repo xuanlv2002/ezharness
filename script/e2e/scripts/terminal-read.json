@@ -1,7 +1,0 @@
-{
-  "calls": [
-    { "name": "browser_tab", "args": { "action": "open", "name": "自测页", "url": "data:text/html,<h1 id=t>自测标题</h1><p>正文一段</p>" } },
-    { "name": "browser_action", "args": { "action": "read", "tabId": "", "mode": "text", "selector": "h1", "chars": 50 } }
-  ],
-  "final": "自测完成"
-}
