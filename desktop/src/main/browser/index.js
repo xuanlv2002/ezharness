@@ -455,6 +455,15 @@ async function loadSettled(wc, url, timeoutMs) {
   } finally {
     wc.removeListener('did-fail-load', onFail)
   }
+  /* 超时必须真的停下这次导航：不响应的端口既不 fail 也不 reject，loadURL 会
+     一直挂着——标签停在「加载中」，之后的 read/eval 全部撞护栏超时（实测整个
+     标签废掉）。stop() 之后页面回到可操作状态（about:blank 或上次的内容）。 */
+  if (timedOut && !fail) {
+    try {
+      wc.stop()
+    } catch { /* 视图已销毁 */ }
+    await delay(150)
+  }
   let title = ''
   try {
     title = await wc.getTitle()
@@ -549,6 +558,29 @@ async function runDeep(wc, code) {
   return val ? val.v : val
 }
 
+/*
+explainEvalError 把浏览器里最常见的那几句「天书」翻成人话。
+
+`getComputedStyle(null)` 报的是 "parameter 1 is not of type 'Element'"——模型
+看不出是自己 __ezOne 没命中。这类错误翻一层，省掉一轮二分。
+*/
+function explainEvalError(msg) {
+  const m = String(msg || '')
+  if (/parameter 1 is not of type 'Element'|not of type 'Node'/i.test(m)) {
+    return `${m}\n→ 多半是选择器没命中、拿到 null 就去取属性了。先判空再用：const el = __ezOne(sel); if (!el) return '未找到';`
+  }
+  if (/Cannot read propert(?:y|ies) of (null|undefined)/i.test(m)) {
+    return `${m}\n→ 读属性前对象是空的：多半是 __ezOne 没命中或页面还没渲染完。先判空，或等一下再 read。`
+  }
+  if (/is not defined/i.test(m)) {
+    return `${m}\n→ 名字不存在：__ezOne/__ezAll 只在 eval 里注入过；页面导航后要重新注入（每次 eval 会自动补，别跨页面复用变量）。`
+  }
+  if (/Illegal invocation/i.test(m)) {
+    return `${m}\n→ 把 DOM 方法当成普通函数调了（如 const f = el.click; f()）。要绑定对象：el.click() 或 f.call(el)。`
+  }
+  return m
+}
+
 /* wrapEval 把用户脚本包成 async IIFE 源码:按 async 函数体解析(顶层 await 与
    return 都合法),末尾是表达式语句就提升为 return——浏览器 console 的取值语义;
    解析失败抛「语法错误: …」,报错行号折回用户脚本的行号。 */
@@ -587,7 +619,18 @@ async function withSurface(tab, fn) {
   const size = win.getContentSize()
   tab.view.setBounds({ x: -30000, y: 0, width: size[0] || 1280, height: size[1] || 800 })
   try {
-    await delay(300) /* 等首帧合成 */
+    /* 等首帧**真的**合成：固定 300ms 对从没渲染过的冷标签不够（实测 fullPage
+       首截撞"未合成首帧"、重试秒过）。轮询 capturePage，成功即走；到上限也放行
+       ——降级语义，晚到好过不到。 */
+    const cap = Date.now() + 2500
+    for (;;) {
+      try {
+        const img = await tab.view.webContents.capturePage()
+        if (img && !img.isEmpty()) break
+      } catch { /* 还没合成，继续等 */ }
+      if (Date.now() > cap) break
+      await delay(120)
+    }
     return await fn()
   } finally {
     try {
@@ -854,8 +897,15 @@ const executors = {
     if (title) state.title = title
     if (fail) {
       state.note = `加载失败：${fail}；请求的地址是 ${target}，当前页面可能仍是上一个（url/title 是旧页面的）`
+      /* 失败页的 title 常常就是目标域名（Chrome 的错误页），留着容易被读成
+         「打开成功了」——失败时清掉，只留 note 里的原因 */
+      state.title = '(加载失败)'
     } else if (timedOut) {
-      state.note = `等待 ${timeoutMs || 20000}ms 仍未收尾：页面可能还在加载或卡住，可再 read 看进度`
+      state.note = `加载超时（等了 ${timeoutMs || 20000}ms 没有响应，已中止这次导航）：` +
+        `目标 ${target} 不响应——可能是端口没服务、防火墙丢包，或站点极慢。` +
+        `当前页面不是目标页；确认地址后再试，或把 timeoutMs 调大`
+      state.loading = false
+      state.title = '(加载超时)'
     }
     return { result: JSON.stringify(state) }
   },
@@ -974,9 +1024,26 @@ const executors = {
           cs + (text ? '\\ntext "' + text + '"' : '')
       `)
     } else if (mode === 'links') {
+      /* 给了 selector 就只列它里面的链接：整页 a 标签动辄几百个（导航、推荐、
+         页脚），要「搜索结果里的前三条」得先缩到结果块。只取可见的、去重。 */
+      const scope = selector ? `__ezOne(${JSON.stringify(selector)}) || document` : 'document'
       body = await runDeep(wc, `
-        return __ezAll('a').slice(0, 200)
-          .map(a => (a.innerText.trim().slice(0,60) || '(无文字)') + ' → ' + a.href).join('\\n')
+        const root = ${scope}
+        const seen = new Set()
+        const out = []
+        for (const a of (root.querySelectorAll ? root.querySelectorAll('a[href]') : [])) {
+          const r = a.getBoundingClientRect()
+          if (r.width < 2 || r.height < 2) continue
+          const st = getComputedStyle(a)
+          if (st.display === 'none' || st.visibility === 'hidden') continue
+          const text = (a.innerText || a.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80)
+          const line = (text || '(无文字)') + ' → ' + a.href
+          if (seen.has(line)) continue
+          seen.add(line)
+          out.push(line)
+          if (out.length >= 200) break
+        }
+        return out.join('\\n')
       `)
     } else if (mode === 'frames') {
       body = (await frameReport(tab)) || '(无子 frame)'
@@ -1063,7 +1130,7 @@ const executors = {
     try {
       val = await wc.executeJavaScript(script, true)
     } catch (err) {
-      throw new Error(`eval 执行出错：${String(err?.message || err)}`)
+      throw new Error(`eval 执行出错：${explainEvalError(String(err?.message || err))}`)
     }
     let text
     if (val === undefined) text = '(已执行，无返回值)'

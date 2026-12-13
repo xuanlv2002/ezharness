@@ -298,9 +298,12 @@ func shQuote(s string) string {
 /*
 echoOf 返回这条命令在屏幕上会回显成哪几行（去掉首尾空白）。
 
-zsh 的续行提示符会把多行命令显示成 `cmdand subsh`、`heredoc>` 这类前缀，
-所以只拿**每行去掉前缀后的主体**做匹配基准；匹配不上就不排除（宁可多报一条
-问题行，也不要漏掉真错误）。
+zsh 的续行提示符会把多行命令显示成 `cmdand subsh`、`heredoc>`、`dquote>` 这类
+前缀，所以匹配时要**把行首的续行提示符剥掉**再比——只比整行的话，
+`heredoc> # 这里只是注释` 对不上 `# 这里只是注释`，注释里的 error 字样就被
+当成了问题行（实测踩过）。
+
+匹配不上就不排除：宁可多报一条问题行，也不要漏掉真错误。
 */
 func echoOf(cmd string) []string {
 	raw := strings.Split(strings.TrimRight(cmd, "\n"), "\n")
@@ -312,4 +315,21 @@ func echoOf(cmd string) []string {
 		}
 	}
 	return out
+}
+
+/*
+continuationPrefix 是 zsh 续行提示符的形态（PS2 默认 `> `，开 promptsubst 等
+
+	选项后会带上前一个词：`heredoc>`、`dquote>`、`cmdand>`）。
+*/
+var continuationPrefixes = []string{"heredoc> ", "dquote> ", "cmdand> ", "cmdsub> ", "quote> ", "backquote> ", "> "}
+
+/* stripContinuation 剥掉行首的续行提示符（有则剥，没有原样返回）。 */
+func stripContinuation(l string) string {
+	for _, p := range continuationPrefixes {
+		if strings.HasPrefix(l, p) {
+			return strings.TrimSpace(l[len(p):])
+		}
+	}
+	return l
 }

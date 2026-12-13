@@ -55,10 +55,14 @@ send 的输出天然包含命令自己那几行回显：多行命令、heredoc�
 func classifySkipping(lines []string, start int, echoLines []string) (problems []problemHit, warns int) {
 	idx := 0
 	for i, l := range lines {
-		/* 命令回显在输出最前面，逐行对上就跳过 */
-		if idx < len(echoLines) && strings.TrimSpace(l) == strings.TrimSpace(echoLines[idx]) {
-			idx++
-			continue
+		/* 命令回显在输出最前面，逐行对上就跳过。行首可能带 zsh 的续行提示符
+		   （heredoc> / dquote> 等），剥掉再比。 */
+		if idx < len(echoLines) {
+			lhs := strings.TrimSpace(stripContinuation(strings.TrimSpace(l)))
+			if lhs == strings.TrimSpace(echoLines[idx]) {
+				idx++
+				continue
+			}
 		}
 		t := strings.ToLower(l)
 		if strings.TrimSpace(t) == "" {
