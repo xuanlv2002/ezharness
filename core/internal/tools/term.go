@@ -90,7 +90,8 @@ func SharedTerm(t TermIO) []types.Tool {
 				"send=发命令并等它跑完(最多 10 秒)后返回这次命令的输出与退出码;长驻命令(构建/dev server)到点先返回「还在跑」。"+
 				"\\u0003 可发 Ctrl+C。read=读终端的一段(lines 行数,from 绝对行号或 offset 从末尾往回数)。"+
 				"返回 output(已整理的文本)、problems(带行号的 error/fail 行)、totalLines/range/nextOffset。"+
-				"本机 shell 是 zsh(不是 bash):read -p 在 zsh 里是读 coprocess,不是提示符;需要交互的命令读不到 stdin。"+
+				"本机 shell 是 zsh(不是 bash):read -p 在 zsh 里是读 coprocess,不是提示符。"+
+				"stdin 是真 TTY:用户接管后可直接跑 vim/ssh 等交互程序;AI 侧 send 每行是一条命令并等哨兵,不适合多步交互输入。"+
 				"怎么读日志、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
@@ -120,8 +121,10 @@ func TermGuide() string {
 		"- 输出已整理过（去回显与提示符、重复行折叠）：失败先看 problems（带行号），不要通读全量日志；" +
 		"要读某段用 from（绝对行号），不知道行号才用 offset 从末尾往回翻。" +
 		"send 的输出超过 260 行时只回头 40 + 尾 200 行（中间标「已省略」）：要找关键行就在终端里 grep -n 关键词，别指望 send 回全部。\n" +
-		"- 命令先落临时脚本再 source 执行：多行、引号、heredoc、注释都能写；但 exit/logout 会被拒绝（会把终端会话一起结束，测退出码用 bash -c 'exit 3'）。\n" +
-		"- 本机 shell 是 zsh：read -p 在 zsh 里是读 coprocess 而不是提示符，read/ssh/vim 这类需交互的命令读不到输入。\n" +
+		"- 命令落临时脚本后由 `\"$SHELL\" 脚本` 在子进程里执行：多行、引号、heredoc、注释都能写；脚本里的 exit/exec 只结束子进程，不会弄没终端。" +
+		"cd/export/赋值这类只改 shell 状态的单行命令仍直接在交互 shell 里跑，跨命令有效。\n" +
+		"- stdin 是真 TTY：用户接管后直接敲键盘就能跑 vim/ssh/read 等交互程序；AI 侧的 send 每次写一整行命令并等哨兵，不适合多步交互输入。\n" +
+		"- 本机 shell 是 zsh：read -p 在 zsh 里是读 coprocess 而不是提示符。\n" +
 		"- 用户接管后你的调用返回「用户已接管」：停下并如实告知，不要重试抢回。\n" +
 		"- 终端被 AI 锁住期间用户输入被屏蔽（人只能点「接管」）；锁保持到本轮结束或用户接管，不必担心途中被别人抢走。\n" +
 		"- 装依赖（npm/pip/cargo 等）前先花几秒测网络（`npm ping` 或 `curl -I --max-time 5 <registry>`）：" +
