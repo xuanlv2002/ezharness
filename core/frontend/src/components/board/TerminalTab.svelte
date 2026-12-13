@@ -377,12 +377,14 @@
         class:aiowner={s.aiBusy}
         class:taken={s.takenOver}
         onclick={() => switchTo(s.id)}
-        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
+        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.exited ? ' · shell 已退出（历史可读，下一次 send 会自动重启）' : ''}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
       >
         <span class="dot"></span>
         <span class="tid">{s.id}</span>
         <span class="name">{s.name}</span>
-        {#if s.takenOver}
+        {#if s.exited}
+          <span class="hold dead">已退出</span>
+        {:else if s.takenOver}
           <span class="hold">人工接管中</span>
         {:else if s.aiBusy}
           <span class="hold ai">AI 操作中</span>
@@ -407,7 +409,9 @@
             icon={metaOf(appNameOf(s)).icon}
           />
           <span class="name">{appNameOf(s)}</span>
-          {#if s.takenOver}
+          {#if s.exited}
+            <span class="hold dead">已退出</span>
+          {:else if s.takenOver}
             <span class="hold">人工接管中</span>
           {:else if s.aiBusy}
             <span class="hold ai">AI 操作中</span>
@@ -537,6 +541,11 @@
   .hold.ai {
     background: color-mix(in srgb, var(--accent) 16%, var(--bg));
     color: var(--accent);
+    font-weight: 600;
+  }
+  .hold.dead {
+    background: color-mix(in srgb, #e25555 14%, var(--bg));
+    color: #e25555;
     font-weight: 600;
   }
   .strip-item.active .tid {

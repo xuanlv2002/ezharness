@@ -42,6 +42,7 @@ type TermInfo struct {
 	AIbusy    bool   `json:"aiBusy"`          // AI 持有：某会话锁定中（看板标签显示「AI 操作中」）
 	TakenOver bool   `json:"takenOver"`       // 用户已接管：AI 的 send/run 被拒
 	Owner     string `json:"owner,omitempty"` // 占用的会话**展示名**（"会话 xxxx"）；互斥用内部会话 ID
+	Exited    bool   `json:"exited"`          // shell 已退出（标签保留，历史仍可读，下一次 send 会自动重启）
 }
 
 /* termResult 是 term_* 工具的操作返回:身份/状态 + 输出 + 注记。 */
@@ -52,14 +53,13 @@ type termResult struct {
 	Exited bool   `json:"exited"`
 	Output string `json:"output,omitempty"`
 	Note   string `json:"note,omitempty"`
-	/* ExitCode 只有 send 等到命令结束时才有；没等到（超 10 秒）为 nil */
-	ExitCode *int `json:"exitCode,omitempty"` // result：完成后的退出码
-	/* 分页视图：read/result 一次给一页，模型据此往回翻 */
-	TotalLines int    `json:"totalLines,omitempty"` // 可读总行数（回滚 + 可视屏 / 任务输出）
+	/* 分页视图：行号一律是日志的**绝对行号**，可直接拿来喂 read 的 from */
+	TotalLines int    `json:"totalLines,omitempty"` // 日志总行数
 	Range      string `json:"range,omitempty"`      // 本页行区间，如 "1201-1300/2000"（1 基、含两端）
 	NextOffset int    `json:"nextOffset,omitempty"` // 继续往前翻时该传的 offset（已到顶部则不输出）
-	/* 把 error/fail/warn/panic 这类行拎出来，带页内行号——“错在哪”不必模型自己通读 */
+	/* 问题行（绝对行号）与警告条数——分级：error 进 problems，warn 只计数 */
 	Problems []string `json:"problems,omitempty"`
+	Warnings int      `json:"warnings,omitempty"`
 }
 
 /* TermFrame 是 service → WS 订阅者的广播帧(controller 负责编码)。 */
@@ -76,12 +76,16 @@ const (
 	termSubsBuf  = 64  // 每订阅者帧队列,满丢帧(重连 hello 兜底)
 	termReadLine = 100 // read 默认返回的末尾行数
 
-	termReadMax   = 300   // read/result 单页行数上限（更多靠 offset 往前翻）
+	termReadMax   = 300   // read 单页行数上限（更多靠 from/offset 翻）
 	termPageChars = 16000 // 单页字符上限，超过保留尾部并提示分页
 
-	termSendQuiet = 800 * time.Millisecond // send 的静默判定窗:这么久没新输出就算命令做完了
-	termSendWait  = 10 * time.Second       // send 单次等待上限(长驻命令到点先返回,后续靠 read)
-	termPollStep  = 50 * time.Millisecond  // 等待轮询间隔
+	/* send = 打字：写完就等「安静下来」，不等任何协议回调。
+	   quiet：这么久没新字节就算这轮反馈结束了（人不看时也是这个感觉）；
+	   waitMs：单次最多驻留多久（默认 1000，上限 10s）。 */
+	termSendQuiet   = 150 * time.Millisecond
+	termSendWaitMs  = 1000
+	termSendWaitMax = 10000
+	termPollStep    = 25 * time.Millisecond
 )
 
 /* ── 环形缓冲 ── */
@@ -155,21 +159,17 @@ type TermSession struct {
 	Desc   string
 	Origin string
 
-	mu        sync.Mutex
-	pty       pty.Pty
-	cmd       *pty.Cmd
-	ring      *ringBuffer   // 原始字节(WS 重连 hello 回放用)
-	screen    *termScreen   // 按终端语义重放的屏幕(AI 的 send/read 用)
-	lastOut   time.Time     // 最近一次输出的时刻(send 的静默判定)
-	gotOutput bool          // 是否收到过 shell 输出（Launch 等提示符用）
-	condCh    chan struct{} // 有输出即 close 广播(读泵唤醒等待者)
-	exited    bool
-	/* 本次 send 的完成哨兵：写入时登记 token，屏模型见到 OSC 7777;<token>;<退出码>
-	   就回填 code 并唤醒等待者。token 只在本次 send 有效，别的哨兵一律忽略。 */
-	sentToken    string
-	sentCode     int
-	sentDone     bool
-	sending      bool // 有 send 在等这条命令（同一终端同时只能有一条）
+	mu           sync.Mutex
+	pty          pty.Pty
+	cmd          *pty.Cmd
+	ring         *ringBuffer   // 原始字节(WS 重连 hello 回放用)
+	log          *termLog      // 纯文本逻辑行(AI 的 send/read 用，行号与窗口宽度无关)
+	lastOut      time.Time     // 最近一次输出的时刻（send 的静默判定）
+	gotOutput    bool          // 是否收到过 shell 输出（Launch 等提示符用）
+	condCh       chan struct{} // 有输出即 close 广播(等待者唤醒)
+	exited       bool
+	sending      bool // 有一条 send 在采集期内（同终端同时只允许一条，避免输出交织）
+	workDir      string
 	takenOver    bool
 	needListSync bool // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
 	/* owner 是占用者的**会话 ID**（唯一，互斥与释放的键）；ownerName 是它的
@@ -280,25 +280,6 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	if cols < 2 || rows < 2 || cols > 500 || rows > 300 {
 		cols, rows = 120, 30
 	}
-	p, err := pty.New()
-	if err != nil {
-		return nil, fmt.Errorf("pty: %w", err)
-	}
-	if err := p.Resize(cols, rows); err != nil {
-		_ = p.Close()
-		return nil, fmt.Errorf("pty resize: %w", err)
-	}
-	shPath, shArgs := shellCommand()
-	cmd := p.Command(shPath, shArgs...)
-	cmd.Dir = dir
-	// 覆盖而非追加 TERM：桌面启动的环境里可能是 dumb/空，追加会保留旧值
-	env := make([]string, 0, len(os.Environ())+3)
-	for _, e := range os.Environ() {
-		if !strings.HasPrefix(e, "TERM=") {
-			env = append(env, e)
-		}
-	}
-	cmd.Env = append(ensureUTF8Locale(env), "TERM=xterm-256color")
 
 	s.mu.Lock()
 	s.seq++
@@ -308,34 +289,62 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	}
 	sess := &TermSession{
 		ID: id, Name: name, Desc: desc, Origin: origin,
-		pty: p, cmd: cmd, ring: newRing(termRingSize), screen: newTermScreen(cols, rows),
-		lastOut: time.Now(), condCh: make(chan struct{}),
-	}
-	/* 本次 send 的完成哨兵到达：记退出码并唤醒等待者。
-	   screen.write 在 readPump 持有 sess.mu 时调用，这里**不能再加锁**。 */
-	sess.screen.onSentinel = func(token string, code int) {
-		if token == "" || token != sess.sentToken || sess.sentDone {
-			return // 不是本次 send 的哨兵（仿造/上一条命令迟到的）
-		}
-		sess.sentDone, sess.sentCode = true, code
-		close(sess.condCh)
-		sess.condCh = make(chan struct{})
+		ring: newRing(termRingSize), log: newTermLog(termLogLines),
+		lastOut: time.Now(), condCh: make(chan struct{}), workDir: dir,
 	}
 	s.sessions[id] = sess
 	s.mu.Unlock()
 
-	if err := cmd.Start(); err != nil {
-		_ = p.Close()
+	if err := sess.spawn(s, cols, rows); err != nil {
 		s.mu.Lock()
 		delete(s.sessions, id)
 		s.mu.Unlock()
-		return nil, fmt.Errorf("start shell: %w", err)
+		return nil, err
 	}
-	go sess.readPump(s)
-	go sess.waitPump(s)
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 	info := *sess.info()
 	return &info, nil
+}
+
+/*
+spawn 在会话里起一个 shell（首次创建与退出后重启共用）。
+
+持有 sess.mu 调用（caller 已把会话放进表）。失败时不动旧字段。
+*/
+func (sess *TermSession) spawn(s *TerminalService, cols, rows int) error {
+	p, err := pty.New()
+	if err != nil {
+		return fmt.Errorf("pty: %w", err)
+	}
+	if err := p.Resize(cols, rows); err != nil {
+		_ = p.Close()
+		return fmt.Errorf("pty resize: %w", err)
+	}
+	shPath, shArgs := shellCommand()
+	cmd := p.Command(shPath, shArgs...)
+	cmd.Dir = sess.workDir
+	// 覆盖而非追加 TERM：桌面启动的环境里可能是 dumb/空，追加会保留旧值
+	env := make([]string, 0, len(os.Environ())+3)
+	for _, e := range os.Environ() {
+		if !strings.HasPrefix(e, "TERM=") {
+			env = append(env, e)
+		}
+	}
+	cmd.Env = append(ensureUTF8Locale(env), "TERM=xterm-256color")
+	if err := cmd.Start(); err != nil {
+		_ = p.Close()
+		return fmt.Errorf("start shell: %w", err)
+	}
+
+	sess.mu.Lock()
+	sess.pty, sess.cmd = p, cmd
+	sess.exited = false
+	sess.lastOut = time.Now()
+	sess.mu.Unlock()
+
+	go sess.readPump(s, p)
+	go sess.waitPump(s, cmd)
+	return nil
 }
 
 func (sess *TermSession) info() *TermInfo {
@@ -344,7 +353,7 @@ func (sess *TermSession) info() *TermInfo {
 		   用户释放后就应该真的能操作，不能因为一条 sleep 没跑完又把状态翻回
 		   「AI 操作中」（曾让释放按钮看起来无效）。 */
 		AIbusy:    !sess.takenOver && sess.owner != "",
-		TakenOver: sess.takenOver, Owner: sess.ownerName}
+		TakenOver: sess.takenOver, Owner: sess.ownerName, Exited: sess.exited}
 }
 
 /* errTakenOver 是 AI 侧统一的「用户接管了」错误：任何 term_* 调用都立刻返回它。 */
@@ -376,19 +385,18 @@ func (sess *TermSession) claim(owner, name string) error {
 }
 
 /*
-readPump 持续读 PTY 输出:入 ring(WS 回放)+ 重放进屏幕(AI 读写)、刷新静默
-
-	时钟、广播给 WS 订阅者。
+readPump 持续读 PTY 输出：入 ring（WS 回放）+ 进 termLog（AI 读写）、
+刷新静默时钟、广播给 WS 订阅者。p 是启动时那个 PTY（重启后旧 pump 退出）。
 */
-func (sess *TermSession) readPump(s *TerminalService) {
+func (sess *TermSession) readPump(s *TerminalService, p pty.Pty) {
 	buf := make([]byte, termReadBuf)
 	for {
-		n, err := sess.pty.Read(buf)
+		n, err := p.Read(buf)
 		if n > 0 {
 			data := append([]byte(nil), buf[:n]...)
 			sess.mu.Lock()
 			sess.ring.append(data)
-			sess.screen.write(data)
+			sess.log.write(data)
 			sess.lastOut = time.Now()
 			sess.gotOutput = true
 			close(sess.condCh) // 唤醒 send 的静默等待
@@ -409,23 +417,21 @@ func (sess *TermSession) readPump(s *TerminalService) {
 }
 
 /*
-waitPump 等 shell 退出，然后关掉整个终端会话。
+waitPump 等 shell 退出：**不删标签**。
 
-shell 没了这个终端就用不了（还能看残留输出，但发不了任何命令），
-留着一个红点标签只会让人以为它还能用。保持「shell 活着 = 终端存在」这一条。
-
-先标记 exited 再取消：正在等的 send 能拿到「shell 已退出」而不是「终端不存在」。
+shell 没了但标签还在——历史输出仍可 read，下一次 send 会自动重启一个 shell
+（同一个 id、同一份日志）。`source exit1.sh` 这种常见事故就不会把整条会话与
+历史一起弄丢，而是变成一条可见的「已退出」，接着用就行。
 */
-func (sess *TermSession) waitPump(s *TerminalService) {
-	_ = sess.cmd.Wait()
+func (sess *TermSession) waitPump(s *TerminalService, cmd *pty.Cmd) {
+	_ = cmd.Wait()
 	sess.mu.Lock()
 	sess.exited = true
-	/* shell 崩了，哨兵永远等不到；waitSent 看 exited 报错 */
-	close(sess.condCh)
+	close(sess.condCh) // 正在采集的 send 立刻醒（静默窗内会看到 exited）
 	sess.condCh = make(chan struct{})
 	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
-	s.remove(sess)
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 }
 
 func (s *TerminalService) get(id string) (*TermSession, bool) {
@@ -683,171 +689,28 @@ func (s *TerminalService) writeAI(sess *TermSession, b []byte) {
 }
 
 /*
-SendTerm 发一条命令并等它跑完，把**这次命令的输出与退出码**返回。
-
-完成判定靠哨兵（命令后拼一行 OSC 7777;<token>;<退出码>，token 每次随机），
-最多等 termSendWait；长驻命令到点先返回「还在跑」，其余留给 ReadTerm。
-输出取写入点之后的原始字节重放：只有这条命令写的行，哨兵被屏模型吞掉。
-*/
-func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string, error) {
-	sess, err := s.Get(id)
-	if err != nil {
-		return "", err
-	}
-	/* 会终结 shell 的命令不用再拦：常规命令都在子进程里跑（见 sendLine），
-	   脚本里的 exit/exec 只结束子进程，终端本身不受影响。 */
-	sess.mu.Lock()
-	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
-		sess.mu.Unlock()
-		return "", err
-	}
-	/* 同一终端同时只能有一条 AI 命令：两条命令的输出会在同一个屏上交织，
-	   读出来分不清哪行属于谁。 */
-	if sess.sending {
-		sess.mu.Unlock()
-		return "", fmt.Errorf("终端 %s 上还有一条命令在跑，等它结束（action=read 看进度）再发下一条", id)
-	}
-	/* 登记本次 send 的哨兵 token 与输出起点：命令后面拼 \033]7777;<token>;<退出码>\007，
-	   屏模型解析到它就说明这条命令跑完了（退出码是它的），且这个序列不上屏。
-	   命令先落临时脚本再用 . 执行（见 sendLine），整行只剩 `. 脚本` 加哨兵，
-	   回显一行，输出整理时能整段剥掉（分两行发的话，第二行的回显会跑到输出
-	   之后，把真输出一起剥没）。 */
-	token := randHex(4)
-	sess.sending = true
-	sess.sentToken, sess.sentDone, sess.sentCode = token, false, 0
-	sess.lastOut = time.Now()
-	mark := sess.ring.written
-	sess.mu.Unlock()
-	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
-
-	/* 原始控制输入（^C 等）单独走：原样写、不挂哨兵 */
-	if raw := decodeEscapes(cmd); isRawControl(raw) {
-		/* 原始控制输入（如 ^C）：原样写，不挂哨兵——挂上去就会变成在提示符上
-		   敲了一行 shell 命令。不等结果，立刻返回。 */
-		s.writeAI(sess, []byte(raw))
-		sess.mu.Lock()
-		sess.sending = false
-		info := *sess.info()
-		sess.mu.Unlock()
-		return termResultJSON(info, "", "已发送中断信号（^C）；之后用 action=read 看终端状态"), nil
-	}
-	line, cleanup := sendLine(cmd, token)
-	s.writeAI(sess, []byte(line+"\r"))
-	defer cleanup()
-	done, err := waitSent(ctx, sess, termSendWait)
-	sess.mu.Lock()
-	sess.sending = false
-	sess.mu.Unlock()
-	if err != nil {
-		return "", err
-	}
-
-	sess.mu.Lock()
-	code := sess.sentCode
-	info := *sess.info()
-	cols, rows := sess.screen.cols, sess.screen.rows
-	sess.mu.Unlock()
-	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
-
-	/* 输出取这次 send 之后的原始字节重放：只包含这条命令写的行，且不含哨兵
-	   （重放时被屏模型吞掉）。 */
-	rawLines, lost := replayLines(sess.ring, mark, cols, rows)
-	/* 先拼回被终端宽度截断的硬折行：否则一条长 JSON/日志被切成十几行，
-	   行号与原文都对不上，problems 指的行号也跟着偏 */
-	rawLines = joinWrapped(rawLines, cols)
-	cooked, problems := cookOutput(rawLines)
-	if lost > 0 {
-		cooked = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", lost)}, cooked...)
-	}
-	var exitCode *int
-	if done {
-		exitCode = &code
-	}
-	text, shapeNote := shapeSendOutput(cooked)
-	note := sendNote(done, code)
-	if shapeNote != "" {
-		note += "；" + shapeNote
-	}
-	if n := countWarnLines(cooked); n > 0 {
-		note += fmt.Sprintf("；另有 %d 行 warning（未列入 problems）", n)
-	}
-	return termResultPagedProblems(info, text, note, 0, 0, 0, problems, exitCode), nil
-}
-
-/*
-waitSent 等这条命令的完成哨兵，最多 wait。
-
-三种收场：哨兵到了（done=true，sess.sentCode 是退出码）；到上限（done=false，
-长驻命令先返回、后续用 read 看）；出错就走（用户接管立刻返回，不等满上限；
-shell 退出则哨兵永不会来，直接报错）。
-*/
-func waitSent(ctx context.Context, sess *TermSession, wait time.Duration) (bool, error) {
-	deadline := time.Now().Add(wait)
-	for {
-		sess.mu.Lock()
-		ch := sess.condCh
-		done, taken, exited := sess.sentDone, sess.takenOver, sess.exited
-		sess.mu.Unlock()
-		if taken {
-			return false, errTakenOver(sess.ID)
-		}
-		if done {
-			return true, nil
-		}
-		if exited {
-			return false, fmt.Errorf("终端 %s 的 shell 已退出，命令没有跑完", sess.ID)
-		}
-		if time.Now().After(deadline) {
-			return false, nil
-		}
-		select {
-		case <-ctx.Done():
-			return false, nil
-		case <-ch:
-		case <-time.After(termPollStep):
-		}
-	}
-}
-
-/* sendNote 拼 send 的收尾注记：正常收尾不啰嗦，没等到哨兵才提示。 */
-func sendNote(done bool, code int) string {
-	if !done {
-		return "命令还在跑（等了 10 秒没结束）：用 action=read 看进度；要中止用 send 发 \\u0003"
-	}
-	return fmt.Sprintf("命令已完成，退出码 %d", code)
-}
-
-/*
 termResultJSON 组装 term_* 操作返回。text 已是屏幕还原好的多行文本,这里只做
 长度兜底(超 8000 字符留末尾并标注)与空输出说明。
 */
 func termResultJSON(info TermInfo, text, note string) string {
-	return termResultPaged(info, text, note, 0, 0, 0)
+	return termResultPagedProblems(info, text, note, 0, 0, 0, nil, 0)
 }
 
-/*
-termResultPaged 在 JSON 里带上分页视图：共多少行、本页区间、继续往前翻该传的
-offset。total<=0 时不输出分页字段（send 等不分页的场景）。
-*/
-func termResultPaged(info TermInfo, text, note string, total, from, to int) string {
-	return termResultPagedProblems(info, text, note, total, from, to, nil, nil)
-}
-
-/* termResultPagedProblems 分页视图 + 问题行摘要（行号为本页行号）。 */
-func termResultPagedProblems(info TermInfo, text, note string, total, from, to int, problems []problemHit, exitCode *int) string {
+/* termResultPagedProblems 组装返回：正文 + 分页（绝对行号）+ 问题行。 */
+func termResultPagedProblems(info TermInfo, text, note string, total, from, to int, problems []problemHit, warns int) string {
 	text = strings.TrimRight(text, "\n")
 	if r := []rune(text); len(r) > termPageChars {
-		text = "…(本页输出过长,已保留尾部；用 offset 往前翻)\n" + string(r[len(r)-termPageChars:])
+		text = "…(本页输出过长,已保留尾部；用 from 往前翻)\n" + string(r[len(r)-termPageChars:])
 	}
 	if strings.TrimSpace(text) == "" {
 		text = "(无输出)"
 	}
 	res := termResult{ID: info.ID, Name: info.Name, Desc: info.Desc,
-		Output: text, Note: note, ExitCode: exitCode}
+		Exited: info.Exited, Output: text, Note: note, Warnings: warns}
 	if total > 0 && from > 0 && to >= from {
 		res.TotalLines = total
 		res.Range = fmt.Sprintf("%d-%d/%d", from, to, total)
-		if from > 1 { // 上面还有，按这个 offset 继续往前翻（offset 从末尾往回数行）
+		if from > 1 { // 上面还有：offset 从末尾往回数这么多行
 			res.NextOffset = total - from + 1
 		}
 	}
@@ -862,54 +725,17 @@ func termResultPagedProblems(info TermInfo, text, note string, total, from, to i
 }
 
 /*
-replayLines 把环形缓冲里 mark 之后的原始字节重放进一块临时屏幕，还原成行。
+ReadTerm 读终端日志的一段（默认末尾 100 行）。
 
-不用主屏模型：它是覆写语义（进度条原地改写、旧内容被覆盖），没法回答"哪些
-内容是这条命令写的"。从头重放这段字节则天然只有这条命令的输出；完成哨兵
-（OSC 7777）在重放时被屏模型吞掉，不会出现在文本里。
+行号是**日志的绝对行号**（与窗口宽度无关，一条长 JSON 就是一行）：
+  - from：从第几行开始（1 基，含），配合 lines 往后读
+  - offset：从末尾往回数多少行（offset=0 即末尾页）
+  - 增量：把上次返回 range 的末行号 +1 传给 from 即可，无隐藏游标、幂等
+  - truncate：单行超过 N 字符时截断并标出原长（默认 0 = 不截断）
 
-返回行与"头部丢了多少字节"（0 = 完整）。存留 Echo 与提示符的剥除交给
-outputCook——那是"给模型读"的语义，与屏幕还原分开。
+problems 用同一套绝对行号，可直接 read from=<行号> 命中。
 */
-func replayLines(r *ringBuffer, mark int64, cols, rows int) ([]string, int64) {
-	raw, from := r.since(mark)
-	sc := newTermScreen(cols, rows)
-	sc.write(raw)
-	lines := make([]string, 0, len(sc.scroll)+len(sc.vis))
-	for _, row := range sc.scroll {
-		lines = append(lines, trimRow(row))
-	}
-	lines = append(lines, sc.visible()...)
-	return lines, from - mark
-}
-
-/* replayOutput 是 replayLines + 整理层的组合（旧接口，保留给单测）。 */
-func replayOutput(r *ringBuffer, mark int64, cols, rows int) string {
-	lines, lost := replayLines(r, mark, cols, rows)
-	cooked, _ := cookOutput(lines)
-	if lost > 0 {
-		cooked = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", lost)}, cooked...)
-	}
-	return strings.Join(cooked, "\n")
-}
-
-/*
-ReadTerm 读终端末尾一段（默认 100 行）——现在给的是**整理后**的视图：
-已剥命令回显与提示符、连续重复行已折叠，并带本页的问题行摘要。
-
-offset 从末尾往回跳过多少行（按整理后的行数算）；返回的 nextOffset
-就是继续往前翻该传的值。没有增量游标，读多少次都是同一份快照。
-*/
-/*
-ReadTerm 读终端的一段（默认末尾 100 行）。
-
-定位有两种参数，二选一（同时给时 from 优先）：
-  - from: 绝对行号（1 基，含），符合直觉的“从第几行开始”；到 from+lines 为止
-  - offset: 从末尾往回跳多少行（offset=0 = 末尾页；nextOffset 就是这个值）
-
-输出已经过整理层：剥掉命令回显与提示符、折叠连续重复行，并附带本页的问题行。
-*/
-func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset, from int) (string, error) {
+func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset, from, truncate int) (string, error) {
 	sess, err := s.Get(id)
 	if err != nil {
 		return "", err
@@ -923,48 +749,48 @@ func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset
 	if offset < 0 {
 		offset = 0
 	}
+	if truncate < 0 {
+		truncate = 0
+	}
 	sess.mu.Lock()
 	if sess.takenOver {
+		takenErr := errTakenOver(id)
 		sess.mu.Unlock()
-		return "", errTakenOver(id)
+		return "", takenErr
 	}
-	raw := sess.screen.allLines()
-	cols := sess.screen.cols
 	info := *sess.info()
+	total := sess.log.lastNo()
+	if from <= 0 {
+		// 从末尾往回数 offset 行，取它前面的 lines 行
+		end := total - offset
+		from = end - lines + 1
+		if from < 1 {
+			from = 1
+		}
+	}
+	page, start, dropped := sess.log.slice(from, lines)
+	first := sess.log.firstNo()
 	sess.mu.Unlock()
 
-	/* 屏幕上的行是按终端宽度硬折过的：拼回逻辑行后再算行号，read 与
-	   problems 的行号才和原文对得上 */
-	cooked, problems := cookOutput(joinWrapped(raw, cols))
-	total := len(cooked)
-	var start, end int
-	if from > 0 {
-		/* 绝对行号：从 from 开始往后读（符合直觉） */
-		start = from - 1
-		if start > total {
-			start = total
-		}
-		end = start + lines
-		if end > total {
-			end = total
-		}
-	} else {
-		/* 从末尾往回跳 */
-		end = total - offset
-		if end < 0 {
-			end = 0
-		}
-		start = end - lines
-		if start < 0 {
-			start = 0
+	if truncate > 0 {
+		for i, l := range page {
+			n := len([]rune(l))
+			if n > truncate {
+				page[i] = string([]rune(l)[:truncate]) + fmt.Sprintf("…(共 %d 字)", n)
+			}
 		}
 	}
-	page := strings.Join(cooked[start:end], "\n")
-	note := "输出已整理：已去除命令回显/提示符，连续重复行已折叠"
-	if n := countWarnLines(cooked); n > 0 {
-		note += fmt.Sprintf("；另有 %d 行 warning（未列入 problems）", n)
+	to := start + len(page) - 1
+	var noteParts []string
+	if dropped {
+		noteParts = append(noteParts, fmt.Sprintf("更早的行已滚出保留范围（现最早第 %d 行）", first))
 	}
-	return termResultPagedProblems(info, page, note, total, start+1, end, problemsInPage(problems, start+1, end), nil), nil
+	probs, warns := classify(page, start)
+	if warns > 0 {
+		noteParts = append(noteParts, fmt.Sprintf("另 %d 行 warning", warns))
+	}
+	return termResultPagedProblems(info, strings.Join(page, "\n"), strings.Join(noteParts, "；"),
+		total, start, to, probs, warns), nil
 }
 
 /* CloseTerm 关闭终端(杀进程树防子进程残留);幂等,返回 closed JSON。 */
@@ -1019,11 +845,21 @@ func (s *TerminalService) UserInput(id string, b []byte) error {
 	}
 	sess.mu.Lock()
 	locked := !sess.takenOver && sess.owner != ""
+	exited := sess.exited
 	sess.mu.Unlock()
 	if locked {
 		return fmt.Errorf("AI 正在操作终端 %q：输入已锁定，点「接管」后再操作", id)
 	}
-	sess.pty.Write(b) //nolint:errcheck
+	/* shell 已退出：用户接着敲就是在说「继续用」，自动重启（与 send 同语义） */
+	if exited {
+		_ = sess.restart(s)
+	}
+	sess.mu.Lock()
+	p := sess.pty
+	sess.mu.Unlock()
+	if p != nil {
+		_, _ = p.Write(b)
+	}
 	return nil
 }
 
@@ -1036,10 +872,12 @@ func (s *TerminalService) Resize(id string, cols, rows int) error {
 	if cols < 2 || rows < 2 || cols > 500 || rows > 300 {
 		return nil
 	}
-	sess.pty.Resize(cols, rows) //nolint:errcheck
 	sess.mu.Lock()
-	sess.screen.resize(cols, rows) // 屏模型跟着改尺寸,否则 CUP 行号对不上
+	p := sess.pty
 	sess.mu.Unlock()
+	if p != nil {
+		_ = p.Resize(cols, rows)
+	}
 	return nil
 }
 

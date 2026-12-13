@@ -32,7 +32,7 @@ func TestTermOwnerUsesSessionIDNotTitle(t *testing.T) {
 	ctxB := sessionctx.WithIdentity(context.Background(), "sess-B", "会话 你好")
 
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
-	go func() { _, _ = s.SendTerm(ctxA, info.ID, "sleep 2") }()
+	go func() { _, _ = s.SendTerm(ctxA, info.ID, "sleep 2", 2000) }()
 	time.Sleep(200 * time.Millisecond)
 
 	sess := mustSess(t, s, info.ID)
@@ -47,7 +47,7 @@ func TestTermOwnerUsesSessionIDNotTitle(t *testing.T) {
 	}
 
 	// 同名会话 B 必须被拒（标题相同时以前会放行）
-	_, err = s.SendTerm(ctxB, info.ID, "echo from-b")
+	_, err = s.SendTerm(ctxB, info.ID, "echo from-b", 1000)
 	if err == nil {
 		t.Fatal("同名但不同会话应被拒")
 	}
@@ -65,7 +65,7 @@ func TestTermOwnerUsesSessionIDNotTitle(t *testing.T) {
 	}
 }
 
-/* 同一终端上已有命令在跑时，第二条 send 被拒（输出交织会分不清谁写的）。 */
+/* 同一终端上已有一条 send 在采集输出时，第二条被拒（输出交织分不清谁写的）。 */
 func TestTermSendRejectsConcurrent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a real shell")
@@ -76,42 +76,33 @@ func TestTermSendRejectsConcurrent(t *testing.T) {
 	ctx := sessionctx.WithIdentity(context.Background(), "sess-C", "会话 C")
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	go func() { _, _ = s.SendTerm(ctx, info.ID, "sleep 2") }()
+	// 持续输出（yes）才会一直占着采集期；无输出命令 150ms 就安静返回了
+	go func() { _, _ = s.SendTerm(ctx, info.ID, "yes ez", 3000) }()
 	time.Sleep(200 * time.Millisecond)
-	if _, err := s.SendTerm(ctx, info.ID, "echo second"); err == nil || !strings.Contains(err.Error(), "还有一条命令") {
+	if _, err := s.SendTerm(ctx, info.ID, "echo second", 500); err == nil || !strings.Contains(err.Error(), "在采集输出") {
 		t.Fatalf("并发 send 应被拒: %v", err)
 	}
+	_, _ = s.SendTerm(ctx, info.ID, `\u0003`, 0)
 }
 
-/* shell 退出时正在等的 send 必须立刻返回错误，不能等满 10 秒。 */
-func TestTermSendFailsWhenShellExits(t *testing.T) {
+/* 终端被关掉之后，send 立刻报「不存在」，不会卡在采集里。 */
+func TestTermSendAfterClose(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a real shell")
 	}
 	s := NewTerminalService(t.TempDir())
 	defer s.Shutdown(time.Second)
-	info, err := s.Create("t-exit", "", "AI", 120, 30)
+	info, err := s.Create("t-close", "", "AI", 120, 30)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	ctx := sessionctx.WithIdentity(context.Background(), "sess-X", "会话 X")
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	ret := make(chan error, 1)
-	go func() {
-		_, e := s.SendTerm(ctx, info.ID, "sleep 30")
-		ret <- e
-	}()
-	time.Sleep(300 * time.Millisecond)
-	_, _ = s.CloseTerm(info.ID)
-
-	select {
-	case e := <-ret:
-		if e == nil {
-			t.Fatal("shell 已退出，send 应报错")
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("shell 退出后 send 还在等（应立刻返回）")
+	if _, err := s.CloseTerm(info.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := s.SendTerm(context.Background(), info.ID, "echo x", 500); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("关闭后 send 应报不存在: %v", err)
 	}
 }
 

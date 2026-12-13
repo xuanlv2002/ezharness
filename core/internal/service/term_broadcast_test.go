@@ -42,7 +42,7 @@ func TestRunTermBroadcastsBusyImmediately(t *testing.T) {
 	}
 
 	ctx := sessionctx.WithIdentity(context.Background(), "sess-busy", "会话 busy")
-	go func() { _, _ = s.SendTerm(ctx, info.ID, "sleep 3") }()
+	go func() { _, _ = s.SendTerm(ctx, info.ID, "sleep 3", 3000) }()
 	time.Sleep(200 * time.Millisecond)
 
 	// 应该很快收到一帧 terminals 且该终端 aiBusy=true

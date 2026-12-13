@@ -28,11 +28,10 @@ ctx 透传本轮上下文。返回统一为 termResult JSON:id/name/desc/output/
 type TermIO interface {
 	/* NewTerm 新建终端(name 简短标识,desc 用途描述),返回终端状态 JSON */
 	NewTerm(ctx context.Context, name, desc string) (string, error)
-	/* SendTerm 发送命令/原始键入(id 必填),等命令跑完（最多 10 秒）后返回这次命令的输出与退出码;
-	   长驻命令到点先返回「还在跑」，后续用 ReadTerm 看 */
-	SendTerm(ctx context.Context, id, command string) (string, error)
-	/* ReadTerm 读终端一段（默认末尾 100 行；from=绝对行号 1 基，offset=从末尾往回数行，二选一） */
-	ReadTerm(ctx context.Context, id string, lines, offset, from int) (string, error)
+	/* SendTerm 把 command 原样写进终端（等价人打字），waitMs 内静默即返回新增输出 */
+	SendTerm(ctx context.Context, id, command string, waitMs int) (string, error)
+	/* ReadTerm 读终端日志一段（from=绝对行号 1 基，offset=从末尾往回数行，truncate=单行截断） */
+	ReadTerm(ctx context.Context, id string, lines, offset, from, truncate int) (string, error)
 	/* CloseTerm 关闭终端,返回 {"id":..,"closed":true} */
 	CloseTerm(id string) (string, error)
 	/* ListTermsJSON 终端清单(JSON 数组,条目含 id/name/desc/origin) */
@@ -56,12 +55,14 @@ type tabArgs struct {
 }
 
 type actionArgs struct {
-	Action  string `json:"action" desc:"send=发送命令并等它跑完(最多10秒)返回输出与退出码;read=读取终端末尾 n 行"`
-	TabID   string `json:"tabId" desc:"目标终端 id(term_tab 的 list 可查;必须显式指定,没有最近使用兜底)"`
-	Command string `json:"command,omitempty" desc:"send:要发送的命令;原始键入 \\u0003=Ctrl+C 中断(纯控制输入不补回车)"`
-	Lines   int    `json:"lines,omitempty" desc:"read:返回多少行，默认 100，上限 300"`
-	From    int    `json:"from,omitempty" desc:"read:绝对行号(1 基,含)——“从第几行开始读”;给了就忽略 offset"`
-	Offset  int    `json:"offset,omitempty" desc:"read:从末尾往回跳过多少行(不是从开头往前);返回的 nextOffset 就是该传的值。不知道行号时用它翻页"`
+	Action   string `json:"action" desc:"send=把 command 原样打进终端并回传这次的新输出;read=按行号读终端日志"`
+	TabID    string `json:"tabId" desc:"目标终端 id(term_tab 的 list 可查;必须显式指定,没有最近使用兜底)"`
+	Command  string `json:"command,omitempty" desc:"send:要键入的文本(等价人打字,原样写入后补回车);\\u0003=Ctrl+C(纯控制输入原样写、不补回车)"`
+	WaitMs   int    `json:"waitMs,omitempty" desc:"send:最多驻留多少毫秒采集输出,默认 1000;150ms 无新字节即提前返回。长任务/交互给 0 用默认,想多等一会儿就调大(上限 10000)"`
+	Lines    int    `json:"lines,omitempty" desc:"read:返回多少行，默认 100，上限 300"`
+	From     int    `json:"from,omitempty" desc:"read:绝对行号(1 基,含)——“从第几行开始读”;增量就读上次 range 的末行号+1"`
+	Offset   int    `json:"offset,omitempty" desc:"read:从末尾往回跳过多少行(不是从开头往前);不知道行号时用它翻页"`
+	Truncate int    `json:"truncate,omitempty" desc:"read:单行超过 N 字符时截断并标出原长,默认 0 不截断"`
 }
 
 /* SharedTerm 构造 term_tab / term_action(t 为 nil 返回 nil,测试装配可不注入)。 */
@@ -87,18 +88,19 @@ func SharedTerm(t TermIO) []types.Tool {
 			}),
 		types.NewTool("term_action",
 			"操作一个已有的共享终端(tabId 必填,term_tab 的 list 可查)。输出对用户实时可见,cd/环境变量跨命令有效。"+
-				"send=发命令并等它跑完(最多 10 秒)后返回这次命令的输出与退出码;长驻命令(构建/dev server)到点先返回「还在跑」。"+
-				"\\u0003 可发 Ctrl+C。read=读终端的一段(lines 行数,from 绝对行号或 offset 从末尾往回数)。"+
-				"返回 output(已整理的文本)、problems(带行号的 error/fail 行)、totalLines/range/nextOffset。"+
-				"本机 shell 是 zsh(不是 bash):read -p 在 zsh 里是读 coprocess,不是提示符。"+
-				"stdin 是真 TTY:用户接管后可直接跑 vim/ssh 等交互程序;AI 侧 send 每行是一条命令并等哨兵,不适合多步交互输入。"+
+				"send=把 command **原样**打进去(等价人打字:写入后补回车),最多驻留 waitMs(默认 1000)采集新输出,"+
+				"150ms 无新字节即提前返回;交互程序(python REPL/ssh/vim)也能用,需要多步输入就一条条 send。"+
+				"\\u0003 可发 Ctrl+C。"+
+				"read=按**绝对行号**读终端日志(lines 行数,from 从第几行起或 offset 从末尾倒数;truncate 单行截断)。"+
+				"行号与窗口宽度无关,problems/warnings 也用同一套行号,可直接 read from=<行号> 定位。"+
+				"不返回退出码——要看就 send \"echo $?\"。"+
 				"怎么读日志、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
-					return t.SendTerm(ctx, in.TabID, in.Command)
+					return t.SendTerm(ctx, in.TabID, in.Command, in.WaitMs)
 				case "read":
-					return t.ReadTerm(ctx, in.TabID, in.Lines, in.Offset, in.From)
+					return t.ReadTerm(ctx, in.TabID, in.Lines, in.Offset, in.From, in.Truncate)
 				}
 				return "", fmt.Errorf("未知 action %q(send/read)", in.Action)
 			}),
@@ -116,14 +118,14 @@ func TermGuide() string {
 		"# 共享终端 term_tab / term_action（用户在看板里实时可见、可随时接管）\n" +
 		"- 选哪个动作只看一条：**用户需要看见过程吗**。不需要（ls、git status 这类几秒就完的）→ terminal；" +
 		"需要（构建、下载、装依赖、测试套件、dev server、容器）→ 共享终端 term_action send。\n" +
-		"- send 会一直等到命令结束并给出**退出码**；跑超过 10 秒（构建、dev server 这类）先返回「还在跑」，" +
-		"之后随时 read 看进度——不需要 job id，也不需要轮询接口。\n" +
-		"- 输出已整理过（去回显与提示符、重复行折叠）：失败先看 problems（带行号），不要通读全量日志；" +
-		"要读某段用 from（绝对行号），不知道行号才用 offset 从末尾往回翻。" +
-		"send 的输出超过 260 行时只回头 40 + 尾 200 行（中间标「已省略」）：要找关键行就在终端里 grep -n 关键词，别指望 send 回全部。\n" +
-		"- 命令落临时脚本后由 `\"$SHELL\" 脚本` 在子进程里执行：多行、引号、heredoc、注释都能写；脚本里的 exit/exec 只结束子进程，不会弄没终端。" +
-		"cd/export/赋值这类只改 shell 状态的单行命令仍直接在交互 shell 里跑，跨命令有效。\n" +
-		"- stdin 是真 TTY：用户接管后直接敲键盘就能跑 vim/ssh/read 等交互程序；AI 侧的 send 每次写一整行命令并等哨兵，不适合多步交互输入。\n" +
+		"- send 就是**打字**：把 command 原样写进去、补一个回车，然后最多等 waitMs（默认 1000ms）采集新输出；" +
+		"150ms 没有新字节就提前返回。所以短命令秒回、长命令到点返回已产出的部分（之后 read 接着看），" +
+		"交互程序（python REPL、ssh、密码提示、vim）也能用：一条条 send 就是一次次敲键。\n" +
+		"- send **不返回退出码**（那要多打一条命令，就不是\"人敲的字\"了）：需要时 send \"echo $?\"。\n" +
+		"- read 的行号是**日志绝对行号**，与窗口宽度无关（长 JSON 就是一行）；增量读就把上次 range 的末行号 +1 传给 from。" +
+		"失败先看 problems（错误，带绝对行号）与 warnings（只计数，不占 problems）——别通读全量日志。\n" +
+		"- send 的输出超过 260 行只回头 40 + 尾 200（中间标「已省略」）：要找关键行用 grep -n 或 read from=<行号>。\n" +
+		"- shell 意外退出（比如 source 了个带 exit 的脚本）不会丢标签：历史仍可 read，下一次 send 会自动重启 shell。\n" +
 		"- 本机 shell 是 zsh：read -p 在 zsh 里是读 coprocess 而不是提示符。\n" +
 		"- 用户接管后你的调用返回「用户已接管」：停下并如实告知，不要重试抢回。\n" +
 		"- 终端被 AI 锁住期间用户输入被屏蔽（人只能点「接管」）；锁保持到本轮结束或用户接管，不必担心途中被别人抢走。\n" +

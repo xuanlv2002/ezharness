@@ -1,29 +1,14 @@
-/*
-send 的写入口：把模型的命令变成一行能安全交给交互 shell 的字节。
-
-两条历史教训：
-
- 1. 把命令拼成 `{ 命令; }; __ez=$?; printf 哨兵` 发下去，命令文本要过终端
-    行编辑：带换行、未闭合引号、heredoc 时 shell 会把回车当提前提交，剩下
-    的行继续等引号闭合，终端卡在 dquote> 续行提示，只能 ^C 逃出来。
- 2. 写临时脚本再 `. 脚本`（source）解决了上面的问题，但脚本里任何一条
-    `exit 1` 都会把**交互 shell 自己**结束——构建脚本末尾写 exit 1 太常见，
-    实测一条命令就把终端标签弄没了。
-
-定稿做法：命令先落临时脚本，再用 `"$SHELL" 脚本` 在**子进程**里跑——解析按
-文件走，exit/exec 只结束子进程，交互 shell 毫发无损。代价是 cd/export 不再
-跨命令生效，所以「只改变 shell 状态的单行命令」（cd / export / 赋值 / alias
-等）仍直接在交互 shell 里执行，跨命令的 cd、export 语义保持不变。
-
-Windows 没有这套东西，保留原来的单行包装。
-*/
 package service
 
+/* SendTerm 与 waitQuiet 的实现：send 只做「打字 + 等安静」，不挂任何协议。 */
+
 import (
+	"context"
 	"fmt"
-	"os"
-	"runtime"
 	"strings"
+	"time"
+
+	"ezharness/core/internal/warp/sessionctx"
 )
 
 const (
@@ -33,161 +18,203 @@ const (
 )
 
 /*
-sendLine 拼真正写进 PTY 的那一行（不含回车），cleanup 在命令收尾后删临时脚本。
+SendTerm 把调用方给的字节原样写进终端，然后最多等到「安静下来」就返回。
 
-写临时文件失败（磁盘满/无权限）时退回单行包装：宁可有可能卡引号，也不要
-让一条命令根本发不出去。
+语义就是人打字：写入 = 调用方给的字节 + "\r"（纯控制输入如 \u0003 原样写、
+不补回车），一个字节都不多加——没有哨兵、没有包装、没有临时脚本。因此
+python REPL / ssh / vim / 密码提示这些交互程序都能正常工作。
+
+采集期：
+  - waitMs（默认 1000ms，夹在 0..10000）是这次最多驻留多久
+  - 其中 150ms 没有新字节就认为这轮反馈结束了，立刻返回（不耗满 waitMs）
+  - 持续输出（tail -f）到点返回已产出的部分；密码提示这类无输出则立刻返回空
+  - 不返回「还在跑」，没反馈就是没反馈，要看进度用 ReadTerm
+
+退出码不返回：要拿到 $? 必须再往 stdin 多打一条命令，那就不止「人敲的字」了。
+需要就自己 send("echo $?")。shell 已退出时先重启再写，标签与历史都还在。
 */
-func sendLine(cmd, token string) (line string, cleanup func()) {
-	cleanup = func() {}
-	sentinel := fmt.Sprintf(`printf "\033]7777;%s;%%s\007" "$__ez"`, token)
-	if runtime.GOOS != "windows" {
-		/* 只改 shell 状态的单行命令留在交互 shell 里执行（cd/export 跨命令有效） */
-		if isStatefulCommand(cmd) {
-			return fmt.Sprintf("{ %s; }; __ez=$?; %s", strings.TrimSpace(cmd), sentinel), cleanup
-		}
-		if f, err := os.CreateTemp("", "ez-term-*.sh"); err == nil {
-			name := f.Name()
-			/* trap EXIT 里删自己：脚本提前 exit 也能清掉，且不用把路径再写一遍
-			   在发送行里（行越短，终端折行产生的回显残片越少） */
-			_, werr := f.WriteString("trap 'rm -f -- \"$0\"' EXIT\n" + cmd + "\n")
-			cerr := f.Close()
-			if werr == nil && cerr == nil {
-				q := shQuote(name)
-				/* "$SHELL" 跑脚本：与用户交互 shell 同款解释器（zsh 语法不失效），
-				   而 exit/exec 只结束这个子进程，不会带走终端 */
-				return fmt.Sprintf(`"$SHELL" %s; __ez=$?; %s`, q, sentinel),
-					func() { _ = os.Remove(name) }
-			}
-			_ = os.Remove(name)
-		}
+func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs int) (string, error) {
+	sess, err := s.Get(id)
+	if err != nil {
+		return "", err
 	}
-	/* 兜底：命令以 & 结尾时用空格代替分号，否则 `{ xxx &; }` 是语法错误。 */
-	sep := ";"
-	if strings.HasSuffix(strings.TrimSpace(cmd), "&") {
-		sep = ""
+	if waitMs < 0 {
+		waitMs = 0
 	}
-	return fmt.Sprintf("{ %s%s }; __ez=$?; %s", cmd, sep, sentinel), cleanup
+	if waitMs == 0 {
+		waitMs = termSendWaitMs
+	}
+	if waitMs > termSendWaitMax {
+		waitMs = termSendWaitMax
+	}
+
+	sess.mu.Lock()
+	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
+		sess.mu.Unlock()
+		return "", err
+	}
+	/* 同一终端同时只能有一条 send：两条输入会在同一个屏上交织，读出来分不清 */
+	if sess.sending {
+		sess.mu.Unlock()
+		return "", fmt.Errorf("终端 %s 上还有一条 send 在采集输出，等它返回再发下一条", id)
+	}
+	sess.sending = true
+	restarted := false
+	if sess.exited || sess.pty == nil {
+		sess.mu.Unlock()
+		if err := sess.restart(s); err != nil {
+			return "", err
+		}
+		restarted = true
+	} else {
+		sess.mu.Unlock()
+	}
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+
+	defer func() {
+		sess.mu.Lock()
+		sess.sending = false
+		sess.mu.Unlock()
+		s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	}()
+
+	/* 记录起点：这次 send 新增的日志行就从这个绝对行号开始 */
+	writeAt := time.Now()
+	sess.mu.Lock()
+	startLine := sess.log.lastNo() + 1
+	sess.lastOut = writeAt
+	sess.mu.Unlock()
+
+	// 写入：原样，只补回车
+	payload := decodeEscapes(cmd)
+	if !isRawControl(payload) {
+		payload += "\r"
+	}
+	sess.mu.Lock()
+	p := sess.pty
+	sess.mu.Unlock()
+	if p != nil {
+		_, _ = p.Write([]byte(payload))
+	}
+
+	quiet := waitQuiet(ctx, sess, writeAt, time.Duration(waitMs)*time.Millisecond)
+
+	/* 取这次新增的行（绝对行号区间，行号与窗口宽度无关） */
+	sess.mu.Lock()
+	endLine := sess.log.lastNo()
+	exited := sess.exited
+	taken := sess.takenOver
+	info := *sess.info()
+	total := sess.log.lastNo()
+	var lines []string
+	if endLine >= startLine {
+		lines, _, _ = sess.log.slice(startLine, endLine-startLine+1)
+	}
+	sess.mu.Unlock()
+
+	if taken && !quiet {
+		return "", errTakenOver(id)
+	}
+
+	text, shapeNote := shapeSendOutput(lines)
+	note := sendNote(quiet, restarted, exited)
+	if shapeNote != "" {
+		note = joinNote(note, shapeNote)
+	}
+	probs, warns := classify(lines, startLine)
+	if warns > 0 {
+		note = joinNote(note, fmt.Sprintf("另 %d 行 warning", warns))
+	}
+	return termResultPagedProblems(info, text, note, total, startLine, startLine+len(lines)-1, probs, warns), nil
+}
+
+/* restart 给已退出的会话重启 shell（保留标签与日志）。 */
+func (sess *TermSession) restart(svc *TerminalService) error {
+	sess.mu.Lock()
+	if !sess.exited {
+		sess.mu.Unlock() // 别人已经重启过了
+		return nil
+	}
+	sess.log.write([]byte("\n── shell 已重启 ──\n"))
+	sess.mu.Unlock()
+	return sess.spawn(svc, 120, 30)
 }
 
 /*
-isStatefulCommand 判断命令是否「只改变交互 shell 的状态」：单行，且首个词是
-cd/export/alias 这类内建。这类命令必须留在交互 shell 里，否则 cd 不跨命令。
-含 ; & | 或换行的一律不算（一条里有别的动作，交给子进程更安全）。
-*/
-func isStatefulCommand(cmd string) bool {
-	s := strings.TrimSpace(cmd)
-	if s == "" || strings.ContainsAny(s, "\n\r;&|") {
-		return false
-	}
-	/* VAR=value 形式的赋值（含 export 前缀） */
-	fields := strings.Fields(s)
-	if len(fields) == 0 {
-		return false
-	}
-	if i := strings.IndexByte(fields[0], '='); i > 0 && isIdent(fields[0][:i]) {
-		return true
-	}
-	if fields[0] == "export" && len(fields) > 1 {
-		if i := strings.IndexByte(fields[1], '='); i > 0 && isIdent(fields[1][:i]) {
-			return true
-		}
-		return false
-	}
-	switch fields[0] {
-	case "cd", "pushd", "popd", "unset", "alias", "unalias", "shopt", "set":
-		return true
-	}
-	return false
-}
+	waitQuiet 等到「安静」或 waitMs 到点；返回 true 表示真的安静下来了。
 
-func isIdent(s string) bool {
-	for i, r := range s {
-		switch {
-		case r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
-		case i > 0 && r >= '0' && r <= '9':
-		default:
+安静 = 距最后一次输出（还没输出过则距写入时刻）超过 150ms。这样：
+  - 命令秒回 → 输出完 150ms 就返回，不等满 waitMs
+  - tail -f 这种持续输出 → 到点返回已产出的部分（false）
+  - 没有任何反馈（python3 -q 启动、密码提示）→ 150ms 后返回空
+*/
+func waitQuiet(ctx context.Context, sess *TermSession, start time.Time, wait time.Duration) bool {
+	deadline := start.Add(wait)
+	for {
+		sess.mu.Lock()
+		last := sess.lastOut
+		ch := sess.condCh
+		taken, exited := sess.takenOver, sess.exited
+		sess.mu.Unlock()
+		if taken || exited {
 			return false
 		}
+		if last.Before(start) {
+			last = start
+		}
+		idle := time.Since(last)
+		if idle >= termSendQuiet {
+			return true
+		}
+		now := time.Now()
+		if !now.Before(deadline) {
+			return false
+		}
+		d := termSendQuiet - idle
+		if rem := deadline.Sub(now); rem < d {
+			d = rem
+		}
+		if d < time.Millisecond {
+			d = time.Millisecond
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-ch:
+		case <-time.After(d):
+		}
 	}
-	return s != ""
 }
 
-/* shQuote 用单引号包住路径（临时目录可能含空格）。 */
-func shQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+/* sendNote 拼一句简短注记：只在有值得说的状态时出现。 */
+func sendNote(quiet, restarted, exited bool) string {
+	var parts []string
+	if restarted {
+		parts = append(parts, "shell 之前已退出，已重启")
+	}
+	if exited {
+		parts = append(parts, "shell 已退出（标签保留，历史仍可读；下一次 send 会自动重启）")
+	} else if !quiet {
+		parts = append(parts, "仍在输出，可能未结束：用 action=read 看进度；要中止发 \\u0003")
+	}
+	return strings.Join(parts, "；")
+}
+
+func joinNote(a, b string) string {
+	if a == "" {
+		return b
+	}
+	if b == "" {
+		return a
+	}
+	return a + "；" + b
 }
 
 /*
-joinWrapped 把被终端宽度的硬折行拼回逻辑行。
+shapeSendOutput 给 send 的正文整行数：超过 260 行就只留头 40 + 尾 200。
 
-PTY 只有 cols 列：一条 3000 字符的 JSON 会被切成二十几行，行号与原文都对不上，
-problems 指的行号也跟着偏。判定很直接——显示宽度写满 cols 的行必然是被截断
-的，下一行就是它的续行。
-
-宽度按 East Asian Wide/Fullwidth 占 2 列估算（中文、全角标点）；不追求精确的
-字符宽度表，差一两列只影响极少数边界行是否拼回去。
-*/
-func joinWrapped(lines []string, cols int) []string {
-	if cols <= 0 || len(lines) < 2 {
-		return lines
-	}
-	out := make([]string, 0, len(lines))
-	var cur strings.Builder
-	for _, l := range lines {
-		cur.WriteString(l)
-		if dispWidth(l) < cols {
-			out = append(out, cur.String())
-			cur.Reset()
-		}
-		/* 写满一整屏宽：可能还有续行，先留着 */
-	}
-	if cur.Len() > 0 {
-		out = append(out, cur.String())
-	}
-	return out
-}
-
-/* dispWidth 估算一行的显示列数（CJK 宽字符按 2 列）。 */
-func dispWidth(s string) int {
-	w := 0
-	for _, r := range s {
-		switch {
-		case r == '\t':
-			w += 4
-		case isWideRune(r):
-			w += 2
-		default:
-			w++
-		}
-	}
-	return w
-}
-
-/* isWideRune 粗略判定东亚宽字符（覆盖常见区间，含 emoji）。 */
-func isWideRune(r rune) bool {
-	switch {
-	case r >= 0x1100 && r <= 0x115F, // Hangul Jamo
-		r >= 0x2E80 && r <= 0xA4CF, // CJK 部首、汉字、假名、注音
-		r >= 0xAC00 && r <= 0xD7A3, // Hangul 音节
-		r >= 0xF900 && r <= 0xFAFF, // CJK 兼容汉字
-		r >= 0xFE30 && r <= 0xFE6F, // CJK 兼容形式
-		r >= 0xFF00 && r <= 0xFF60, // 全角 ASCII
-		r >= 0xFFE0 && r <= 0xFFE6,
-		r >= 0x1F300 && r <= 0x1FAFF, // emoji
-		r >= 0x20000 && r <= 0x3FFFD: // CJK 扩展 B 及以后
-		return true
-	}
-	return false
-}
-
-/*
-shapeSendOutput 给 send 的输出整行数：超过 sendKeepMax 行时只留头尾。
-
-send 是一次性回传、不分页，几百行日志整段塞进上下文既占位又淹没要点；而
-错误通常收在末尾、上下文在开头。整形后在中间留一条省略标记，告诉模型
-用 read 分段、或在终端里 grep -n 关键词定位——比让模型先读完再发现没用更省。
-返回正文与一句写进 note 的说明。
+send 是一次性回传、不分页；几百行日志整段塞进上下文既占位又淹没要点。行号
+区间在中间标出来，指向用 read from= 精读（read 按绝对行号，不依赖这份截断）。
 */
 func shapeSendOutput(lines []string) (string, string) {
 	if len(lines) <= sendKeepMax {
@@ -196,8 +223,8 @@ func shapeSendOutput(lines []string) (string, string) {
 	omitted := len(lines) - sendKeepHead - sendKeepTail
 	out := make([]string, 0, sendKeepHead+sendKeepTail+1)
 	out = append(out, lines[:sendKeepHead]...)
-	out = append(out, fmt.Sprintf("…（中间 %d 行已省略；要定位关键行用 grep -n 关键词 或 action=read 分段看）", omitted))
+	out = append(out, fmt.Sprintf("…（中间 %d 行已省略；用 action=read from=<行号> 精读）", omitted))
 	out = append(out, lines[len(lines)-sendKeepTail:]...)
 	return strings.Join(out, "\n"),
-		fmt.Sprintf("输出共 %d 行，已保留头 %d + 尾 %d 行", len(lines), sendKeepHead, sendKeepTail)
+		fmt.Sprintf("共 %d 行，只回了头 %d + 尾 %d", len(lines), sendKeepHead, sendKeepTail)
 }
