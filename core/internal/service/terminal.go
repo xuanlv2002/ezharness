@@ -169,7 +169,6 @@ type TermSession struct {
 	exited       bool
 	jobs         map[string]*termJob // run 动作的异步任务(id → 状态)
 	jobSeq       int
-	aiBusy       bool // 本次调用正在执行（瞬时）
 	takenOver    bool // 用户已接管
 	needListSync bool // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
 	/* owner 是占用者的**会话 ID**（唯一，互斥与释放的键）；ownerName 是它的
@@ -460,8 +459,10 @@ func (j *termJob) stateWithProblems(output string, total, from, to int, problems
 
 func (sess *TermSession) info() *TermInfo {
 	return &TermInfo{ID: sess.ID, Name: sess.Name, Desc: sess.Desc, Origin: sess.Origin,
-		/* 持有 ≠ 正在执行：一次调用结束锁仍在（保持到轮结束），与浏览器 holder 一致 */
-		Exited: sess.exited, AIbusy: !sess.takenOver && (sess.owner != "" || sess.runningJobs()),
+		/* 持有 = 某个会话这一轮锁着（owner 非空）。后台 run 任务还在跑**不算**锁：
+		   用户释放后就应该真的能操作，不能因为一条 sleep 没跑完又把状态翻回
+		   「AI 操作中」（曾让释放按钮看起来无效）。 */
+		Exited: sess.exited, AIbusy: !sess.takenOver && sess.owner != "",
 		TakenOver: sess.takenOver, Owner: sess.ownerName}
 }
 
@@ -485,17 +486,7 @@ func (sess *TermSession) claim(owner, name string) error {
 	}
 	sess.owner = owner
 	sess.ownerName = name
-	sess.aiBusy = true
 	return nil
-}
-
-/*
-release 在一次 AI 操作结束时清掉「正在执行」标记；持有（owner）不动，
-
-	等轮结束或用户接管。
-*/
-func (sess *TermSession) release() {
-	sess.aiBusy = false
 }
 
 /*
@@ -551,7 +542,6 @@ func (sess *TermSession) waitPump(s *TerminalService) {
 	}
 	close(sess.condCh)
 	sess.condCh = make(chan struct{})
-	sess.aiBusy = false
 	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
@@ -581,16 +571,6 @@ func (s *TerminalService) Get(id string) (*TermSession, error) {
 		return nil, fmt.Errorf("终端 %q 不存在(可用 term_tab 查看)", id)
 	}
 	return sess, nil
-}
-
-/* runningJobs 是否还有没跑完的 run 任务（调用方需持有 sess.mu）。 */
-func (sess *TermSession) runningJobs() bool {
-	for _, j := range sess.jobs {
-		if !j.done {
-			return true
-		}
-	}
-	return false
 }
 
 /* firstRunningJob 返回任一在途任务的 id（无则空串；调用方需持有 sess.mu）。 */
@@ -626,7 +606,6 @@ func (s *TerminalService) TakeOverTerm(id string) error {
 	}
 	sess.mu.Lock()
 	sess.takenOver = true
-	sess.aiBusy = false
 	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
@@ -668,7 +647,6 @@ func (s *TerminalService) ReleaseOwner(ctx context.Context, owner string) {
 		sess.mu.Lock()
 		if !sess.takenOver && sess.owner == owner {
 			sess.owner, sess.ownerName = "", ""
-			sess.aiBusy = false
 			changed = true
 		}
 		sess.mu.Unlock()
@@ -854,7 +832,6 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	text := changedSince(before, sess.screen.visible())
 	idle := sess.screen.looksIdle()
 	taken := sess.takenOver
-	sess.release()
 	info := *sess.info()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
@@ -1092,6 +1069,10 @@ func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, w
 		ch := sess.condCh
 		sess.mu.Unlock()
 		deadline := time.Now().Add(wait)
+		/* ctx 取消（用户点停止）要立刻放弃等待：任务照旧在终端里跑，
+		   结果下次 result 再来取 */
+		canceled := false
+	wait:
 		for {
 			sess.mu.Lock()
 			done := j.done
@@ -1102,10 +1083,14 @@ func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, w
 			}
 			select {
 			case <-ctx.Done():
-				wait = 0
+				canceled = true
+				break wait
 			case <-ch:
 			case <-time.After(termPollStep):
 			}
+		}
+		if canceled {
+			wait = 0
 		}
 	} else {
 		sess.mu.Unlock()
@@ -1230,8 +1215,10 @@ func (s *TerminalService) remove(sess *TermSession) {
 	UserInput 是用户手敲输入(WS 路径,按 id 精确查找)。
 
 AI 持有期间拒绝：终端锁与浏览器页面同款——AI 操作时用户只能点「接管」拿回
-控制权，不能人机同时写同一个 PTY。轮结束会释放 AI 的持有，但它发起的 run
-还在跑时仍然锁：往在途命令的输入流里插字符只会让输出糊成一团。
+控制权，不能人机同时写同一个 PTY。
+
+锁只看「是否有会话持有」，与后台 run 任务无关：用户接管/轮结束后就真能敲，
+不会因为一条长命令还在跑又被判成「AI 操作中」。
 
 无主时用户直接写，不转成用户持有（谁碰一下就锁住会让 AI 频繁吃拒绝）。
 */
@@ -1241,7 +1228,7 @@ func (s *TerminalService) UserInput(id string, b []byte) error {
 		return fmt.Errorf("终端 %q 不存在", id)
 	}
 	sess.mu.Lock()
-	locked := !sess.takenOver && (sess.owner != "" || sess.runningJobs())
+	locked := !sess.takenOver && sess.owner != ""
 	sess.mu.Unlock()
 	if locked {
 		return fmt.Errorf("AI 正在操作终端 %q：输入已锁定，点「接管」后再操作", id)

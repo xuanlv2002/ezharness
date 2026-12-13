@@ -392,10 +392,10 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 		t.Fatalf("release: %v", err)
 	}
 	if list := s.List(); list[0].TakenOver || list[0].AIbusy {
-		t.Fatalf("交还后应回到无主: %+v", list)
+		t.Fatalf("释放后应回到无主: %+v", list)
 	}
 	if _, err := s.SendTerm(ctxA, info.ID, "echo again"); err != nil {
-		t.Fatalf("交还后应可被 AI 重新锁定: %v", err)
+		t.Fatalf("释放后应可被 AI 重新锁定: %v", err)
 	}
 
 	/* 轮结束：会话 A 的占用释放，谁的输入都放行 */
@@ -405,6 +405,51 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	}
 	if err := s.UserInput(info.ID, []byte("echo free\r")); err != nil {
 		t.Fatalf("轮结束后用户输入应可用: %v", err)
+	}
+}
+
+/*
+后台 run 任务在跑不算持有：轮结束（含用户点停止）后终端应真的可以操作。
+曾把 runningJobs 算进锁，导致后台 long-running 命令没跑完时状态一直是
+「AI 操作中」——用户接管再释放看似无效。
+*/
+func TestTermRunningJobNotLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+	info, err := s.Create("t-bg", "", "AI", 120, 30)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
+
+	if _, err := s.RunTerm(ctxA, info.ID, "sleep 5"); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if list := s.List(); !list[0].AIbusy {
+		t.Fatalf("轮内应算持有: %+v", list)
+	}
+
+	/* 轮结束（用户停轮/轮正常收尾）：后台命令还在跑，但锁必须释放 */
+	s.ReleaseOwner(context.Background(), "sess-A")
+	if list := s.List(); list[0].AIbusy || list[0].Owner != "" {
+		t.Fatalf("后台任务在跑不算持有: %+v", list)
+	}
+	if err := s.UserInput(info.ID, []byte("echo ok\r")); err != nil {
+		t.Fatalf("释放后用户输入应可用: %v", err)
+	}
+
+	/* 接管后再释放：也不能因为后台任务在跑翻回 AI 操作中 */
+	if err := s.TakeOverTerm(info.ID); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	if err := s.ReleaseTerm(info.ID); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if list := s.List(); list[0].AIbusy || list[0].TakenOver {
+		t.Fatalf("释放后应是无主: %+v", list)
 	}
 }
 
