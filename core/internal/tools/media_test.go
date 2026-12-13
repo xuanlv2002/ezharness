@@ -77,13 +77,11 @@ func (f fakeMediaDone) WaitJob(string, time.Duration) (*domain.MediaJob, bool) {
 }
 
 /*
-完成的产物必须同时给两样东西：
- 1. image_loaded 标记（仅图片）：对话里的缩略图行与"图进模型上下文"都靠它
-    （filetools.OnLoop 把标记转成带图的 user 消息）。
- 2. 现成的交付入口（全部产物）：路径已按 file:// 的 URL 规则编码。实测不给
-    入口时，模型会按归档习惯脑补一个不存在的 tasks/… 路径，卡片点开 404。
+完成的产物给路径与现成的交付入口——**不自动把图塞进上下文**：要不要看图由
+模型自己决定（需要确认效果时自己 read_file）。实测不给入口时，模型会按归档
+习惯脑补一个不存在的 tasks/… 路径，卡片点开 404。
 */
-func TestMediaDoneResultCarriesImage(t *testing.T) {
+func TestMediaDoneResultGivesEntry(t *testing.T) {
 	img := "/Users/me/Library/Application Support/ez/data/media/我的 图.png"
 	mp3 := "/data/media/gen-2-tts.mp3"
 	m := fakeMediaDone{job: &domain.MediaJob{
@@ -98,15 +96,9 @@ func TestMediaDoneResultCarriesImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	/* 图片：image_loaded 标记的路径是原始文件系统路径（不编码，读盘用） */
-	if !strings.Contains(out, `<image_loaded path="`+img+`"`) {
-		t.Fatalf("图片产物缺 image_loaded 标记: %q", out)
-	}
-	if strings.Count(out, "<image_loaded") != 1 {
-		t.Fatalf("只有图片产物带标记（音频不带）: %q", out)
-	}
-	if !regexp.MustCompile(`<image_loaded path="[^"]*"(?: note="[^"]*")?\s*/>`).MatchString(out) {
-		t.Fatalf("image_loaded 标记格式不被 OnLoop 解析: %q", out)
+	/* 不带 image_loaded：media 不替模型决定要不要看图 */
+	if strings.Contains(out, "<image_loaded") {
+		t.Fatalf("media 不应自动把图塞进上下文: %q", out)
 	}
 	/* 每个产物都有交付入口；入口里的路径是 URL 编码的（空格→%20，中文→%XX） */
 	if got := strings.Count(out, "<$supper_url>file://"); got != 2 {
@@ -130,6 +122,9 @@ func TestMediaDoneResultCarriesImage(t *testing.T) {
 	}
 	if !strings.Contains(out, "原样照抄") {
 		t.Fatalf("应明确要求模型照抄入口: %q", out)
+	}
+	if !strings.Contains(out, "read_file") {
+		t.Fatalf("应提示模型可自行 read_file 看图: %q", out)
 	}
 }
 

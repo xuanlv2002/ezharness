@@ -197,8 +197,10 @@ jobResult 统一的结果文案：完成给产物路径与交付入口，未完�
 每个产物给一行现成的交付入口——路径已按 file:// 的 URL 规则编码好，模型在
 回复里原样照抄即可。不给现成入口时模型会按归档习惯自己脑补一个「应该放在
 哪」的路径（实测：写成不存在的 tasks/… 路径，卡片点开 404）。
-图片产物另带 image_loaded 标记：filetools 的 OnLoop 把它转成带图的 user 消息
-——对话里出缩略图行、图进模型上下文都靠它。
+
+只给路径与入口，不自动把图塞进上下文：要不要看这张图由模型自己决定
+（需要确认效果时它自己 read_file，那才是带 image_loaded 的路径），每次生成
+都强塞一张图只会白占上下文。
 */
 func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 	switch {
@@ -215,11 +217,6 @@ func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 		fmt.Fprintf(&b, "%s已生成 %d 个产物：\n", kindLabel, len(j.Files))
 		for _, f := range j.Files {
 			fmt.Fprintf(&b, "- %s（%s KB）\n", f.Path, sizeKB(f.Size))
-			if strings.HasPrefix(f.Mime, "image/") {
-				/* 生成结果要不要给模型看图由主模型视觉能力决定；无视觉时标记
-				   会被 imageHandler 拒载，这里照给，拒载方负责出引导文案 */
-				fmt.Fprintf(&b, "<image_loaded path=%q note=\"刚生成的图片：确认是否符合用户要求\"/>\n", f.Path)
-			}
 			fmt.Fprintf(&b, "交付入口（回复里原样照抄，不要改写路径）：<$supper_url>file://%s</$supper_url>\n",
 				fileURLPath(f.Path))
 		}
@@ -227,6 +224,9 @@ func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 			b.WriteString(j.Err + "\n")
 		}
 		fmt.Fprintf(&b, "（今日配额已用 %d/%d）", j.Quota.Used, j.Quota.Limit)
+		if j.Kind == "image" {
+			b.WriteString("\n需要确认生成效果时，自己对上面的图片路径调 read_file 看图。")
+		}
 		return b.String()
 	default: // 未完成（超时返回时）
 		return fmt.Sprintf("%s任务已提交，仍在生成中（id: %s）。%s不要空转轮询：先做别的或告知用户，隔开时间后再用 media {\"action\":\"status\",\"id\": %q} 查询；完成会拿到产物落盘路径。",
