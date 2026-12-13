@@ -60,7 +60,7 @@
 
   function closeOne(e: Event, s: TermInfo) {
     e.stopPropagation()
-    if (isAppTerm(s) && !s.exited) {
+    if (isAppTerm(s)) {
       stopTarget = s
       return
     }
@@ -224,8 +224,8 @@
     }
     if (!current || !seen.has(current)) {
       /* 切换到新增终端(AI 刚建的)或保底第一个 */
-      const fresh = ss.find((s) => !prevIds.includes(s.id) && !s.exited)
-      current = (fresh ?? ss.find((s) => !s.exited) ?? ss[0]).id
+      const fresh = ss.find((s) => !prevIds.includes(s.id))
+      current = (fresh ?? ss[0]).id
     }
   }
 
@@ -379,7 +379,7 @@
         onclick={() => switchTo(s.id)}
         title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
       >
-        <span class="dot" class:exited={s.exited}></span>
+        <span class="dot"></span>
         <span class="tid">{s.id}</span>
         <span class="name">{s.name}</span>
         {#if s.takenOver}
@@ -398,7 +398,7 @@
       <span class="grouplab" title="快应用的后端服务终端（agent 启动应用时拉起；应用卸载时自动收掉）">快应用后端</span>
       {#each appTerms as s (s.id)}
         <button class="strip-item app" class:active={current === s.id} onclick={() => switchTo(s.id)} title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}">
-          <span class="dot" class:exited={s.exited}></span>
+          <span class="dot"></span>
           <span class="tid">{s.id}</span>
           <AppLogo
             size={13}
@@ -554,9 +554,6 @@
     border-radius: 50%;
     background: #2ecc71;
     flex: none;
-  }
-  .dot.exited {
-    background: #e74c3c;
   }
   .x {
     display: grid;

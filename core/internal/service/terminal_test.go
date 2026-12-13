@@ -519,3 +519,41 @@ func TestSendKeepsSessionState(t *testing.T) {
 		t.Fatalf("^C 之后哨兵包装不得出现在终端上: %q", tail)
 	}
 }
+
+/*
+shell 退出后终端会话直接收掉：留一个发不了命令的标签只会让人以为它还能用。
+正在等的 send 仍能拿到「shell 已退出」（不是「终端不存在」）。
+*/
+func TestShellExitClosesTerminal(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+	info, err := s.Create("t-exit2", "", "AI", 120, 30)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+
+	/* 命令里带 exit：shell 真的退出（共享终端就是真终端） */
+	_, err = s.SendTerm(context.Background(), info.ID, "exit 0")
+	if err == nil || !strings.Contains(err.Error(), "shell 已退出") {
+		t.Fatalf("send 应报 shell 已退出，得到 %v", err)
+	}
+
+	/* 会话从清单消失 */
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if len(s.List()) == 0 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if got := s.List(); len(got) != 0 {
+		t.Fatalf("shell 退出后终端应被收掉，清单仍有 %+v", got)
+	}
+	if _, err := s.Get(info.ID); err == nil {
+		t.Fatal("已收掉的终端再取应报不存在")
+	}
+}

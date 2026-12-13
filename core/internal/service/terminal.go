@@ -37,7 +37,6 @@ type TermInfo struct {
 	Name   string `json:"name"`
 	Desc   string `json:"desc,omitempty"` // 用途描述(创建时给出,看板提示展示)
 	Origin string `json:"origin"`         // 创建来源:"AI" / "用户" / "快应用·<应用名>"
-	Exited bool   `json:"exited"`         // shell 已退出(连接保留可看残留输出)
 	/* AI 占用与用户接管（与浏览器标签同款语义）：AI 调用即占用，占用保持到
 	   本轮 loop 结束或用户接管；用户接管后 AI 的写操作一律被拒，直到用户点「释放」。 */
 	AIbusy    bool   `json:"aiBusy"`          // AI 持有：某会话锁定中（看板标签显示「AI 操作中」）
@@ -344,7 +343,7 @@ func (sess *TermSession) info() *TermInfo {
 		/* 持有 = 某个会话这一轮锁着（owner 非空）。后台 run 任务还在跑**不算**锁：
 		   用户释放后就应该真的能操作，不能因为一条 sleep 没跑完又把状态翻回
 		   「AI 操作中」（曾让释放按钮看起来无效）。 */
-		Exited: sess.exited, AIbusy: !sess.takenOver && sess.owner != "",
+		AIbusy:    !sess.takenOver && sess.owner != "",
 		TakenOver: sess.takenOver, Owner: sess.ownerName}
 }
 
@@ -410,10 +409,12 @@ func (sess *TermSession) readPump(s *TerminalService) {
 }
 
 /*
-	waitPump 等 shell 退出:标记 exited，把在途任务判失败，并广播清单。
+waitPump 等 shell 退出，然后关掉整个终端会话。
 
-没有这段兜底的话，shell 一崩（被 kill、PTY 断开）完成哨兵永远不会来，
-正在等的 send 要白等到 10 秒上限。
+shell 没了这个终端就用不了（还能看残留输出，但发不了任何命令），
+留着一个红点标签只会让人以为它还能用。保持「shell 活着 = 终端存在」这一条。
+
+先标记 exited 再取消：正在等的 send 能拿到「shell 已退出」而不是「终端不存在」。
 */
 func (sess *TermSession) waitPump(s *TerminalService) {
 	_ = sess.cmd.Wait()
@@ -424,7 +425,7 @@ func (sess *TermSession) waitPump(s *TerminalService) {
 	sess.condCh = make(chan struct{})
 	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
-	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	s.remove(sess)
 }
 
 func (s *TerminalService) get(id string) (*TermSession, bool) {
@@ -832,7 +833,7 @@ func termResultPagedProblems(info TermInfo, text, note string, total, from, to i
 		text = "(无输出)"
 	}
 	res := termResult{ID: info.ID, Name: info.Name, Desc: info.Desc,
-		Exited: info.Exited, Output: text, Note: note, ExitCode: exitCode}
+		Output: text, Note: note, ExitCode: exitCode}
 	if total > 0 && from > 0 && to >= from {
 		res.TotalLines = total
 		res.Range = fmt.Sprintf("%d-%d/%d", from, to, total)

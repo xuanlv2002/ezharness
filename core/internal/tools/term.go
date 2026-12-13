@@ -23,7 +23,7 @@ import (
 /*
 	TermIO 是共享终端服务的能力面(service.TerminalService 实现)。
 
-ctx 透传本轮上下文。返回统一为 termResult JSON:id/name/desc/exited/output/note(清单另见 ListTermsJSON)。
+ctx 透传本轮上下文。返回统一为 termResult JSON:id/name/desc/output/note(清单另见 ListTermsJSON)。
 */
 type TermIO interface {
 	/* NewTerm 新建终端(name 简短标识,desc 用途描述),返回终端状态 JSON */
@@ -35,7 +35,7 @@ type TermIO interface {
 	ReadTerm(ctx context.Context, id string, lines, offset, from int) (string, error)
 	/* CloseTerm 关闭终端,返回 {"id":..,"closed":true} */
 	CloseTerm(id string) (string, error)
-	/* ListTermsJSON 终端清单(JSON 数组,条目含 id/name/desc/origin/exited) */
+	/* ListTermsJSON 终端清单(JSON 数组,条目含 id/name/desc/origin) */
 	ListTermsJSON() string
 }
 
@@ -73,7 +73,7 @@ func SharedTerm(t TermIO) []types.Tool {
 		types.NewTool("term_tab",
 			"共享终端的标签管理(全局共享,用户在看板里实时看到并可直接接管)。"+
 				"new=新建终端(name 简短标识,desc 用途描述)并返回 id;list=列出全部终端(含用户手开的);close=关闭终端(tabId,结束 shell 进程树)。"+
-				"返回 id/name/desc/origin/exited(list 为数组;close 为 {id,closed})。",
+				"返回 id/name/desc/origin(list 为数组;close 为 {id,closed})。",
 			func(ctx context.Context, in *tabArgs) (string, error) {
 				switch in.Action {
 				case "new":

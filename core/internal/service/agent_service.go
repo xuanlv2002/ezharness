@@ -256,9 +256,6 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		}
 		var out []string
 		for _, t := range a.Term.List() {
-			if t.Exited {
-				continue
-			}
 			label := t.Name
 			if d := briefSeg(t.Desc, 60); d != "" {
 				label += "（" + d + "）"

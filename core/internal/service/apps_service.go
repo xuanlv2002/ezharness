@@ -295,10 +295,10 @@ func (s *AppsService) Launch(ctx context.Context, name string) (AppView, error) 
 /* AppOrigin 是快应用后端终端的来源标记（会话身份与侧边栏显示名共用它）。 */
 func AppOrigin(name string) string { return "快应用·" + name }
 
-/* liveTerm 在会话清单里找该来源且未退出的终端 id（没有则空串）。 */
+/* liveTerm 在会话清单里找该来源的终端 id（没有则空串；退出的终端已自行收掉）。 */
 func liveTerm(list []TermInfo, origin string) string {
 	for _, t := range list {
-		if t.Origin == origin && !t.Exited {
+		if t.Origin == origin {
 			return t.ID
 		}
 	}
