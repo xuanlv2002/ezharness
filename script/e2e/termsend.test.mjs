@@ -2,8 +2,8 @@
  * termsend.test.mjs —— 共享终端 send 的端到端（假模型驱动真实 agent 轮）
  *
  * 验证：
- *   1. 一轮里 send 一条短命令，一次拿到输出与退出码
- *   2. 输出不含包装（__ez）与哨兵（7777）
+ *   1. 一轮里 send 一条短命令，一次拿到命令输出（send 就是打字）
+ *   2. 输出里有命令回显与结果，且不含任何包装痕迹（旧实现会注入哨兵）
  *   3. 轮结束后该会话锁定的终端被释放
  */
 import fs from 'node:fs/promises'
@@ -25,7 +25,7 @@ ok(!!termId, `终端已创建 ${termId}`)
 await fs.writeFile(
   '/Users/xuanlv/codeProject/ezharness/script/e2e/scripts/term-run.json',
   JSON.stringify({
-    calls: [{ name: 'term_action', args: { action: 'send', tabId: termId, command: 'echo E2E_SEND_DONE; sh -c "exit 3"' } }],
+    calls: [{ name: 'term_action', args: { action: 'send', tabId: termId, command: 'echo E2E_SEND_DONE' } }],
     final: '自测：send 完成',
   }),
 )
@@ -48,9 +48,9 @@ const spans = (trace.body?.spans || trace.body || []).filter((s) => s.kind === '
 const sendSpan = spans.find((s) => /term_action/.test(s.name))
 ok(!!sendSpan, '调用链里有 term_action')
 const out = sendSpan?.attrs?.content || ''
-ok(/"exitCode":3/.test(out), `拿到退出码 3（${out.slice(0, 120)}）`)
-ok(/E2E_SEND_DONE/.test(out), '输出包含命令结果')
-ok(!/7777|__ez|printf/.test(out), '输出不含包装与哨兵')
+ok(/E2E_SEND_DONE/.test(out), `输出包含命令结果（${out.slice(0, 120)}）`)
+ok(!/7777|__ez|printf|\$SHELL/.test(out), '输出不含包装与哨兵')
+ok(!/"exitCode"/.test(out), '不再返回退出码（要看就 send "echo $?"）')
 
 /* 轮结束后终端已释放 */
 const list = await api('GET', '/api/terminal/list')
