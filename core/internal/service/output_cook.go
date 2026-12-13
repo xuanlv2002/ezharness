@@ -55,15 +55,27 @@ send 的输出天然包含命令自己那几行回显：多行命令、heredoc�
 func classifySkipping(lines []string, start int, echoLines []string) (problems []problemHit, warns int) {
 	idx := 0
 	for i, l := range lines {
-		/* 命令回显在输出最前面，逐行对上就跳过。
-		   用**包含**而不是相等：首行回显带提示符（`user@host dir % python3 ...`），
-		   续行带 zsh 的 PS2 前缀（`heredoc>` / `dquote>`），整行相等永远对不上，
-		   idx 卡在 0 后面全部失效（实测注释里的 error 仍被误报）。
-		   对不上就停：真输出里恰好包含命令文本的概率极低，而漏剥的代价只是多
-		   一条问题行，比把真输出剥掉安全。 */
-		if idx < len(echoLines) && containsFold(l, echoLines[idx]) {
-			idx++
-			continue
+		/* 命令回显在输出最前面，对上就跳过。
+		   逐行**顺序**匹配太脆：zsh 的 PS2 提示符形态随选项变（heredoc>、
+		   cmdand>、quote>…），首行还带主提示符，中间任何一行对不上，后面的
+		   回显就全漏判（实测第 72 行的 heredoc> 注释就是这么漏的）。
+		   改成「在剩余回显行里找包含」——顺序仍然大体推进，但允许跳过对不上
+		   的行，不会因为一处异常全盘失效。 */
+		if idx < len(echoLines) {
+			lhs := squash(stripContinuation(strings.TrimSpace(l)))
+			if lhs != "" {
+				matched := -1
+				for j := idx; j < len(echoLines) && j < idx+3; j++ {
+					if strings.Contains(lhs, squash(echoLines[j])) {
+						matched = j
+						break
+					}
+				}
+				if matched >= 0 {
+					idx = matched + 1
+					continue
+				}
+			}
 		}
 		t := strings.ToLower(l)
 		if strings.TrimSpace(t) == "" {

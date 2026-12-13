@@ -821,9 +821,25 @@ async function cdpShot(wc) {
     /* 按**可滚动距离**分段，不按页高：页高 763 / 视口 688 算出 2 段，但第二段
        只能滚 75px，两张图几乎一样（实测）。最后一段对齐页底，不重叠、不遗漏。 */
     const scrollable = Math.max(0, total - segH)
-    const steps = scrollable > 0 ? Math.ceil(scrollable / segH) + 1 : 1
-    const segs = Math.max(1, steps)
-    const n = Math.min(segs, SHOT_TILES)
+    /* 分段点：从 0 按视口高步进；步进够不到底时，**用贴底那一段替换最后一个
+       步进点**（不是追加）。否则页高 1817 / 视口 709 会得到 0/709/1108 三段，
+       第二、三段重叠 310px（实测 SEC-3 在两段里各出现一次）。
+       正确结果：可滚 1108 → 步进 0、709（覆盖到 1418 已超底部）→ 709 换成 1108
+       → 最终 0/1108 两段，恰好首尾相接。 */
+    /* 段起点**均匀分布**在 [0, scrollable] 上：段与段之间按等距推进，重叠 =
+       视口高 − 间距，间距越接近视口高重叠越小。这样不会出现「步进 + 贴底」
+       并存导致末两段大面积重叠（实测 1817/709 曾重叠 310px）。
+       页底由最后一段（起点 = scrollable）保证覆盖到。 */
+    let raw = Math.ceil(scrollable / segH) + 1
+    /* 页高只比视口高一点点（如 763 vs 688）：可滚只有 75px，截两段等于同一屏
+       戊两遍。这种就只截一段（顶部），漏掉的 75px 在 note 里说。 */
+    if (scrollable < segH * 0.5) raw = 1
+    const n = Math.max(1, Math.min(raw, SHOT_TILES))
+    const offsets = []
+    for (let i = 0; i < n; i++) {
+      offsets.push(n === 1 ? 0 : Math.round((scrollable * i) / (n - 1)))
+    }
+    const segs = n
     const pos = await scrollPos(cdp)
     /* 分段期间把固定/粘性元素（吸顶导航、登录浮层）隐藏掉：它们在每一屏都会
        重复出现，拼起来就是同一条导航重复 N 次（实测 B11 的噪音来源）。
@@ -833,8 +849,7 @@ async function cdpShot(wc) {
     const images = []
     try {
       for (let i = 0; i < n; i++) {
-        /* 顶部对齐；最后一段改为贴底（滚到 scrollable），避免末段与上一段重叠 */
-        const y = i === n - 1 && n > 1 ? scrollable : i * segH
+        const y = offsets[i]
         await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${y})` })
         await delay(120) // 等这一屏落帧再抓
         images.push(await shotCapture(cdp, { format: 'png' }))
@@ -851,6 +866,8 @@ async function cdpShot(wc) {
     }
     const notes = []
     if (segs > n) notes.push(`页面共 ${segs} 段，已截前 ${n} 段；其余滚动后逐屏看或 viewport 截图`)
+    /* 只截一段但页面比视口高：说清漏了多少，别让人以为整页都在 */
+    if (n === 1 && total > segH) notes.push(`页面高 ${total}、视口 ${segH}：只截了顶部这一屏，底部 ${total - segH}px 需要滚动后再截`)
     /* 横向溢出：宽度方向也切几刀，每列各自截一遍（否则右半边内容永远看不到） */
     const pageW = Math.ceil(cs.width || 0)
     if (pageW > vw + 1) {
