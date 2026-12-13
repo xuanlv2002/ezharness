@@ -76,6 +76,7 @@
   /* 当前终端持有人：AI 持有（输入锁死）或用户接管（AI 被拒） */
   const curInfo = $derived(sessions.find((s) => s.id === current))
   const curLocked = $derived(!!curInfo && !curInfo.takenOver && !!curInfo.aiBusy)
+  const curTakenOver = $derived(!!curInfo?.takenOver)
 
   /* AI 持有期间屏蔽键入（xterm 原生 disableStdin，连本地回显都没有）：
      与浏览器页面同款——用户只能点「接管」拿回控制权，不能人机同时写同一个 PTY */
@@ -382,9 +383,9 @@
         <span class="tid">{s.id}</span>
         <span class="name">{s.name}</span>
         {#if s.takenOver}
-          <span class="own" role="button" tabindex="0" title="交还 AI：允许 AI 继续操作这个终端" onclick={(e) => { e.stopPropagation(); void termManager.release(s.id) }}>交还 AI</span>
+          <span class="hold">人工接管中</span>
         {:else if s.aiBusy}
-          <span class="own take" role="button" tabindex="0" title="接管：立即收回控制权，AI 对这个终端的操作会被拒绝" onclick={(e) => { e.stopPropagation(); void termManager.takeOver(s.id) }}>AI 操作中 · 接管</span>
+          <span class="hold ai">AI 操作中</span>
         {/if}
         <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -407,9 +408,9 @@
           />
           <span class="name">{appNameOf(s)}</span>
           {#if s.takenOver}
-            <span class="own" role="button" tabindex="0" title="交还 AI" onclick={(e) => { e.stopPropagation(); void termManager.release(s.id) }}>交还 AI</span>
+            <span class="hold">人工接管中</span>
           {:else if s.aiBusy}
-            <span class="own take" role="button" tabindex="0" title="接管：收回控制权" onclick={(e) => { e.stopPropagation(); void termManager.takeOver(s.id) }}>AI 操作中 · 接管</span>
+            <span class="hold ai">AI 操作中</span>
           {/if}
           <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭（先确认再停止后端）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -428,6 +429,11 @@
       <div class="lockbar">
         <span>AI 操作中 · 输入已锁定</span>
         <button onclick={() => void termManager.takeOver(current)}>接管</button>
+      </div>
+    {:else if curTakenOver}
+      <div class="lockbar">
+        <span>人工接管中</span>
+        <button onclick={() => void termManager.release(current)}>释放</button>
       </div>
     {/if}
     {#each sessions as s (s.id)}
@@ -509,14 +515,14 @@
     font-size: var(--font-size-small);
     color: var(--faint);
   }
-  /* AI 占用/用户接管的状态钮：占用时高亮可点接管，接管后转为「交还」 */
+  /* AI 占用/用户接管：标签条只标状态（不可点），接管/释放统一在内容区的浮条上 */
   .strip-item.aiowner {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
   }
   .strip-item.taken {
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  .own {
+  .hold {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -524,17 +530,14 @@
     border-radius: 999px;
     font-size: 10px;
     line-height: 1.5;
-    cursor: pointer;
     background: var(--bg-soft);
     color: var(--fg);
+    pointer-events: none;
   }
-  .own.take {
+  .hold.ai {
     background: color-mix(in srgb, var(--accent) 16%, var(--bg));
     color: var(--accent);
     font-weight: 600;
-  }
-  .own:hover {
-    filter: brightness(1.08);
   }
   .strip-item.active .tid {
     color: var(--accent);

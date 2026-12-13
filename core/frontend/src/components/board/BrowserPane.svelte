@@ -148,9 +148,9 @@
           <span class="name">{t.title || t.name}</span>
           {#if t.ai}<span class="ai">AI</span>{/if}
           {#if t.holder?.kind === 'user'}
-            <span class="ownbtn" role="button" tabindex="0" title="交还 AI：允许 AI 继续操作这个页面" onclick={(e) => { e.stopPropagation(); ezBrowser()?.releaseTab?.(t.id) }}>交还 AI</span>
+            <span class="hold">人工接管中</span>
           {:else if t.holder?.kind === 'ai'}
-            <span class="ownbtn take" role="button" tabindex="0" title="接管：立即收回控制权，AI 对这个页面的操作会被拒绝" onclick={(e) => { e.stopPropagation(); ezBrowser()?.takeOver?.(t.id) }}>AI 操作中 · 接管</span>
+            <span class="hold ai">AI 操作中</span>
           {/if}
           <span class="x" onclick={(e) => { e.stopPropagation(); ezBrowser().close(t.id) }} role="button" tabindex="-1" title="关闭">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -373,24 +373,21 @@
   .address input::placeholder {
     color: var(--faint);
   }
-  /* 页面持有者的状态钮：AI 占用时可点接管，接管后转为「交还 AI」 */
-  .ownbtn {
+  /* 持有状态标签：只标状态不可点，接管/释放在页面内的浮条上 */
+  .hold {
     flex: none;
     padding: 1px 6px;
     border-radius: 999px;
     font-size: 10px;
     line-height: 1.5;
-    cursor: pointer;
     background: var(--bg-soft);
     color: var(--fg);
+    pointer-events: none;
   }
-  .ownbtn.take {
+  .hold.ai {
     background: color-mix(in srgb, var(--accent) 16%, var(--bg));
     color: var(--accent);
     font-weight: 600;
-  }
-  .ownbtn:hover {
-    filter: brightness(1.08);
   }
   .address input:disabled {
     color: var(--faint);
