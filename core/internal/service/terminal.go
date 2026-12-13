@@ -191,6 +191,37 @@ func NewTerminalService(workDir string) *TerminalService {
 	}
 }
 
+/*
+ensureUTF8Locale 保证子 shell 跑在 UTF-8 locale 下。
+
+桌面应用（从 Finder/Startup 启动）通常不带 LANG，继承到的环境里没有任何
+UTF-8 设置。这时 zsh 把非 ASCII 字节当“不可打印字符”，回显中文会变成
+<00ad><0096> 这种转义，用户看到的就是“乱码”。已有 UTF-8 设置就原样保留
+（不覆盖用户自己的 locale），只补缺的。
+*/
+func ensureUTF8Locale(env []string) []string {
+	has := func(prefix string) string {
+		for _, e := range env {
+			if strings.HasPrefix(e, prefix) {
+				return e[len(prefix):]
+			}
+		}
+		return ""
+	}
+	isUTF8 := func(v string) bool {
+		v = strings.ToLower(v)
+		return strings.Contains(v, "utf-8") || strings.Contains(v, "utf8")
+	}
+	if isUTF8(has("LC_ALL=")) || isUTF8(has("LC_CTYPE=")) || isUTF8(has("LANG=")) {
+		return env
+	}
+	loc := "en_US.UTF-8"
+	if runtime.GOOS == "linux" {
+		loc = "C.UTF-8"
+	}
+	return append(env, "LANG="+loc, "LC_CTYPE="+loc)
+}
+
 /* shellCommand 返回登录 shell 的路径与启动参数。 */
 func shellCommand() (string, []string) {
 	if runtime.GOOS == "windows" {
@@ -253,13 +284,13 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	cmd := p.Command(shPath, shArgs...)
 	cmd.Dir = dir
 	// 覆盖而非追加 TERM：桌面启动的环境里可能是 dumb/空，追加会保留旧值
-	env := make([]string, 0, len(os.Environ())+1)
+	env := make([]string, 0, len(os.Environ())+3)
 	for _, e := range os.Environ() {
 		if !strings.HasPrefix(e, "TERM=") {
 			env = append(env, e)
 		}
 	}
-	cmd.Env = append(env, "TERM=xterm-256color")
+	cmd.Env = append(ensureUTF8Locale(env), "TERM=xterm-256color")
 
 	s.mu.Lock()
 	s.seq++
