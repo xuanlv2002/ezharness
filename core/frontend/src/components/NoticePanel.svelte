@@ -393,6 +393,15 @@
     height: 11px;
   }
   /* 记忆待确认展开正文：安静的一块，不要花哨描边（行内摘要已给上下文） */
+  /* 待确认条目的操作行吸在该条目底部：详情展开很长时按钮也不会被顶出
+     可视区（用户以为"没有确定按钮"）。 */
+  .notice.pending .actions {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    background: color-mix(in srgb, var(--accent) 5%, var(--bg));
+    padding-bottom: 4px;
+  }
   .memfull {
     margin: 0;
     padding: 9px 11px;
