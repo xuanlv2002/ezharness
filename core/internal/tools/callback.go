@@ -50,15 +50,13 @@ type callbackArgs struct {
 /* Callback 返回定时回调工具；currentSession 用于绑定/标注当前叶会话。 */
 func Callback(api CallbackAPI, currentSession func() string) types.Tool {
 	return types.NewTool("callback",
-		"管理全局定时回调（与快应用/skill/MCP 同级的资源；页面在「回调」模块）。"+
-			"任务三类：kind=session 定时向会话发消息——mode=session 发到 session.sessionId 指定的叶会话（缺省为调用方当前会话；到点若正在跑轮由 chat 发送逻辑先打断当前轮；该会话归档或 compact 换代后任务失败，不会继承到新会话），mode=new 每次触发新建会话；"+
-			"kind=app 定时触发快应用——app.callback 填 app.quick 的 callbacks[].name，触发时自动启动后端并调用该端点（先用 load_app 查看可用端点）；"+
-			"kind=script 在工作目录执行 shell 命令——script.command 写完整命令（如 './sync.sh'、'python tools/sync.py'），捕获输出尾部与退出码。"+
-			"计划 schedule：once {at:'2026-11-01 09:00'} | interval {every:'30m'} | cron {cron:'0 9 * * *'}（分 时 日 月 周，本机时区）。"+
-			"每次触发（含失败/跳过）写运行记录并进通知栏，页面可看触发时间、目标、内容与结果。"+
-			"一次性任务按计划触发后转已完成：不再进 list 与 system 清单、不可 update/启停，run 手动触发与 delete 仍可用。"+
-			"create 需要 title/kind/schedule 与对应目标；update 只改传入字段；list 看全部任务与下次时间；enable/disable 启停；run 立即执行一次（不改变计划）。"+
-			"不要手改 callbacks.json",
+		"管理定时回调（页面在「回调」模块）。三类任务："+
+			"kind=session 定时向会话发消息（mode=session 发到 session.sessionId 指定的叶会话，缺省当前会话；到点正在跑轮会先被打断；该会话归档/compact 后任务失败），mode=new 每次新建会话；"+
+			"kind=app 定时触发快应用（app.callback 填 app.quick 的 callbacks[].name，先用 load_app 看可用端点）；"+
+			"kind=script 在工作目录执行 shell 命令（script.command 写完整命令）。"+
+			"schedule：once {at:'2026-11-01 09:00'} | interval {every:'30m'} | cron {cron:'0 9 * * *'}（本机时区）。"+
+			"create 需 title/kind/schedule 与对应目标；update 只改传入字段；list 看全部与下次时间；enable/disable 启停；run 立即执行一次（不改计划）；delete 连带触发记录。"+
+			"一次性任务触发后转已完成，不再进 list 与 system 清单。每次触发（含失败）都写运行记录进通知栏。不要手改 callbacks.json。",
 		func(ctx context.Context, in *callbackArgs) (string, error) {
 			if api == nil {
 				return "", errors.New("定时回调服务不可用")

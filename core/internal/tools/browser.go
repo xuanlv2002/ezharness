@@ -114,22 +114,15 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(open/list/select/close)", in.Action)
 			}),
 		types.NewTool("browser_action",
-			"操作/观察一个浏览器标签页(tabId 必填,browser_tab list 可查)。只有 7 个 action:"+
-				"navigate 打开网址并等加载;"+
-				"read 读页面内容(mode=text 正文/elements 可交互元素清单含选择器/html/links/element 单元素/frames 子帧清单;选择器穿透 shadow DOM 与同源 iframe,跨域 iframe 只给帧地址;动态内容 read 拿不到时,先 eval 里 await 一下或轮询再 read);"+
-				"screenshot 截图(默认当前视口——浏览器真实渲染的那一块,尺寸与用户所见一致;fullPage=true 截整页看整体结构,按视口高分段;给 selector 只截该元素。不做设备仿真,截的就是真实大小。经 image_loaded 转图片消息,多模态模型直接看图);"+
-				"截图是昂贵操作:每次必须在 note 写明这次要确认什么(验证哪个假设/看哪个区域),目的会随图片写进上下文;一次只改一个变量,改完再截;同一画面不要重复截——先复用已有截图,能用 read/eval 拿到数值判断的就不截图;"+
-				"**看不清细节时别反复截同一张全屏**:图越大,模型分给每个字的像素越少,小元素(按钮、图标、1px 边框)在全屏截图里必然糊。核对样式一律给 selector 只截那个元素——会自动放大到看得清(需要更大给 zoom);"+
-				"**样式问题优先用 eval 取数值**(getComputedStyle 的颜色/尺寸/圆角、getBoundingClientRect 的位置与是否溢出都是精确值),截图只用来看整体观感;改了样式没变化时先 eval 读计算样式确认是否真的生效,别靠眼睛反复猜;"+
-				"eval 页面内执行 JS——**页面里的 DOM 操作都走这里**:找元素/点击/填值/滚动/断言都行(已注入 __ezOne/__ezAll 深查询辅助)。脚本自动按 async 函数包裹:顶层可直接 await,末尾表达式自动作为返回值(同浏览器 console),也可显式 return;执行异常带堆栈原样回传。点击用 __ezOne(选择器).click();填值设 value 后派发 input/change(React 受控组件用原生 value setter);滚动用 window.scrollTo 或容器的 scrollTop。改了 html/body 的 zoom/transform/filter 会持续污染后续截图与坐标,会当场警告。"+
-				"console 读控制台(含未捕获异常与 CSP/混合内容日志,errorsOnly 只看 error,mode=clear 清空);"+
-				"network 读网络请求(index 省略=清单,index=n 取该条详情:请求/响应头+响应体;filter 过滤 URL;errorsOnly 只看失败);"+
-				"upload 给 <input type=file> 传本机文件(selector+files;非 multiple 的输入框只设第一个)。"+
-				"页面占用与接管:谁调用谁持有——AI 一操作某标签,该页面即归当前会话(本轮内保持,轮结束自动释放),期间用户的鼠标键盘被屏蔽、地址栏锁定;"+
-				"别的会话操作同一页面会返回「正由某会话操作」。用户随时可点「接管」收回控制权——"+
-				"之后你的调用会返回「用户已接管页面」,这时**停下来如实告知用户并等待**,不要重试抢回;用户点「交还 AI」后才能继续。"+
-				"采集自建标签起就在(含首次加载),用户手动打开该标签的开发者工具时会让出槽位、期间采集暂停。"+
-				"原生 alert/confirm 一律**自动取消**(页面不会被弹窗挂住),发生时会记进控制台。",
+			"操作/观察一个浏览器标签页(tabId 必填,browser_tab list 可查)。"+
+				"navigate=打开网址并等加载。"+
+				"read=读页面:mode=text 正文/elements 可交互元素(含选择器)/html/links/element(需 selector)/frames 子帧清单;selector 只读该子树,穿透 shadow DOM 与同源 iframe(跨域 iframe 只给地址)。动态内容拿不到时先 eval 里 await 或轮询再 read。"+
+				"screenshot=截图:默认视口,fullPage 截整页,给 selector 只截该元素并自动放大到看得清(zoom 1-4 可指定);**note 必填**,写明这次要看什么(它会随图片进入上下文)。截图昂贵且小元素在全屏图里必然糊:一次只改一个变量、不重复截同一画面,能用 read/eval 拿到数值判断的就别截。"+
+				"eval=在页面里执行 JS——**DOM 操作(找元素/点击/填值/滚动/断言)都走这里**:脚本按 async 包裹(顶层可 await,末尾表达式自动返回,异常带堆栈原样回传);已注入 __ezOne/__ezAll(穿透 shadow DOM 与同源 iframe),找元素用 __ezOne(选择器),填值后要派发 input/change 事件。改了 html/body 的 zoom/transform/filter 会持续偏移所有坐标与截图,当场会警告。"+
+				"console=读控制台(errorsOnly 只看 error,mode=clear 清空)。network=读请求(index 省略给清单,index=n 给该条详情;filter 过滤 URL,errorsOnly 只看失败)。"+
+				"upload=给 <input type=file> 传本机文件(selector+files)。"+
+				"占用:你的调用即占用该页面(本轮内保持,轮结束释放),期间用户的鼠标键盘被屏蔽;别的会话操作同一页面会被拒。用户点「接管」后你的调用返回「用户已接管页面」——停下并如实告知,不要抢回。"+
+				"原生 alert/confirm 自动取消,并记进控制台。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {
 				switch in.Action {
 				case "navigate":

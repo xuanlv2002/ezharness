@@ -23,22 +23,11 @@ Plan 返回计划工具。rootID 决定计划归属的分支；onUpdate 在计�
 */
 func Plan(fsys osfs.OS, rootID string, onUpdate func(*hooks.SessionPlan)) types.Tool {
 	return types.NewTool("plan",
-		"维护当前会话的任务计划与进度（输入框上方实时展示，并随每轮 agent_status 注入上下文）。"+
-			"复杂任务（≥3 个实质步骤）开始时用 action=new 提交，五段字段：\n"+
-			"goal：目标——要达成什么、做成什么样算完成，一句话（≤200 字）\n"+
-			"context：背景——为什么做、现状与约束、明确不做什么划边界（10–1000 字）\n"+
-			"design：方案——具体怎么做：分节写关键设计与取舍、列出涉及文件（30–4000 字，不写工具调用流水账）\n"+
-			"progress：步骤——2–12 步，title ≤60 字、动词开头、不带序号、不重复；status=pending|running|completed，最多一个 running。\n"+
-			"verify：验证——怎么确认做对了：跑什么构建/测试、实测什么场景（5–800 字）\n"+
-			"标准是用户确认后照着做就能完成：方案写具体设计而不是口号，步骤可执行，验证可操作，不复述用户原话。"+
-			"new 提交后阻塞等用户确认（计划卡只读展示五段，用户可确认或提交反馈）；反馈会作为工具结果返回，按意见修改后重新 new；"+
-			"确认前计划不会落盘，也不要开始执行。"+
-			"action=update：完成或切换一步就提交，progress 必须传完整列表（整表替换），goal/context/design/verify 可缺省（保留原值）。"+
-			"action=clear：清除计划，两种情况必须调用——"+
-			"一是目标已达成：把最后一步 update 成 completed 后随即 clear，不要保留已完成的计划；"+
-			"二是计划失效：用户改向、当前请求与计划无关、或方案不再成立时，及时 clear 掉失效计划。"+
-			"用户提出新的复杂任务时直接 new 提交新计划（覆盖旧计划），不必先 clear。"+
-			"一两步的简单任务不要用",
+		"维护当前会话的任务计划与进度（输入框上方实时展示）。复杂任务（≥3 个实质步骤）开始时用 action=new 提交五段："+
+			"goal 目标(≤200 字)；context 背景与不做什么(10–1000)；design 关键设计与涉及文件(30–4000，不写调用流水账)；"+
+			"progress 2–12 步(title ≤60 字、动词开头、最多一个 running)；verify 怎么验证做对了(5–800)。"+
+			"标准：用户确认后照着做就能完成。new 后阻塞等用户确认（计划卡只读展示），反馈会作为工具结果返回，改了重新 new；确认前不落盘。"+
+			"action=update 完成一步就提交（progress 传完整列表，其余可缺省）；action=clear 目标达成后立即调、计划失效也调。新复杂任务直接 new 覆盖旧计划。一两步的简单任务不用。",
 		func(ctx context.Context, in *planArgs) (string, error) {
 			switch in.Action {
 			case "new":

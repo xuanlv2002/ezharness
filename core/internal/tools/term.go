@@ -81,10 +81,9 @@ func SharedTerm(t TermIO) []types.Tool {
 	}
 	return []types.Tool{
 		types.NewTool("term_tab",
-			"共享终端的标签管理(全局共享:任何会话都能操作全部终端,用户可在魔法看板实时看到并接管)。"+
-				"action=new 新建终端(name 简短名称、desc 用途描述)并返回 id;action=list 列出全部终端"+
-				"(用户手开的与 AI 新建的都在内,所有会话共享);action=close 关闭终端(tabId,结束 shell 进程树)。"+
-				"返回 JSON:{id,name,desc,origin,exited}(list 为数组;close 为 {id,closed})。",
+			"共享终端的标签管理(全局共享,用户在看板里实时看到并可直接接管)。"+
+				"new=新建终端(name 简短标识,desc 用途描述)并返回 id;list=列出全部终端(含用户手开的);close=关闭终端(tabId,结束 shell 进程树)。"+
+				"返回 id/name/desc/origin/exited(list 为数组;close 为 {id,closed})。",
 			func(_ context.Context, in *tabArgs) (string, error) {
 				switch in.Action {
 				case "new":
@@ -97,23 +96,15 @@ func SharedTerm(t TermIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(new/list/close)", in.Action)
 			}),
 		types.NewTool("term_action",
-			"操作已存在的共享终端(tabId 必填,term_tab 的 list 可查)。与用户看板是同一会话:输出对用户实时可见,cd/环境变量跨命令有效。"+
-				"**命令该走哪个动作,看它几秒内能不能跑完**:"+
-				"action=run 发出命令并**立即返回任务 id,不等它跑完**——会跑较久的都用它(下载、安装依赖、构建、测试套件、容器);"+
-				"用户在看板里实时看得到进度,你不用干等,可以先做别的;随后 action=result 取最终结果。"+
-				"action=result 查 run 任务(job 必填):跑完给**该命令的输出 + 退出码**,没跑完给已用时与进度尾部;"+
-				"waitMs 可让它顺手等一会(短任务给 5000 左右,一次调用直接拿到结果,不用轮询)。"+
-				"**输出已经为你整理好,可直接读**:已去除命令回显与结尾提示符,连续相同的行折叠成「⋯ 上一行重复 N 次」(构建/安装刷屏几百行警告时不再淹没真正错误);"+
-				"**先看 problems 字段**:它把 error/fail/warn/panic/fatal/traceback 这类行拗出来、带本页行号,不必通读全量日志就知道错在哪;退出码非 0 而 problems 为空时再翻页看细节。"+
-				"action=send 发送命令并等输出静默(最多 10 秒)把输出一并返回——只用于几秒内出结果的短命令、交互式输入(\\u0003=Ctrl+C 中断);输出同样经过整理并附带 problems;"+
-				"到点没静默会带说明,这种情况说明你该用 run 而不是 send。"+
-				"**同一终端有任务在跑时不能 send**:命令会排进它的输入流、输出交错。先 action=result 等它结束。"+
-				"占用规则:AI 发命令即占用该终端(本轮内保持,轮结束自动释放),同一终端同一时刻只被一个会话操作;用户可随时接管,接管后你的操作返回「用户已接管」——如实告知用户并等待。"+
-				"action=read 读终端一段(lines 默认 100、单页上限 300)——给的是**整理后**的视图(已去命令回显与提示符、重复行已折叠)并附本页 problems,适合看大段输出与实时进度;"+
-				"**定位优先用 from**(绝对行号、1 基、含)最直观:「从第 500 行开始读 100 行」就写 from=500;不知道行号时用 offset(从末尾往回跳多少行,返回的 nextOffset 就是这个值)从后往前翻。"+
-				"**不是增量**:重复读拿到的是同一份内容。返回里 totalLines/range 告诉你共多少行、本页是哪一段。"+
-				"result 同理完成时给尾部 200 行并带 totalLines/range/nextOffset,可用 from 或 offset 取其他段。"+
-				"返回 JSON:{id,name,desc,exited,output,note,totalLines,range,nextOffset,problems;run/result 另有 job,state(running|done),exitCode}。output 是**终端屏还原并整理后的多行文本**。",
+			"操作一个已存在的共享终端(tabId 必填,term_tab list 可查)。与用户看板是同一会话:输出对用户实时可见,cd/环境变量跨命令有效。"+
+				"**命令走哪个动作,看它几秒内能不能跑完**。"+
+				"run=发出命令**立即返回 job id**,不等它跑完——几秒内跑不完的都用它(下载、装依赖、构建、测试、容器);用户在看板里看得到进度,你可以先做别的。"+
+				"result=取 run 的结果(job 必填):跑完给该命令的输出与退出码,没跑完给已用时与进度尾部;waitMs 让它在本次调用里顺手等一会(短任务给 5000,省一次轮询)。"+
+				"send=发命令并等输出静默(最多 10 秒)后返回——只用于几秒内出结果的短命令与交互输入(\\u0003=Ctrl+C);到点没静默说明你该用 run。**有任务在跑时 send 会被拒**,先 result。"+
+				"read=读终端的一段(lines 默认 100;from=绝对行号最直观,offset=从末尾往回跳多少行,返回的 nextOffset 就是这个值);是快照不是增量,重复读拿到同一份。"+
+				"output 是整理过的文本(已去命令回显与提示符、连续重复行已折叠);**problems 列出 error/fail/panic 这类行并带行号,失败先看它**,不要通读全量日志。"+
+				"占用:你发的命令即占用该终端(本轮内保持,轮结束释放),同一终端同一时刻只被一个会话操作;用户可随时接管,接管后你的调用返回「用户已接管」——如实告知并等待。"+
+				"返回 JSON:id/name/output/problems/totalLines/range/nextOffset;run/result 另有 job/state/exitCode。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
