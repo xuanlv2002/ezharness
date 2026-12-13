@@ -58,7 +58,7 @@ func CreateLayout() ([]string, error) {
 			return SaveSettings(ctx, fsys, domain.DefaultSettings())
 		}},
 		{"toolRules.json", func(ctx context.Context, fsys osfs.OS) error {
-			return SaveToolRules(ctx, fsys, domain.DefaultToolRules())
+			return SaveToolRules(ctx, fsys, domain.DefaultToolRules()) // 全默认 → 写空覆盖项
 		}},
 		{"stats.json", func(_ context.Context, fsys osfs.OS) error {
 			_, err := domain.CreateStatsFile(fsys)

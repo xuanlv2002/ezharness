@@ -514,7 +514,8 @@ func offloadHead(threshold int) int {
 
 查表键是工具名；合并式工具（term_action / browser_action）先试
 "工具名:action"。只读清单类动作恒免审；未知工具默认审批。运行时读设置
-快照（缺项回落内置默认），改策略即时生效（无需重建 agent）。
+快照——它是"内置默认 ← 覆盖项"合并后的完整表（LoadToolRules），改策略即时
+生效（无需重建 agent）。
 */
 func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 	name, action := ruleKeyOf(c)
@@ -528,9 +529,6 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 		return false // 未配置的能力调用只会得到“当前无此能力”的告知，无副作用，不打扰用户审批
 	}
 	rule := findRule(a.Hub.ToolRulesSnapshot(), name, action)
-	if rule == nil {
-		rule = findRule(domain.DefaultToolRules(), name, action) // 存量档缺项回落默认
-	}
 	if rule == nil {
 		return true
 	}
