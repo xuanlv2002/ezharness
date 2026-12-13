@@ -25,6 +25,8 @@ import (
 	"time"
 
 	pty "github.com/aymanbagabas/go-pty"
+
+	"ezharness/core/internal/warp/sessionctx"
 )
 
 /* TermInfo 是终端清单条目(WS/REST/AI 清单共用)。 */
@@ -34,6 +36,11 @@ type TermInfo struct {
 	Desc   string `json:"desc,omitempty"` // 用途描述(创建时给出,看板提示展示)
 	Origin string `json:"origin"`         // 创建来源:"AI" / "用户" / "快应用·<应用名>"
 	Exited bool   `json:"exited"`         // shell 已退出(连接保留可看残留输出)
+	/* AI 占用与用户接管（与浏览器标签同款语义）：AI 发命令即占用，用户点「接管」
+	   后 AI 的写操作被拒，直到「交还 AI」或关终端。 */
+	AIbusy    bool   `json:"aiBusy"`          // AI 有在途命令（看板标签显示「AI 操作中」）
+	TakenOver bool   `json:"takenOver"`       // 用户已接管：AI 的 send/run 被拒
+	Owner     string `json:"owner,omitempty"` // 占用的会话（"会话 xxxx"），别的会话调用时告知
 }
 
 /* termResult 是 term_* 工具的操作返回:身份/状态 + 输出 + 注记。 */
@@ -139,17 +146,21 @@ type TermSession struct {
 	Desc   string
 	Origin string
 
-	mu        sync.Mutex
-	pty       pty.Pty
-	cmd       *pty.Cmd
-	ring      *ringBuffer   // 原始字节(WS 重连 hello 回放用)
-	screen    *termScreen   // 按终端语义重放的屏幕(AI 的 send/read 用)
-	lastOut   time.Time     // 最近一次输出的时刻(send 的静默判定)
-	gotOutput bool          // 是否收到过 shell 输出（Launch 等提示符用）
-	condCh    chan struct{} // 有输出即 close 广播(读泵唤醒等待者)
-	exited    bool
-	jobs      map[string]*termJob // run 动作的异步任务(id → 状态)
-	jobSeq    int
+	mu           sync.Mutex
+	pty          pty.Pty
+	cmd          *pty.Cmd
+	ring         *ringBuffer   // 原始字节(WS 重连 hello 回放用)
+	screen       *termScreen   // 按终端语义重放的屏幕(AI 的 send/read 用)
+	lastOut      time.Time     // 最近一次输出的时刻(send 的静默判定)
+	gotOutput    bool          // 是否收到过 shell 输出（Launch 等提示符用）
+	condCh       chan struct{} // 有输出即 close 广播(读泵唤醒等待者)
+	exited       bool
+	jobs         map[string]*termJob // run 动作的异步任务(id → 状态)
+	jobSeq       int
+	aiBusy       bool   // AI 有在途命令
+	takenOver    bool   // 用户已接管
+	needListSync bool   // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
+	owner        string // 占用终端的会话标识（"" = 未占用）
 }
 
 /* ── 服务 ── */
@@ -254,12 +265,17 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 		lastOut: time.Now(), condCh: make(chan struct{}), jobs: map[string]*termJob{},
 	}
 	/* run 的完成哨兵到达：记退出码与时刻，唤住在等的 result。
-	   screen.write 在 readPump 持有 sess.mu 时调用，这里**不能再加锁**。 */
+	   screen.write 在 readPump 持有 sess.mu 时调用，这里**不能再加锁**。
+	   没有其他在途任务时解除 AI 占用（在锁外广播清单）。 */
 	sess.screen.onJobDone = func(jobID string, code int) {
 		if j := sess.jobs[jobID]; j != nil && !j.done {
 			j.done, j.exitCode, j.doneAt = true, code, time.Now()
 			close(sess.condCh)
 			sess.condCh = make(chan struct{})
+		}
+		if !sess.runningJobs() {
+			sess.aiBusy, sess.owner = false, "" // 没有在途任务了：解除 AI 占用
+			sess.needListSync = true            // 清单变了：由 readPump 在锁外广播
 		}
 	}
 	s.sessions[id] = sess
@@ -322,7 +338,34 @@ func (j *termJob) state(output string) string {
 
 func (sess *TermSession) info() *TermInfo {
 	return &TermInfo{ID: sess.ID, Name: sess.Name, Desc: sess.Desc, Origin: sess.Origin,
-		Exited: sess.exited}
+		/* 接管后不算"AI 在操作"：控制权已回到用户，还在跑的只是接管前起的命令 */
+		Exited: sess.exited, AIbusy: !sess.takenOver && (sess.aiBusy || sess.runningJobs()),
+		TakenOver: sess.takenOver, Owner: sess.owner}
+}
+
+/*
+	claim 是 AI 写操作（send/run）的准入：用户已接管则拒绝；被别的会话占用也拒绝。
+
+owner 是调用方会话标识（为空 = 不区分会话，只看接管）。必须在持有 sess.mu 时调用。
+*/
+func (sess *TermSession) claim(owner string) error {
+	if sess.takenOver {
+		return fmt.Errorf("用户已接管终端 %s——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）", sess.ID)
+	}
+	if sess.owner != "" && owner != "" && sess.owner != owner {
+		return fmt.Errorf("终端 %s 正由「%s」操作，不能同时操作同一个终端", sess.ID, sess.owner)
+	}
+	sess.owner = owner
+	sess.aiBusy = true
+	return nil
+}
+
+/* release 在 AI 的一次操作结束时解除占用；有在途 run 任务时保持占用。 */
+func (sess *TermSession) release() {
+	if !sess.runningJobs() {
+		sess.aiBusy = false
+		sess.owner = ""
+	}
 }
 
 /*
@@ -343,8 +386,14 @@ func (sess *TermSession) readPump(s *TerminalService) {
 			sess.gotOutput = true
 			close(sess.condCh) // 唤醒 send 的静默等待
 			sess.condCh = make(chan struct{})
+			syncList := sess.needListSync
+			sess.needListSync = false
 			sess.mu.Unlock()
 			s.broadcast(TermFrame{Type: "data", ID: sess.ID, Data: data})
+			if syncList {
+				/* 占用状态变化不能在锁内广播（List 会逐个加锁 → 死锁） */
+				s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+			}
 		}
 		if err != nil {
 			return
@@ -385,6 +434,50 @@ func (s *TerminalService) Get(id string) (*TermSession, error) {
 		return nil, fmt.Errorf("终端 %q 不存在(可用 term_tab 查看)", id)
 	}
 	return sess, nil
+}
+
+/* runningJobs 是否还有没跑完的 run 任务（调用方需持有 sess.mu）。 */
+func (sess *TermSession) runningJobs() bool {
+	for _, j := range sess.jobs {
+		if !j.done {
+			return true
+		}
+	}
+	return false
+}
+
+/*
+TakeOverTerm 用户接管终端：AI 的输入与后续 send/run 立即被拒，直到交还。
+
+接管不新开会话、不打断正在跑的命令（那是用户的终端，命令继续跑、输出继续
+出）——只收回"谁能往里写"。AI 正在等的 send 调用会因 ctx 取消或静默正常返回，
+之后的调用拿到「用户已接管」如实告知模型。
+*/
+func (s *TerminalService) TakeOverTerm(id string) error {
+	sess, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	sess.mu.Lock()
+	sess.takenOver = true
+	sess.aiBusy = false
+	sess.owner = ""
+	sess.mu.Unlock()
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	return nil
+}
+
+/* ReleaseTerm 用户把终端交还 AI（接管态解除）。 */
+func (s *TerminalService) ReleaseTerm(id string) error {
+	sess, err := s.Get(id)
+	if err != nil {
+		return err
+	}
+	sess.mu.Lock()
+	sess.takenOver = false
+	sess.mu.Unlock()
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	return nil
 }
 
 /* List 返回全部终端清单(创建顺序;WS/REST 全局视角)。 */
@@ -540,9 +633,14 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 		return "", err
 	}
 	sess.mu.Lock()
+	if err := sess.claim(sessionctx.Label(ctx)); err != nil {
+		sess.mu.Unlock()
+		return "", err
+	}
 	sess.lastOut = time.Now() // 静默计时从写入起算
 	before := sess.screen.visible()
 	sess.mu.Unlock()
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 
 	s.writeAI(sess, termPayload(cmd))
 	exited, timedOut := waitQuiet(ctx, sess, termSendQuiet, termSendWait)
@@ -550,8 +648,10 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	sess.mu.Lock()
 	text := changedSince(before, sess.screen.visible())
 	idle := sess.screen.looksIdle()
+	sess.release()
 	info := *sess.info()
 	sess.mu.Unlock()
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 	return termResultJSON(info, text, sendNote(exited, timedOut, idle)), nil
 }
 
@@ -641,7 +741,7 @@ RunTerm 发出一条命令并**立即返回**任务 id——不等它跑完。
 与退出码包进 OSC 私有序列。屏模型解析到它就标记任务完成，且**不上屏**——
 用 echo 一行标记的话会混进 read 的输出被模型当成正文。
 */
-func (s *TerminalService) RunTerm(id, cmd string) (string, error) {
+func (s *TerminalService) RunTerm(ctx context.Context, id, cmd string) (string, error) {
 	sess, err := s.Get(id)
 	if err != nil {
 		return "", err
@@ -654,6 +754,10 @@ func (s *TerminalService) RunTerm(id, cmd string) (string, error) {
 	if sess.exited {
 		sess.mu.Unlock()
 		return "", fmt.Errorf("终端 %q 的 shell 已退出", id)
+	}
+	if err := sess.claim(sessionctx.Label(ctx)); err != nil {
+		sess.mu.Unlock()
+		return "", err
 	}
 	sess.jobSeq++
 	jobID := fmt.Sprintf("j%d", sess.jobSeq)

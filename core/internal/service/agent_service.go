@@ -48,6 +48,7 @@ import (
 	"ezharness/core/internal/warp/modeldump"
 	"ezharness/core/internal/warp/noempty"
 	"ezharness/core/internal/warp/reasoningeffort"
+	"ezharness/core/internal/warp/sessionctx"
 	"ezharness/core/internal/warp/toolarg"
 	"ezharness/core/internal/warp/visionguard"
 )
@@ -390,7 +391,8 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
 	agent := core.NewAgent(provider,
 		core.WithModelWarp(modelWarps...),
-		core.WithToolWarp(toolarg.Warp(s.Fsys), limit.Warp(4), safetool.Warp()),
+		core.WithToolWarp(toolarg.Warp(s.Fsys), limit.Warp(4), safetool.Warp(),
+			sessionctx.Warp(sessionLabelOf(s))), // 会话身份进 ctx：共享终端的占用与互斥据此判断
 		core.WithTools(agentTools...),
 		core.WithHooks(
 			sys,                          // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
@@ -444,6 +446,24 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		Trace:     traceHook,
 		ToolNames: toolNames,
 	})
+}
+
+/*
+	sessionLabelOf 给工具调用标会话身份：优先标题（人看得懂），为空回落 id。
+
+分身（fork）沿用所属线根的标题并注明，模型据此知道是谁在占用共享资源。
+*/
+func sessionLabelOf(s *domain.Session) func() string {
+	return func() string {
+		label := strings.TrimSpace(s.Sess.Title())
+		if label == "" {
+			label = s.ID
+		}
+		if s.ID != s.RootID && s.RootID != "" {
+			label += "（分身）"
+		}
+		return "会话 " + label
+	}
 }
 
 /*

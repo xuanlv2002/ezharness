@@ -357,10 +357,22 @@
   <div class="strip">
     {#if workTerms.length && appTerms.length}<span class="grouplab">工作</span>{/if}
     {#each workTerms as s (s.id)}
-      <button class="strip-item" class:active={current === s.id} onclick={() => switchTo(s.id)} title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}">
+      <button
+        class="strip-item"
+        class:active={current === s.id}
+        class:aiowner={s.aiBusy}
+        class:taken={s.takenOver}
+        onclick={() => switchTo(s.id)}
+        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
+      >
         <span class="dot" class:exited={s.exited}></span>
         <span class="tid">{s.id}</span>
         <span class="name">{s.name}</span>
+        {#if s.takenOver}
+          <span class="own" role="button" tabindex="0" title="交还 AI：允许 AI 继续操作这个终端" onclick={(e) => { e.stopPropagation(); void termManager.release(s.id) }}>交还 AI</span>
+        {:else if s.aiBusy}
+          <span class="own take" role="button" tabindex="0" title="接管：立即收回控制权，AI 对这个终端的操作会被拒绝" onclick={(e) => { e.stopPropagation(); void termManager.takeOver(s.id) }}>AI 操作中 · 接管</span>
+        {/if}
         <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
             <path d="M6 6l12 12M18 6L6 18" />
@@ -381,6 +393,11 @@
             icon={metaOf(appNameOf(s)).icon}
           />
           <span class="name">{appNameOf(s)}</span>
+          {#if s.takenOver}
+            <span class="own" role="button" tabindex="0" title="交还 AI" onclick={(e) => { e.stopPropagation(); void termManager.release(s.id) }}>交还 AI</span>
+          {:else if s.aiBusy}
+            <span class="own take" role="button" tabindex="0" title="接管：收回控制权" onclick={(e) => { e.stopPropagation(); void termManager.takeOver(s.id) }}>AI 操作中 · 接管</span>
+          {/if}
           <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭（先确认再停止后端）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
               <path d="M6 6l12 12M18 6L6 18" />
@@ -472,6 +489,33 @@
     font-family: var(--font-mono);
     font-size: var(--font-size-small);
     color: var(--faint);
+  }
+  /* AI 占用/用户接管的状态钮：占用时高亮可点接管，接管后转为「交还」 */
+  .strip-item.aiowner {
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
+  }
+  .strip-item.taken {
+    box-shadow: inset 0 0 0 1px var(--line);
+  }
+  .own {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 1.5;
+    cursor: pointer;
+    background: var(--bg-soft);
+    color: var(--fg);
+  }
+  .own.take {
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .own:hover {
+    filter: brightness(1.08);
   }
   .strip-item.active .tid {
     color: var(--accent);

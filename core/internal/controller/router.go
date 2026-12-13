@@ -222,6 +222,8 @@ func NewRouter(c Controllers, dist fs.FS, auth *service.AuthStore, openapi *serv
 		api.GET("/terminal/list", c.Terminal.List)
 		api.POST("/terminal/create", c.Terminal.Create)
 		api.POST("/terminal/close", c.Terminal.Close)
+		api.POST("/terminal/takeover", c.Terminal.TakeOver) // 用户接管：AI 的后续操作被拒
+		api.POST("/terminal/release", c.Terminal.Release)   // 交还 AI
 
 		/* 魔法看板·共享浏览器：desktop 壳桥（工具调用转发端点） */
 		api.GET("/browser/bridge", c.Browser.Bridge)

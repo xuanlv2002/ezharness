@@ -38,7 +38,7 @@ type TermIO interface {
 	/* ReadTerm 读终端末尾 lines 行(默认 100;命令回显与输出都在里面,非增量) */
 	ReadTerm(id string, lines int) (string, error)
 	/* RunTerm 发出命令并立即返回任务 id(不等跑完;长任务用这个) */
-	RunTerm(id, command string) (string, error)
+	RunTerm(ctx context.Context, id, command string) (string, error)
 	/* TermJobResult 取 run 任务的状态:跑完给输出+退出码,没跑完给进度尾部;wait>0 时最多等这么久 */
 	TermJobResult(ctx context.Context, id, jobID string, wait time.Duration) (string, error)
 	/* CloseTerm 关闭终端,返回 {"id":..,"closed":true} */
@@ -113,7 +113,7 @@ func SharedTerm(t TermIO) []types.Tool {
 				case "read":
 					return t.ReadTerm(in.TabID, in.Lines)
 				case "run":
-					return t.RunTerm(in.TabID, in.Command)
+					return t.RunTerm(ctx, in.TabID, in.Command)
 				case "result":
 					if strings.TrimSpace(in.Job) == "" {
 						return "", fmt.Errorf("result 需要 job(run 返回的任务 id)")

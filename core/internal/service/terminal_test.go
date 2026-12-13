@@ -11,6 +11,8 @@ import (
 	"time"
 
 	pty "github.com/aymanbagabas/go-pty"
+
+	"ezharness/core/internal/warp/sessionctx"
 )
 
 func TestRingBuffer(t *testing.T) {
@@ -242,7 +244,7 @@ func TestTermRunAndResult(t *testing.T) {
 	}
 
 	/* 快任务：run 后 result 一次拿到结果 */
-	out, err := s.RunTerm(info.ID, "echo RUN_OK_$$; exit 7")
+	out, err := s.RunTerm(context.Background(), info.ID, "echo RUN_OK_$$; exit 7")
 	if err != nil {
 		t.Fatalf("run: %v", err)
 	}
@@ -270,7 +272,7 @@ func TestTermRunAndResult(t *testing.T) {
 	}
 
 	/* 慢任务：先 running（带进度尾部），等够后 done */
-	out, _ = s.RunTerm(info.ID, "sleep 2; echo SLOW_DONE")
+	out, _ = s.RunTerm(context.Background(), info.ID, "sleep 2; echo SLOW_DONE")
 	_ = json.Unmarshal([]byte(out), &r)
 	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 0)
 	mid := termResult{}
@@ -321,5 +323,62 @@ func TestScreenJobSentinel(t *testing.T) {
 	sc.write([]byte("\x1b]0;my title\x07"))
 	if gotJob != "" {
 		t.Fatalf("普通 OSC 不应触发回调: %q", gotJob)
+	}
+}
+
+/*
+终端的 AI 占用与用户接管：run 在途时占用、完成后释放；别的会话此时被拒并
+告知占用者；用户接管后 AI 的写操作一律被拒，交还后恢复。与浏览器标签同款语义。
+*/
+func TestTermTakeOverAndOwnerLock(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+	info, err := s.Create("t-lock", "", "AI", 120, 30)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	ctxA := sessionctx.WithLabel(context.Background(), "会话 A")
+	ctxB := sessionctx.WithLabel(context.Background(), "会话 B")
+	sess, _ := s.Get(info.ID)
+
+	/* 会话 A 起一个在途任务：占用终端，清单里可见 */
+	out, err := s.RunTerm(ctxA, info.ID, "sleep 3; echo job-done")
+	if err != nil {
+		t.Fatalf("A run: %v", err)
+	}
+	var r termResult
+	_ = json.Unmarshal([]byte(out), &r)
+	sess.mu.Lock()
+	owner, busy := sess.owner, sess.aiBusy
+	sess.mu.Unlock()
+	if owner != "会话 A" || !busy {
+		t.Fatalf("在途任务应占用: owner=%q busy=%v", owner, busy)
+	}
+
+	/* 会话 B 来操作：被拒，并告知占用者 */
+	if _, err := s.SendTerm(ctxB, info.ID, "echo from-b"); err == nil || !strings.Contains(err.Error(), "会话 A") {
+		t.Fatalf("B 应被拒并告知占用者: %v", err)
+	}
+
+	/* 用户接管：AI 的写操作一律被拒，占用清除（在跑的命令不受影响） */
+	if err := s.TakeOverTerm(info.ID); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	if list := s.List(); len(list) != 1 || !list[0].TakenOver || list[0].AIbusy {
+		t.Fatalf("接管后清单应反映 takenOver 且不忙: %+v", list)
+	}
+	if _, err := s.RunTerm(context.Background(), info.ID, "echo x"); err == nil || !strings.Contains(err.Error(), "用户已接管") {
+		t.Fatalf("接管后 run 应被拒: %v", err)
+	}
+
+	/* 交还 AI：恢复可用（短命令，send 静默即返回） */
+	if err := s.ReleaseTerm(info.ID); err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	if _, err := s.SendTerm(ctxA, info.ID, "echo again"); err != nil {
+		t.Fatalf("交还后应可用: %v", err)
 	}
 }
