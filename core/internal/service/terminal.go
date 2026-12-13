@@ -186,7 +186,7 @@ type TerminalService struct {
 	mu       sync.Mutex
 	seq      int
 	sessions map[string]*TermSession
-	subs     map[chan TermFrame]struct{}
+	subs     map[*termSub]struct{}
 	workDir  string
 }
 
@@ -194,7 +194,7 @@ type TerminalService struct {
 func NewTerminalService(workDir string) *TerminalService {
 	return &TerminalService{
 		sessions: map[string]*TermSession{},
-		subs:     map[chan TermFrame]struct{}{},
+		subs:     map[*termSub]struct{}{},
 		workDir:  workDir,
 	}
 }
@@ -1006,6 +1006,10 @@ func (s *TerminalService) RunTerm(ctx context.Context, id, cmd string) (string, 
 	}
 	sess.lastOut = time.Now()
 	sess.mu.Unlock()
+	/* 必须先广播一次清单：claim 已把该终端标成「AI 操作中」，
+	   不广播的话看板标签要等到任务结束（那时占用已释放）才收到更新，
+	   表现就是「AI 在跑长任务，但标签上看不出有人在控制」。 */
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 	for i, k := range done {
 		if len(done)-i <= termJobKeep {
 			break
@@ -1227,25 +1231,117 @@ func (s *TerminalService) Snapshot(id string) []byte {
 
 /* Subscribe 订阅广播帧(WS 连接用);返回退订函数。 */
 func (s *TerminalService) Subscribe() (<-chan TermFrame, func()) {
-	ch := make(chan TermFrame, termSubsBuf)
+	sub := newTermSub()
 	s.mu.Lock()
-	s.subs[ch] = struct{}{}
+	s.subs[sub] = struct{}{}
 	s.mu.Unlock()
-	return ch, func() {
+	return sub.ch, func() {
 		s.mu.Lock()
-		delete(s.subs, ch)
+		_, still := s.subs[sub]
+		delete(s.subs, sub)
 		s.mu.Unlock()
+		if still { // Shutdown 已经关过就不再重复
+			sub.close()
+		}
+	}
+}
+
+/*
+termSub 是一个订阅者：channel + 一份"最近的清单快照"。
+
+广播不能阻塞 PTY 读泵（否则一个卡顿的浏览器标签会拖死终端），所以队列满了
+就丢帧。但 data 帧丢了可以靠重连 hello 补快照，**清单帧丢了看板会永久显示错
+的占用状态**——长任务刷屏时 data 帧很快占满队列，terminals 帧正好在中间就
+丢了。所以清单帧可覆盖暂存，并由后台冲刷器在下一次空位出现时补上。
+*/
+type termSub struct {
+	ch      chan TermFrame
+	mu      sync.Mutex
+	pending *TermFrame // 待补发的清单帧（只保留最新一份）
+	done    chan struct{}
+	once    sync.Once // 关闭幂等：Shutdown 与订阅方 cancel 可能都调
+}
+
+func newTermSub() *termSub {
+	sub := &termSub{ch: make(chan TermFrame, termSubsBuf), done: make(chan struct{})}
+	go sub.flushLoop()
+	return sub
+}
+
+/* close 停掉冲刷 goroutine（幂等）。 */
+func (sub *termSub) close() { sub.once.Do(func() { close(sub.done) }) }
+
+/*
+flushLoop 定期把暂存的清单帧送出去。
+
+不能只靠"下一次广播时捎带"：消费者把队列读空后，如果终端不再产生输出，
+就没有下一次广播，暂存的清单会永久卡在那里——看板一直显示过期的占用状态。
+150ms 对界面而言已经是"立即"，又不会给 CPU 添负担。
+*/
+func (sub *termSub) flushLoop() {
+	ticker := time.NewTicker(150 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-sub.done:
+			return
+		case <-ticker.C:
+			sub.mu.Lock()
+			sub.flushLocked()
+			sub.mu.Unlock()
+		}
+	}
+}
+
+/* flushLocked 尝试把暂存清单投出去；(调用方需持有 sub.mu)。 */
+func (sub *termSub) flushLocked() {
+	if sub.pending == nil {
+		return
+	}
+	select {
+	case sub.ch <- *sub.pending:
+		sub.pending = nil
+	default:
+		/* 队列仍满：等下一轮 */
+	}
+}
+
+/* push 非阻塞投递一帧；清单帧满了就暂存，由冲刷器补上。 */
+func (sub *termSub) push(f TermFrame) {
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	/* 先尝试把之前没送出去的清单补上——它比本次的帧更有价值（滞后最小） */
+	sub.flushLocked()
+	if sub.pending != nil {
+		/* 还没补上：若是本次也是清单帧，把暂存换成更新的一份 */
+		if f.Type == "terminals" {
+			cp := f
+			sub.pending = &cp
+		}
+		return
+	}
+	select {
+	case sub.ch <- f:
+	default:
+		if f.Type == "terminals" {
+			cp := f
+			sub.pending = &cp // 覆盖旧快照，保证落后时不会永久过期
+		}
+		/* data 帧丢弃可接受：重连 hello 会回放快照 */
 	}
 }
 
 func (s *TerminalService) broadcast(f TermFrame) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for ch := range s.subs {
-		select {
-		case ch <- f:
-		default: // 慢消费者丢帧,重连 hello 快照兜底
-		}
+	subs := make([]*termSub, 0, len(s.subs))
+	for sub := range s.subs {
+		subs = append(subs, sub)
+	}
+	s.mu.Unlock()
+	/* 锁外投递：订阅者的缓冲满与否不应影响服务状态的读——待发清单由
+	   termSub 自己暂存，下次投递时补上 */
+	for _, sub := range subs {
+		sub.push(f)
 	}
 }
 
@@ -1266,7 +1362,17 @@ func (s *TerminalService) Shutdown(_ time.Duration) {
 		sessions = append(sessions, sess)
 	}
 	s.sessions = map[string]*TermSession{}
+	/* 订阅者也要收掉：每次换代都会新建一个 service（以及新的 WS 订阅者），
+	   旧的 flush goroutine 不收就是泄漏。 */
+	subs := make([]*termSub, 0, len(s.subs))
+	for sub := range s.subs {
+		subs = append(subs, sub)
+	}
+	s.subs = map[*termSub]struct{}{}
 	s.mu.Unlock()
+	for _, sub := range subs {
+		sub.close()
+	}
 	for _, sess := range sessions {
 		killTree(sess.cmd)
 		if sess.pty != nil {
