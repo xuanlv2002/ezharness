@@ -3,7 +3,7 @@
 的同一批真实 Chromium 标签,全局共享(个人助手语义)。页面镜像到工作区
 抽屉·浏览器页供用户实时共见;用户接管在抽屉页原生完成。检索、查资料、
 操作网页用本组工具(与 terminal 互补:那是本机命令,这是真实浏览器);
-截图经 image_loaded 标记转持久化图片消息(多模态模型直接看图)。
+截图经 image_loading 请求标记转持久化图片消息(多模态模型直接看图)。
 
 按 AI 心智分两面:tab 管标签生命周期;action 操作/观察单个标签页——
 操作(navigate/click/type/key/scroll)、观察(screenshot/read)、
@@ -34,7 +34,7 @@ type BrowserIO interface {
 	UploadBrowser(ctx context.Context, tabID, selector, files string) (string, error)
 	/* ReadBrowser 读页面(modes 见工具说明;selector 供 html/element 定位) */
 	ReadBrowser(ctx context.Context, tabID, mode, selector string, chars, timeoutMs int) (string, error)
-	/* ScreenshotBrowser 截图(默认视口,fullPage=true 截整页;落盘+image_loaded 标记;note=看图目的;timeoutMs=等首帧上限) */
+	/* ScreenshotBrowser 截图(默认视口,fullPage=true 截整页;落盘+image_loading 请求标记;note=看图目的;timeoutMs=等首帧上限) */
 	ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error)
 	/* EvalBrowser 页面内执行 JS(改 DOM / 读状态;返回求值结果) */
 	EvalBrowser(ctx context.Context, tabID, js string) (string, error)

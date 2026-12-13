@@ -4,7 +4,7 @@
 真实浏览器 + 抽屉实时共见，经 /api/browser/bridge WS 转发并等回执）优先；
 桥未连接时用无头后端（chromedp 驱动本机 Chrome/Edge，见 browser_headless.go）
 兜底——抽屉/共见是桌面端独有，能力面跨端一致。截图统一 core 落盘并走
-image_loaded 通道转持久化图片消息。服务无页面状态,换代不重建;桥断线由
+image_loading 请求标记转持久化图片消息。服务无页面状态,换代不重建;桥断线由
 desktop 自动重连。
 */
 package service
@@ -370,7 +370,7 @@ ScreenshotBrowser 截图:两个后端都回分屏 PNG base64(整页按视口高�
 原生分辨率——一张大图会被视觉模型压缩到看不清),core 逐张落盘 workspace/
 browser/<tabID>-<时间戳>-<序号>.png(每张一个新文件——图片按路径进上下文与
 时间线,同名覆写会让历史截图全被最后一张顶掉)。主模型有视觉时每张给一个
-image_loaded 标记(filetools 的 OnLoop 会把批内全部标记合并成一条多图 user
+image_loading 请求标记(filetools 的 OnLoop 会把批内全部标记合并成一条多图 user
 消息),无视觉返回路径文字引导。
 */
 func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error) {
@@ -434,13 +434,16 @@ func (s *BrowserService) saveShots(tabID string, images []string, shotNote, note
 		return head + "\n已保存至 " + strings.Join(paths, "、") + ";当前模型无多模态能力,如需识别请在设置·模型为主模型勾选\"支持视觉\"", nil
 	}
 	note = imageNote(note)
+	/* 工具结果里给的是“请加载”的请求标记 image_loading（此时还没有图片数据）；
+	   filetools 的 OnLoop 把它转成真正的 image_loaded 图片消息。两者不能混用
+	   ——曾共用 image_loaded，模型看到工具结果里的标记会以为自己已经拿到了图。 */
 	markers := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if note != "" {
-			markers = append(markers, `<image_loaded path="`+p+`" note="`+note+`"/>`)
+			markers = append(markers, `<image_loading path="`+p+`" note="`+note+`"/>`)
 			continue
 		}
-		markers = append(markers, `<image_loaded path="`+p+`"/>`)
+		markers = append(markers, `<image_loading path="`+p+`"/>`)
 	}
 	return head + "\n" + strings.Join(markers, "\n"), nil
 }

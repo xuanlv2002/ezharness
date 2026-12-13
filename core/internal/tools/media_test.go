@@ -96,8 +96,8 @@ func TestMediaDoneResultGivesEntry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	/* 不带 image_loaded：media 不替模型决定要不要看图 */
-	if strings.Contains(out, "<image_loaded") {
+	/* 不带 image_loading：media 不替模型决定要不要看图 */
+	if strings.Contains(out, "<image_loading") {
 		t.Fatalf("media 不应自动把图塞进上下文: %q", out)
 	}
 	/* 每个产物都有交付入口；入口里的路径是 URL 编码的（空格→%20，中文→%XX） */

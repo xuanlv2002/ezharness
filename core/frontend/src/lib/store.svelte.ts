@@ -2133,9 +2133,10 @@ class AppStore {
             state: 'done',
           })
         }
-        // 工具结果携带图片加载标记：实时渲染缩略图行（历史路径走
-        // <image_loaded> user 消息，两条路径渲染同一 imgload 块）
-        const marks = [...String(d.content || '').matchAll(/<image_loaded path="([^"]*)"(?: note="([^"]*)")?\s*\/>/g)]
+        // 工具结果携带图片“请求加载”标记（image_loading）：实时渲染缩略图行。
+        // 历史路径走 <image_loaded> user 消息——两者语义不同：前者是请求（此时还没图），
+        // 后者是已经进上下文的图片消息；前端渲染同一 imgload 块。
+        const marks = [...String(d.content || '').matchAll(/<image_loading path="([^"]*)"(?: note="([^"]*)")?\s*\/>/g)]
         const loadedPaths = marks.map((m) => m[1])
         if (loadedPaths.length) {
           bs.push({ kind: 'imgload', uid: this.nuid(), paths: loadedPaths, notes: marks.map((m) => m[2] || '') })
