@@ -525,9 +525,28 @@ globalThis.__ezOne = __ezOne
 globalThis.__ezAbsRect = __ezAbsRect
 `
 
-/* runDeep 在页面里执行一段代码（带深查询前置）。code 是 IIFE 体，可 return。 */
-function runDeep(wc, code) {
-  return wc.executeJavaScript(`(() => { ${DEEP_JS} ${code} })()`, true)
+/* runDeep 在页面里执行一段代码（带深查询前置）。code 是 IIFE 体，可 return。
+
+   executeJavaScript 只回一句 "Script failed to execute."——不说是哪行、什么错，
+   排查只能二分。这里在页面侧把异常接住、把 stack 一起抛回来（真实异常仍然
+   中断调用，只是消息可读了）。 */
+async function runDeep(wc, code) {
+  const body = `(() => { ${DEEP_JS} ${code} })()`
+  /* 走 CDP 的 Runtime.evaluate 而不是 executeJavaScript：WebContentsView 上
+     executeJavaScript 只回一句 "Script failed to execute."（不带位置、也无法
+     在页面侧 try 住），而 CDP 能把异常细节原样带回来。异常包成 sentinel 对象
+     返回，由这里翻成可读错误。 */
+  const wrapped = `(() => { try { return { __ezOk: true, v: (${body}) } } catch (e) { return { __ezOk: false, e: String((e && (e.stack || e.message)) || e) } } })()`
+  const r = await withShotEnv(wc, (cdp) =>
+    cdp('Runtime.evaluate', { expression: wrapped, returnByValue: true, awaitPromise: true }),
+  )
+  const val = r && r.result ? r.result.value : undefined
+  if (val && val.__ezOk === false) throw new Error(`[页面脚本] ${val.e}`)
+  if (r && r.exceptionDetails) {
+    const ed = r.exceptionDetails
+    throw new Error(`[页面脚本] ${(ed.exception && (ed.exception.description || ed.exception.value)) || ed.text}`)
+  }
+  return val ? val.v : val
 }
 
 /* wrapEval 把用户脚本包成 async IIFE 源码:按 async 函数体解析(顶层 await 与
@@ -869,19 +888,9 @@ const executors = {
     const limit = chars > 0 ? chars : 4000
     const wc = tab.view.webContents
     await waitIdle(wc, timeoutMs || 8000)
+    /* readBody 内部自己完成组装并返回 {result}；外层只负责把异常翻成可读信息 */
+    const readBody = async () => {
     let body
-    try {
-      body = await readBody()
-    } catch (e) {
-      /* executeJavaScript 的报错只有一句 "Script failed to execute."，不说是哪一步、
-         哪个 mode——模型只能二分。这里补上调用参数与降级建议。 */
-      const where = `read mode=${mode || 'text'}${selector ? ` selector=${selector}` : ''}`
-      const msg = String((e && e.message) || e)
-      throw new Error(`${where} 执行失败（页面脚本报错）: ${msg}。` +
-        '可改用 selector 精确读、mode=elements 先看结构，或 eval 里自己 querySelector 抠')
-    }
-
-    async function readBody() {
     if (mode === 'elements') {
       body = await runDeep(wc, `
         const attr = (v) => String(v).replace(/"/g, '&quot;')
@@ -995,11 +1004,11 @@ const executors = {
             else if (root.documentElement) text = root.documentElement.innerText || ''
           } catch { text = '' }
           try {
-            text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+            text = text.replace(/[ \t]+/g, ' ').replace(/\s{3,}/g, '\\n\\n').trim()
           } catch { text = '' }
           if (text) parts.push(text)
         }
-        return parts.length ? parts.join('\n\n') : '(空页面)'
+        return parts.length ? parts.join('\\n\\n') : '(空页面)'
       `)
     }
     if (mode === 'elements') {
@@ -1019,6 +1028,17 @@ const executors = {
         note: truncated ? `过长已截断（共 ${total} 字，返回前 ${limit} 字）` : undefined,
       }),
     }
+    }
+    try {
+      return await readBody()
+    } catch (e) {
+      console.error('[browser read] mode=%s selector=%s url=%s', mode, selector, (() => { try { return wc.getURL() } catch { return '(wc gone)' } })())
+      /* executeJavaScript 的报错只有一句 "Script failed to execute."，不说是哪一步、
+         哪个 mode——模型只能二分。这里补上调用参数与降级建议。 */
+      const where = `read mode=${mode || 'text'}${selector ? ` selector=${selector}` : ''}`
+      const msg = String((e && e.message) || e)
+      throw new Error(`${where} 执行失败: ${msg}。` +
+        '可改用 selector 精确读、mode=elements 先看结构，或 eval 里自己 querySelector 抠')
     }
   },
 
