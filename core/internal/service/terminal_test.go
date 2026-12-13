@@ -49,7 +49,7 @@ func TestWaitQuiet(t *testing.T) {
 	if exited || timedOut {
 		t.Fatalf("应等到静默返回, got exited=%v timedOut=%v", exited, timedOut)
 	}
-	if got := sess.screen.text(0); !strings.Contains(got, "hello") {
+	if got := sess.screen.text(0, 0); !strings.Contains(got, "hello") {
 		t.Fatalf("输出没收进屏幕: %q", got)
 	}
 
@@ -255,7 +255,7 @@ func TestTermRunAndResult(t *testing.T) {
 	if r.Job == "" || r.State != "running" {
 		t.Fatalf("run 应立即返回 running 与 job id: %q", out)
 	}
-	res, err := s.TermJobResult(context.Background(), info.ID, r.Job, 5*time.Second)
+	res, err := s.TermJobResult(context.Background(), info.ID, r.Job, 5*time.Second, 0, 0)
 	if err != nil {
 		t.Fatalf("result: %v", err)
 	}
@@ -274,13 +274,13 @@ func TestTermRunAndResult(t *testing.T) {
 	/* 慢任务：先 running（带进度尾部），等够后 done */
 	out, _ = s.RunTerm(context.Background(), info.ID, "sleep 2; echo SLOW_DONE")
 	_ = json.Unmarshal([]byte(out), &r)
-	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 0)
+	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 0, 0, 0)
 	mid := termResult{}
 	_ = json.Unmarshal([]byte(res), &mid)
 	if mid.State != "running" {
 		t.Fatalf("慢任务立即查应为 running: %s", mid.State)
 	}
-	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 6*time.Second)
+	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 6*time.Second, 0, 0)
 	fin := termResult{}
 	_ = json.Unmarshal([]byte(res), &fin)
 	if fin.State != "done" || !strings.Contains(fin.Output, "SLOW_DONE") {
@@ -288,7 +288,7 @@ func TestTermRunAndResult(t *testing.T) {
 	}
 
 	/* 不存在的 job 给明确错误 */
-	if _, err := s.TermJobResult(context.Background(), info.ID, "j999", 0); err == nil {
+	if _, err := s.TermJobResult(context.Background(), info.ID, "j999", 0, 0, 0); err == nil {
 		t.Fatal("不存在的 job 应报错")
 	}
 }

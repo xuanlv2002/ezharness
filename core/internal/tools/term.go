@@ -35,12 +35,12 @@ type TermIO interface {
 	NewTerm(name, desc string) (string, error)
 	/* SendTerm 发送命令/原始键入(id 必填),等输出静默后把这次命令的输出一并返回 */
 	SendTerm(ctx context.Context, id, command string) (string, error)
-	/* ReadTerm 读终端末尾 lines 行(默认 100;命令回显与输出都在里面,非增量) */
-	ReadTerm(id string, lines int) (string, error)
+	/* ReadTerm 读终端末尾 lines 行（默认 100;offset 从末尾往回跳过多少行,用于往前翻页） */
+	ReadTerm(id string, lines, offset int) (string, error)
 	/* RunTerm 发出命令并立即返回任务 id(不等跑完;长任务用这个) */
 	RunTerm(ctx context.Context, id, command string) (string, error)
-	/* TermJobResult 取 run 任务的状态:跑完给输出+退出码,没跑完给进度尾部;wait>0 时最多等这么久 */
-	TermJobResult(ctx context.Context, id, jobID string, wait time.Duration) (string, error)
+	/* TermJobResult 取 run 任务的状态:跑完给一页输出+退出码,没跑完给进度尾部;wait>0 时最多等这么久;lines/offset 同 read 分页 */
+	TermJobResult(ctx context.Context, id, jobID string, wait time.Duration, lines, offset int) (string, error)
 	/* CloseTerm 关闭终端,返回 {"id":..,"closed":true} */
 	CloseTerm(id string) (string, error)
 	/* ListTermsJSON 终端清单(JSON 数组,条目含 id/name/desc/origin/exited) */
@@ -67,9 +67,10 @@ type actionArgs struct {
 	Action  string `json:"action" desc:"run=发出命令立即返回任务id(长任务用这个,不阻塞);result=查 run 任务的状态与结果;send=发送命令并等输出静默返回(短命令用);read=读取终端末尾 n 行"`
 	TabID   string `json:"tabId" desc:"目标终端 id(term_tab 的 list 可查;必须显式指定,没有最近使用兜底)"`
 	Command string `json:"command,omitempty" desc:"send/run:要发送的命令;send 里原始键入 \\u0003=Ctrl+C 中断(纯控制输入不补回车)"`
-	Lines   int    `json:"lines,omitempty" desc:"read:返回末尾多少行,默认 100"`
+	Lines   int    `json:"lines,omitempty" desc:"read/result:返回末尾多少行,默认 read=100、result 完成=200(运行中=30);单页上限 300,更多用 offset 往前翻"`
 	Job     string `json:"job,omitempty" desc:"result:run 返回的任务 id"`
 	WaitMs  int    `json:"waitMs,omitempty" desc:"result:任务没跑完时最多等多少毫秒(默认 0 立即返回;短任务给 5000-20000 可一次调用直接拿到结果,省一次轮询)"`
+	Offset  int    `json:"offset,omitempty" desc:"read/result:从末尾往回跳过多少行,用于往前翻页;返回里的 nextOffset 就是下一页该传的值"`
 }
 
 /* SharedTerm 构造 term_tab / term_action(t 为 nil 返回 nil,测试装配可不注入)。 */
@@ -104,15 +105,16 @@ func SharedTerm(t TermIO) []types.Tool {
 				"action=send 发送命令并等输出静默(最多 10 秒)把输出一并返回——只用于几秒内出结果的短命令、交互式输入(\\u0003=Ctrl+C 中断);"+
 				"到点没静默会带说明,这种情况说明你该用 run 而不是 send。"+
 				"占用规则:AI 发命令即占用该终端(本轮内保持,轮结束自动释放),同一终端同一时刻只被一个会话操作;用户可随时接管,接管后你的操作返回「用户已接管」——如实告知用户并等待。"+
-				"action=read 读终端末尾 n 行(lines 默认 100)——命令回显和输出都在里面,就是肉眼看终端看到的那一块,适合看大段输出与实时进度;"+
-				"**不是增量**:重复读拿到的是同一份内容。"+
-				"返回 JSON:{id,name,desc,exited,output,note;run/result 另有 job,state(running|done),exitCode}。output 是**终端屏幕还原后的多行文本**。",
+				"action=read 读终端末尾一段(lines 默认 100、单页上限 300)——命令回显和输出都在里面,就是肉眼看终端看到的那一块,适合看大段输出与实时进度;"+
+				"**不是增量**:重复读拿到的是同一份内容。返回里 totalLines/range 告诉你共多少行、本页是哪一段;**要更早的输出就用 offset 往前翻**:直接把上次返回的 nextOffset 传回来即可（它就是下一页该传的值）,日志再长也能一路翻到开头,不必反复猜。"+
+				"result 同理完成时给尾部 200 行并带 totalLines/range/nextOffset,可用 offset 往前翻。"+
+				"返回 JSON:{id,name,desc,exited,output,note,totalLines,range,nextOffset;run/result 另有 job,state(running|done),exitCode}。output 是**终端屏幕还原后的多行文本**。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
 					return t.SendTerm(ctx, in.TabID, in.Command)
 				case "read":
-					return t.ReadTerm(in.TabID, in.Lines)
+					return t.ReadTerm(in.TabID, in.Lines, in.Offset)
 				case "run":
 					return t.RunTerm(ctx, in.TabID, in.Command)
 				case "result":
@@ -123,7 +125,7 @@ func SharedTerm(t TermIO) []types.Tool {
 					if wait > termResultMaxWait {
 						wait = termResultMaxWait
 					}
-					return t.TermJobResult(ctx, in.TabID, in.Job, wait)
+					return t.TermJobResult(ctx, in.TabID, in.Job, wait, in.Lines, in.Offset)
 				}
 				return "", fmt.Errorf("未知 action %q(run/result/send/read)", in.Action)
 			}),

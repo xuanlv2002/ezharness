@@ -24,7 +24,7 @@ import (
 const (
 	termScreenCols = 120 // pty 初始尺寸;前端 Resize 会覆盖
 	termScreenRows = 30
-	termScrollMax  = 500 // 回滚行上限(够 read 取默认 100 行还有富余)
+	termScrollMax  = 3000 // 回滚行上限（≈ 每行 120 字宽时约 1.4MB/终端；read 可分页往回翻）
 )
 
 type termScreen struct {
@@ -373,8 +373,28 @@ func (s *termScreen) looksIdle() bool {
 	return false
 }
 
-/* text 回滚 + 可视 渲染成文本;n>0 只要末尾 n 行。 */
-func (s *termScreen) text(n int) string {
+/* text 回滚 + 可视 渲染成文本;n>0 只要一段,offset 从末尾往回跳过多少行。 */
+func (s *termScreen) text(n, offset int) string {
+	lines := s.allLines()
+	end := len(lines) - offset
+	if end < 0 {
+		end = 0
+	}
+	start := 0
+	if n > 0 && end > n {
+		start = end - n
+	}
+	if start > end {
+		start = end
+	}
+	return strings.Join(lines[start:end], "\n")
+}
+
+/* lineCount 是可读总行数(去掉首尾空行后的回滚 + 可视屏)。 */
+func (s *termScreen) lineCount() int { return len(s.allLines()) }
+
+/* allLines 把回滚与可视屏拼成行文本,去掉首尾空行。 */
+func (s *termScreen) allLines() []string {
 	lines := make([]string, 0, len(s.scroll)+len(s.vis))
 	for _, row := range s.scroll {
 		lines = append(lines, trimRow(row))
@@ -388,10 +408,7 @@ func (s *termScreen) text(n int) string {
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	if n > 0 && len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 func trimRow(row []rune) string {

@@ -54,6 +54,10 @@ type termResult struct {
 	Job      string `json:"job,omitempty"`      // run/result：任务 id
 	State    string `json:"state,omitempty"`    // run/result：running | done
 	ExitCode *int   `json:"exitCode,omitempty"` // result：完成后的退出码
+	/* 分页视图：read/result 一次给一页，模型据此往回翻 */
+	TotalLines int    `json:"totalLines,omitempty"` // 可读总行数（回滚 + 可视屏 / 任务输出）
+	Range      string `json:"range,omitempty"`      // 本页行区间，如 "1201-1300/2000"（1 基、含两端）
+	NextOffset int    `json:"nextOffset,omitempty"` // 继续往前翻时该传的 offset（已到顶部则不输出）
 }
 
 /* TermFrame 是 service → WS 订阅者的广播帧(controller 负责编码)。 */
@@ -65,10 +69,14 @@ type TermFrame struct {
 }
 
 const (
-	termRingSize = 256 * 1024 // 每终端输出环形缓冲
+	termRingSize = 2 * 1024 * 1024 // 每终端输出环形缓冲（run 任务重放与 read 都从它取，留足长任务余量）
 	termReadBuf  = 4096
 	termSubsBuf  = 64  // 每订阅者帧队列,满丢帧(重连 hello 兜底)
 	termReadLine = 100 // read 默认返回的末尾行数
+
+	termReadMax   = 300   // read/result 单页行数上限（更多靠 offset 往前翻）
+	termPageChars = 16000 // 单页字符上限，超过保留尾部并提示分页
+	termJobLines  = 200   // result 完成时默认给的尾部行数
 
 	termSendQuiet = 800 * time.Millisecond // send 的静默判定窗:这么久没新输出就算命令做完了
 	termSendWait  = 10 * time.Second       // send 单次等待上限(长驻命令到点先返回,后续靠 read)
@@ -316,8 +324,52 @@ type termJob struct {
 
 const termJobKeep = 30 // 每终端保留的已完成任务数(旧的丢弃)
 
+/*
+pageOutput 把一段多行输出切成“从末尾往回”的一页。
+
+lines<=0 时：已完成的任务默认尾巴 termJobLines 行、运行中的只给尾巴 30 行
+（进度尾部，不把几千行中间输出灌进上下文）。offset 从末尾往回跳过多少行；
+返回本页文本与页区间（1 基、含两端），供模型用 offset 继续往前翻。
+*/
+func pageOutput(output string, lines, offset int, done bool) (string, int, int, int) {
+	all := strings.Split(output, "\n")
+	for len(all) > 0 && strings.TrimSpace(all[0]) == "" {
+		all = all[1:]
+	}
+	for len(all) > 0 && strings.TrimSpace(all[len(all)-1]) == "" {
+		all = all[:len(all)-1]
+	}
+	total := len(all)
+	if lines <= 0 {
+		lines = termJobLines
+		if !done {
+			lines = 30
+		}
+	}
+	if lines > termReadMax {
+		lines = termReadMax
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	end := total - offset
+	if end < 0 {
+		end = 0
+	}
+	start := end - lines
+	if start < 0 {
+		start = 0
+	}
+	return strings.Join(all[start:end], "\n"), total, start + 1, end
+}
+
 /* state 返回 result 给模型的任务状态 JSON：跑完给输出 + 退出码，没跑完给用时与查法。 */
 func (j *termJob) state(output string) string {
+	return j.statePaged(output, 0, 0, 0)
+}
+
+/* statePaged 同 state，额外带分页视图：共多少行、本页区间、往前翻该传的 offset。 */
+func (j *termJob) statePaged(output string, total, from, to int) string {
 	res := termResult{Output: output, Job: j.id, State: "running"}
 	if j.info != nil {
 		res.ID, res.Name, res.Desc, res.Exited = j.info.ID, j.info.Name, j.info.Desc, j.info.Exited
@@ -328,6 +380,14 @@ func (j *termJob) state(output string) string {
 		res.Note = fmt.Sprintf("任务 %s 已完成，退出码 %d，用时 %ds", j.id, j.exitCode, int(j.doneAt.Sub(j.started).Seconds()))
 	} else {
 		res.Note = fmt.Sprintf("任务 %s 仍在运行（已 %ds）。不要空转等待：先做别的或告知用户，稍后用 action=result 查；进度可用 action=read 看", j.id, int(time.Since(j.started).Seconds()))
+	}
+	if total > 0 && from > 0 && to >= from {
+		res.TotalLines = total
+		res.Range = fmt.Sprintf("%d-%d/%d", from, to, total)
+		if from > 1 { // 上面还有，按这个 offset 继续往前翻（offset 从末尾往回数行）
+			res.NextOffset = total - from + 1
+			res.Note += fmt.Sprintf("；上面还有 %d 行，用 offset=%d 往前翻", from-1, res.NextOffset)
+		}
 	}
 	b, err := json.Marshal(res)
 	if err != nil {
@@ -744,15 +804,30 @@ termResultJSON 组装 term_* 操作返回。text 已是屏幕还原好的多行�
 长度兜底(超 8000 字符留末尾并标注)与空输出说明。
 */
 func termResultJSON(info TermInfo, text, note string) string {
+	return termResultPaged(info, text, note, 0, 0, 0)
+}
+
+/*
+termResultPaged 在 JSON 里带上分页视图：共多少行、本页区间、继续往前翻该传的
+offset。total<=0 时不输出分页字段（send 等不分页的场景）。
+*/
+func termResultPaged(info TermInfo, text, note string, total, from, to int) string {
 	text = strings.TrimRight(text, "\n")
-	if r := []rune(text); len(r) > 8000 {
-		text = "…(输出过长,已截断)\n" + string(r[len(r)-8000:])
+	if r := []rune(text); len(r) > termPageChars {
+		text = "…(本页输出过长,已保留尾部；用 offset 往前翻)\n" + string(r[len(r)-termPageChars:])
 	}
 	if strings.TrimSpace(text) == "" {
 		text = "(无输出)"
 	}
 	res := termResult{ID: info.ID, Name: info.Name, Desc: info.Desc,
 		Exited: info.Exited, Output: text, Note: note}
+	if total > 0 && from > 0 && to >= from {
+		res.TotalLines = total
+		res.Range = fmt.Sprintf("%d-%d/%d", from, to, total)
+		if from > 1 { // 上面还有，按这个 offset 继续往前翻（offset 从末尾往回数行）
+			res.NextOffset = total - from + 1
+		}
+	}
 	b, err := json.Marshal(res)
 	if err != nil {
 		return "{}"
@@ -865,7 +940,7 @@ TermJobResult 取 run 任务的状态：跑完给「该命令的输出 + 退出�
 已用时与当前进度尾部。最多等 wait 这么久（没指定就立即返回）——给模型一个
 "顺手等一下"的选项，短任务一次调用就能拿到结果，不必轮询。
 */
-func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, wait time.Duration) (string, error) {
+func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, wait time.Duration, lines, offset int) (string, error) {
 	sess, err := s.Get(id)
 	if err != nil {
 		return "", err
@@ -900,14 +975,12 @@ func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, w
 	}
 	sess.mu.Lock()
 	output := replayOutput(sess.ring, j.mark, sess.screen.cols, sess.screen.rows)
-	if !j.done {
-		/* 还在跑：只给进度尾部，别把几千行中间输出灌进上下文 */
-		lines := strings.Split(output, "\n")
-		if len(lines) > 30 {
-			output = strings.Join(lines[len(lines)-30:], "\n")
-		}
+	page, total, from, to := pageOutput(output, lines, offset, j.done)
+	res := j.state(page)
+	/* 完成的任务带上分页视图：日志长了用 offset 往回翻，不是只能看尾巴 */
+	if j.done {
+		res = j.statePaged(page, total, from, to)
 	}
-	res := j.state(output)
 	sess.mu.Unlock()
 	return res, nil
 }
@@ -916,8 +989,11 @@ func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, w
 ReadTerm 读终端**末尾 N 行**(默认 100)——命令回显与输出都在里面,就是
 肉眼看终端看到的那一块。没有增量游标:读多少次都是同一份快照,不消费、
 不会读空,所以 send 与 read 并发或谁先谁后都不影响结果。
+
+offset 从末尾往回跳过多少行:往回翻页用（本次页首行号就是返回里的
+nextOffset），单页超过 termReadMax 行会被截为尾段。
 */
-func (s *TerminalService) ReadTerm(id string, lines int) (string, error) {
+func (s *TerminalService) ReadTerm(id string, lines, offset int) (string, error) {
 	sess, err := s.Get(id)
 	if err != nil {
 		return "", err
@@ -925,11 +1001,26 @@ func (s *TerminalService) ReadTerm(id string, lines int) (string, error) {
 	if lines <= 0 {
 		lines = termReadLine
 	}
+	if lines > termReadMax {
+		lines = termReadMax
+	}
+	if offset < 0 {
+		offset = 0
+	}
 	sess.mu.Lock()
-	text := sess.screen.text(lines)
+	total := sess.screen.lineCount()
+	text := sess.screen.text(lines, offset)
 	info := *sess.info()
 	sess.mu.Unlock()
-	return termResultJSON(info, text, ""), nil
+	end := total - offset
+	if end < 0 {
+		end = 0
+	}
+	from := end - lines + 1
+	if from < 1 {
+		from = 1
+	}
+	return termResultPaged(info, text, "", total, from, end), nil
 }
 
 /* CloseTerm 关闭终端(杀进程树防子进程残留);幂等,返回 closed JSON。 */
