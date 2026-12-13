@@ -16,6 +16,7 @@ ConPTY 发出来的**不是**纯文本,而是屏幕 diff——实测(120x30):
 package service
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -23,21 +24,51 @@ import (
 const (
 	termScreenCols = 120 // pty 初始尺寸;前端 Resize 会覆盖
 	termScreenRows = 30
-	termScrollMax  = 500 // 回滚行上限(够 read 取默认 100 行还有富余)
+	termScrollMax  = 3000      // 回滚行上限（≈ 每行 120 字宽时约 1.4MB/终端；read 可分页往回翻）
+	termHoldMax    = 64 * 1024 // 未完成的转义序列暂存上限（超过就丢弃，避免坏序列卡死输出）
 )
 
 type termScreen struct {
 	cols, rows int
-	vis        [][]rune // 可视屏,长度恒为 rows
+	vis        [][]rune // 可视屏,长度恒为 rows；每列一个 rune，宽字符占两列（第二列是 0 占位）
 	scroll     [][]rune // 回滚(最旧在前)
-	r, c       int      // 光标(0 基)
+	r, c       int      // 光标(0 基,列按显示宽度计)
 	hold       []byte   // 被分片截断的半个 rune / 半条转义序列,留给下次 write
+	/* alt 备用屏(?1049h):全屏程序(vim/less/htop)在它上面重绘。开启时内容
+	   不进回滚、退出时恢复主屏——否则一次 less 就能把整屏重绘垃圾写进 AI 的
+	   回滚区,读出来的全是乱码。savedVis/savedR/savedC 是进入前的现场。 */
+	alt      bool
+	savedVis [][]rune
+	savedR   int
+	savedC   int
+	/* wrapNext 真实终端的“待换行”语义:写满最后一列后并不立即换行,
+	   而是在下一个字符到来时才换。少了它,恰好写满一行的输出会多出一个空行。 */
+	wrapNext bool
+	// onJobDone 由 TerminalService 注入:run 动作的完成哨兵(OSC 7777)到达时回调,
+	// 参数是 job id 与退出码。屏模型本身不关心 job 的含义。
+	onJobDone func(job string, exitCode int)
 }
 
 func newTermScreen(cols, rows int) *termScreen {
 	s := &termScreen{}
 	s.resize(cols, rows)
 	return s
+}
+
+/* noteJobDone 解析哨兵载荷 "<job>;<exit>" 并回调。格式不对就忽略（不是我们的序列）。 */
+func (s *termScreen) noteJobDone(body string) {
+	if s.onJobDone == nil {
+		return
+	}
+	job, code, ok := strings.Cut(body, ";")
+	if !ok {
+		return
+	}
+	n, err := strconv.Atoi(strings.TrimRight(code, " \t\r"))
+	if err != nil {
+		return
+	}
+	s.onJobDone(job, n)
 }
 
 /* resize 屏尺寸变化:高度差在回滚缓冲与可视屏之间挪,光标夹回屏内。 */
@@ -105,24 +136,32 @@ func (s *termScreen) write(p []byte) {
 		case b == 0x1b:
 			n, ok := s.escape(p[i:])
 			if !ok {
+				if len(p)-i > termHoldMax { // 坏序列不能把输出永久卡死:超限就丢字节继续
+					i++
+					continue
+				}
 				s.hold = append(s.hold, p[i:]...)
 				return
 			}
 			i += n
 		case b == '\n':
 			s.lineDown()
+			s.wrapNext = false
 			i++
 		case b == '\r':
 			s.c = 0
+			s.wrapNext = false
 			i++
 		case b == '\b':
 			if s.c > 0 {
 				s.c--
 			}
+			s.wrapNext = false
 			i++
 		case b == '\t':
 			s.c = (s.c/8 + 1) * 8
 			s.clamp()
+			s.wrapNext = false
 			i++
 		case b < 0x20 || b == 0x7f: // 其余控制字符(响铃/垂直制表…)不影响文本
 			i++
@@ -142,32 +181,69 @@ func (s *termScreen) write(p []byte) {
 	}
 }
 
-/* put 在光标处写一个字符(超出右边界先换行)。 */
+/*
+put 在光标处写一个字符。
+
+列按**显示宽度**计：中文/全角/emoji 占两列，第二个位置放 0 占位符
+（渲染与裁剪时跳过）。这是以前输出“错位/混乱”的主因：以前一个汉字只算
+一列，真实终端算两列，于是超过几十个汉字后模型认定的行尾与真实行尾不再
+一致，readline/pump 的光标定位就落到错行上，文本碎成几截。
+*/
 func (s *termScreen) put(ch rune) {
-	if s.c >= s.cols {
+	w := runeWidth(ch)
+	if w == 0 { // 组合字符/零宽符：附在上一个字符上，不改列位
+		return
+	}
+	if s.wrapNext || s.c+w > s.cols {
+		if w == 2 && s.c == s.cols-1 { // 宽字符塞不下最后一列：那一列留空，与真实终端一致
+			if row := s.vis[s.r]; s.c < len(row) {
+				row[s.c] = ' '
+			}
+		}
 		s.lineDown()
 	}
+	s.wrapNext = false
 	row := s.vis[s.r]
 	for len(row) < s.c {
 		row = append(row, ' ')
 	}
-	if len(row) == s.c {
-		row = append(row, ch)
-	} else {
-		row[s.c] = ch // 覆写:行尾更长的旧内容留着(与终端一致)
+	/* 覆写前把宽字符的另一半抹掉，否则半边汉字残留在行里 */
+	if s.c < len(row) && row[s.c] == 0 && s.c > 0 {
+		row[s.c-1] = ' '
+	}
+	if s.c+1 < len(row) && row[s.c+1] == 0 {
+		row[s.c+1] = ' '
+	}
+	for len(row) < s.c+1 {
+		row = append(row, ' ')
+	}
+	row[s.c] = ch
+	if w == 2 { // 第二列占位：渲染时跳过，但保留列位
+		if len(row) <= s.c+1 {
+			row = append(row, 0)
+		} else {
+			row[s.c+1] = 0
+		}
 	}
 	s.vis[s.r] = row
-	s.c++
+	s.c += w
+	if s.c >= s.cols { // 刚好写满：下个字符到来时才换行
+		s.c = s.cols - 1
+		s.wrapNext = true
+	}
 }
 
 /* lineDown 下移一行(已在末行则滚屏),回到行首——ConPTY 的换行都是 CRLF。 */
 func (s *termScreen) lineDown() {
 	s.c = 0
+	s.wrapNext = false
 	if s.r < s.rows-1 {
 		s.r++
 		return
 	}
-	s.pushScroll(s.vis[0])
+	if !s.alt { // 备用屏滚出的内容不该污染回滚区
+		s.pushScroll(s.vis[0])
+	}
 	copy(s.vis, s.vis[1:])
 	s.vis[s.rows-1] = nil
 }
@@ -194,11 +270,16 @@ func (s *termScreen) escape(p []byte) (int, bool) {
 		s.csi(string(params), p[i])
 		return i + 1, true
 	case ']': // OSC(窗口标题、ConPTY 通知):跳到 BEL 或 ST
+		/* 自定义 OSC 7777;<job>;<exit> 是 run 动作的完成哨兵：不上屏，只记完成状态。
+		   用 OSC 而不是 echo 一行标记——标记会混进 read 的输出被模型当正文。 */
 		for i := 2; i < len(p); i++ {
-			if p[i] == 0x07 {
-				return i + 1, true
-			}
-			if p[i] == 0x1b && i+1 < len(p) && p[i+1] == '\\' {
+			if p[i] == 0x07 || (p[i] == 0x1b && i+1 < len(p) && p[i+1] == '\\') {
+				if body := p[2:i]; len(body) > 5 && string(body[:5]) == "7777;" {
+					s.noteJobDone(string(body[5:]))
+				}
+				if p[i] == 0x07 {
+					return i + 1, true
+				}
 				return i + 2, true
 			}
 		}
@@ -217,10 +298,30 @@ func isCSIParam(b byte) bool {
 	return (b >= '0' && b <= '9') || b == ';' || b == '?' || b == '>' || b == '<' || b == '=' || b == ':'
 }
 
-/* csi 处理会影响文本布局的 CSI;颜色/模式/查询一律忽略。 */
+/* csi 处理会影响文本布局的 CSI;颜色/查询一律忽略。 */
 func (s *termScreen) csi(params string, final byte) {
-	if params != "" && (params[0] == '?' || params[0] == '>' || params[0] == '<' || params[0] == '=') {
-		return // 模式设置/私有查询
+	/* 私有模式（?开头）：只关心备用屏切换。全屏程序（vim/less/htop）
+	   在备用屏上重绘，不隔离的话整屏刷新的转义会当作正文写进回滚区。 */
+	if strings.HasPrefix(params, "?") {
+		modes := parseCSIParams(params[1:])
+		switch final {
+		case 'h':
+			for _, m := range modes {
+				if m == 47 || m == 1047 || m == 1049 {
+					s.enterAlt()
+				}
+			}
+		case 'l':
+			for _, m := range modes {
+				if m == 47 || m == 1047 || m == 1049 {
+					s.leaveAlt()
+				}
+			}
+		}
+		return
+	}
+	if params != "" && (params[0] == '>' || params[0] == '<' || params[0] == '=') {
+		return // 设备属性/查询
 	}
 	n := parseCSIParams(params)
 	arg := func(i, def int) int {
@@ -229,9 +330,13 @@ func (s *termScreen) csi(params string, final byte) {
 		}
 		return def
 	}
+	s.wrapNext = false
 	switch final {
 	case 'H', 'f': // 绝对定位(行;列,1 基)
 		s.r, s.c = arg(0, 1)-1, arg(1, 1)-1
+		s.clamp()
+	case 'd': // 只定行(VPA)
+		s.r = arg(0, 1) - 1
 		s.clamp()
 	case 'A':
 		s.r -= arg(0, 1)
@@ -260,6 +365,131 @@ func (s *termScreen) csi(params string, final byte) {
 		s.eraseLine(arg(0, 0))
 	case 'J':
 		s.eraseScreen(arg(0, 0))
+	case 'X': // 擦除光标处 n 个字符(不挪光标)
+		s.eraseChars(arg(0, 1))
+	case 'P': // 删除光标处 n 个字符(后面左移)
+		s.deleteChars(arg(0, 1))
+	case '@': // 光标处插入 n 个空白(与尾部右移)
+		s.insertChars(arg(0, 1))
+	case 'L': // 光标行插入 n 空行
+		s.insertLines(arg(0, 1))
+	case 'M': // 删除光标起 n 行
+		s.deleteLines(arg(0, 1))
+	case 'S': // 上滚 n 行(不挪光标)
+		s.scrollUp(arg(0, 1))
+	case 'T': // 下滚 n 行
+		s.scrollDown(arg(0, 1))
+	}
+}
+
+/* enterAlt 进备用屏：存现场、清屏。重复进入不再覆盖现场。 */
+func (s *termScreen) enterAlt() {
+	if s.alt {
+		return
+	}
+	s.alt = true
+	s.savedVis = append([][]rune(nil), s.vis...)
+	s.savedR, s.savedC = s.r, s.c
+	for i := range s.vis {
+		s.vis[i] = nil
+	}
+	s.r, s.c = 0, 0
+	s.wrapNext = false
+}
+
+/* leaveAlt 退出备用屏：还原进入前的屏幕与光标。 */
+func (s *termScreen) leaveAlt() {
+	if !s.alt {
+		return
+	}
+	s.alt = false
+	if s.savedVis != nil {
+		s.vis = s.savedVis
+		if len(s.vis) < s.rows {
+			s.vis = append(s.vis, make([][]rune, s.rows-len(s.vis))...)
+		} else if len(s.vis) > s.rows {
+			s.vis = s.vis[len(s.vis)-s.rows:]
+		}
+	}
+	s.r, s.c = s.savedR, s.savedC
+	s.savedVis = nil
+	s.clamp()
+	s.wrapNext = false
+}
+
+/* eraseChars 把光标起 n 列清成空白(ECH)。 */
+func (s *termScreen) eraseChars(n int) {
+	row := s.vis[s.r]
+	for i := s.c; i < s.c+n && i < len(row); i++ {
+		row[i] = ' '
+	}
+	s.vis[s.r] = row
+}
+
+/* deleteChars 删光标起 n 个字符，后面的内容左移，尾部补空(DCH)。 */
+func (s *termScreen) deleteChars(n int) {
+	row := s.vis[s.r]
+	if s.c >= len(row) {
+		return
+	}
+	n = min(n, len(row)-s.c)
+	row = append(row[:s.c], row[s.c+n:]...)
+	s.vis[s.r] = row
+}
+
+/* insertChars 光标处插 n 空白，向右挤出尾部(ICH)。 */
+func (s *termScreen) insertChars(n int) {
+	row := s.vis[s.r]
+	for len(row) < s.c {
+		row = append(row, ' ')
+	}
+	blank := make([]rune, n)
+	for i := range blank {
+		blank[i] = ' '
+	}
+	row = append(row[:s.c], append(blank, row[s.c:]...)...)
+	if len(row) > s.cols {
+		row = row[:s.cols]
+	}
+	s.vis[s.r] = row
+}
+
+/* insertLines 在当前行插入 n 个空行，下部行下移（超出屏底丢弃）(IL)。 */
+func (s *termScreen) insertLines(n int) {
+	n = min(n, s.rows-s.r)
+	copy(s.vis[s.r+n:], s.vis[s.r:]) // 尾部重叠要先拷
+	for i := s.r; i < s.r+n; i++ {
+		s.vis[i] = nil
+	}
+}
+
+/* deleteLines 删当前行起 n 行，下部上补空(DL)。 */
+func (s *termScreen) deleteLines(n int) {
+	n = min(n, s.rows-s.r)
+	copy(s.vis[s.r:], s.vis[s.r+n:])
+	for i := s.rows - n; i < s.rows; i++ {
+		s.vis[i] = nil
+	}
+}
+
+/* scrollUp 整屏上滚 n 行（停在底部栏的程序会用它刷新区）。 */
+func (s *termScreen) scrollUp(n int) {
+	n = min(n, s.rows)
+	for i := 0; i < n; i++ {
+		if !s.alt {
+			s.pushScroll(s.vis[0])
+		}
+		copy(s.vis, s.vis[1:])
+		s.vis[s.rows-1] = nil
+	}
+}
+
+/* scrollDown 整屏下滚 n 行，顶部补空。 */
+func (s *termScreen) scrollDown(n int) {
+	n = min(n, s.rows)
+	copy(s.vis[n:], s.vis[:s.rows-n])
+	for i := 0; i < n; i++ {
+		s.vis[i] = nil
 	}
 }
 
@@ -348,8 +578,28 @@ func (s *termScreen) looksIdle() bool {
 	return false
 }
 
-/* text 回滚 + 可视 渲染成文本;n>0 只要末尾 n 行。 */
-func (s *termScreen) text(n int) string {
+/* text 回滚 + 可视 渲染成文本;n>0 只要一段,offset 从末尾往回跳过多少行。 */
+func (s *termScreen) text(n, offset int) string {
+	lines := s.allLines()
+	end := len(lines) - offset
+	if end < 0 {
+		end = 0
+	}
+	start := 0
+	if n > 0 && end > n {
+		start = end - n
+	}
+	if start > end {
+		start = end
+	}
+	return strings.Join(lines[start:end], "\n")
+}
+
+/* lineCount 是可读总行数(去掉首尾空行后的回滚 + 可视屏)。 */
+func (s *termScreen) lineCount() int { return len(s.allLines()) }
+
+/* allLines 把回滚与可视屏拼成行文本,去掉首尾空行。 */
+func (s *termScreen) allLines() []string {
 	lines := make([]string, 0, len(s.scroll)+len(s.vis))
 	for _, row := range s.scroll {
 		lines = append(lines, trimRow(row))
@@ -363,10 +613,7 @@ func (s *termScreen) text(n int) string {
 	for len(lines) > 0 && lines[len(lines)-1] == "" {
 		lines = lines[:len(lines)-1]
 	}
-	if n > 0 && len(lines) > n {
-		lines = lines[len(lines)-n:]
-	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 func trimRow(row []rune) string {
@@ -374,5 +621,59 @@ func trimRow(row []rune) string {
 	for end > 0 && (row[end-1] == ' ' || row[end-1] == 0) {
 		end--
 	}
-	return string(row[:end])
+	var b strings.Builder
+	b.Grow(end)
+	for _, r := range row[:end] {
+		if r == 0 { // 宽字符第二列的占位符，不输出（否则就是 NUL 乱码）
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+/*
+runeWidth 返回字符占的列数：中文/全角/emoji 占 2 列，组合符占 0 列。
+
+这是输出“错位”的根：真实终端按显示宽度排版，以前按 rune 个数算列，
+输出里一出现中文，模型算的行尾就比真实的短一半，readline 的绝对定位、
+进度条的 \r 回写全都落到错的位置上，读出来就是碎行与重叠。
+*/
+func runeWidth(r rune) int {
+	if r == 0 {
+		return 0
+	}
+	if r < 0x20 || r == 0x7f {
+		return 0
+	}
+	/* 零宽：组合符、变体选择符、ZWJ 等 */
+	switch {
+	case r >= 0x0300 && r <= 0x036f, r >= 0x1ab0 && r <= 0x1aff,
+		r >= 0x1dc0 && r <= 0x1dff, r >= 0x20d0 && r <= 0x20ff,
+		r >= 0xfe00 && r <= 0xfe0f, r >= 0xfe20 && r <= 0xfe2f,
+		r == 0x200b, r == 0x200c, r == 0x200d, r == 0xfeff:
+		return 0
+	}
+	/* 宽：CJK、假名、韩文、全角、常见 emoji */
+	switch {
+	case r >= 0x1100 && r <= 0x115f, // 韩文字母
+		r >= 0x2e80 && r <= 0x303e, // CJK 部首/符号
+		r >= 0x3041 && r <= 0x33ff, // 假名、CJK 兼容
+		r >= 0x3400 && r <= 0x4dbf, // CJK 扩展 A
+		r >= 0x4e00 && r <= 0x9fff, // CJK 基本区
+		r >= 0xa000 && r <= 0xa4cf, // 彝文
+		r >= 0xa960 && r <= 0xa97f,
+		r >= 0xac00 && r <= 0xd7a3, // 韩文音节
+		r >= 0xf900 && r <= 0xfaff, // CJK 兼容表意
+		r >= 0xfe10 && r <= 0xfe19,
+		r >= 0xfe30 && r <= 0xfe6f,
+		r >= 0xff00 && r <= 0xff60, // 全角
+		r >= 0xffe0 && r <= 0xffe6,
+		r >= 0x1f300 && r <= 0x1f64f, // emoji
+		r >= 0x1f680 && r <= 0x1f6ff,
+		r >= 0x1f900 && r <= 0x1f9ff,
+		r >= 0x20000 && r <= 0x3fffd: // CJK 扩展 B+
+		return 2
+	}
+	return 1
 }

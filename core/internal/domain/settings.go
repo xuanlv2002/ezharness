@@ -117,13 +117,22 @@ type Settings struct {
 	MaxIterations    int      `json:"maxIterations"`        // 单轮对话的最大模型迭代次数（0 = 默认 64，上限 128；随 Reassemble 生效）
 	DebugMode        bool     `json:"debugMode"`            // 调试模式：把每次模型请求的全量输入写进日志（modeldump 实时读取，即改即生效）
 	PinnedApps       []string `json:"pinnedApps,omitempty"` // 钉到桌面小助手的快应用名（快应用页/宠物窗轮询读取，即改即生效）
-	OffloadThreshold int      `json:"offloadThreshold"`     // 工具结果卸载阈值（字节；超过即卸载到文件只留头尾摘要，0=默认 4096；头尾各随阈值分档封顶 1KB；随 Reassemble 生效）
+	OffloadThreshold int      `json:"offloadThreshold"`     // 工具结果卸载阈值（字节；超过即卸载到文件只留头尾摘要，0=默认 DefaultOffloadThreshold；头尾各随阈值分档封顶 1KB；随 Reassemble 生效）
 	/* 生成类模型（image/audio/video）每日调用配额（agent 工具与 OpenAPI 同一计数；
 	0 = 用默认。这三类按次计费且单价高，配额是审批之外的第二道闸 */
 	GenQuotaImage int `json:"genQuotaImage,omitempty"`
 	GenQuotaAudio int `json:"genQuotaAudio,omitempty"`
 	GenQuotaVideo int `json:"genQuotaVideo,omitempty"`
 }
+
+/*
+DefaultOffloadThreshold 是工具结果卸载的出厂阈值（字节）。
+
+设定得偏大：常见的 grep/terminal/build 输出在 10K 以内都能原样进上下文，
+不必每次先卸载再 read_file 取回（那是白耗一轮）。超过它的结果仍会卸载，
+按工具结果里的路径用 read_file 分页回放。
+*/
+const DefaultOffloadThreshold = 10240
 
 /* 生成类配额默认值（设置页可改；计数单位：image=张、audio/video=次）。 */
 const (
@@ -197,9 +206,10 @@ type MediaJob struct {
 */
 func DefaultSettings() Settings {
 	return Settings{
-		SystemExtra: "",
-		TrimPercent: 75,
-		CloseToTray: false,
-		PetEnabled:  true,
+		SystemExtra:      "",
+		TrimPercent:      75,
+		CloseToTray:      false,
+		PetEnabled:       true,
+		OffloadThreshold: DefaultOffloadThreshold,
 	}
 }

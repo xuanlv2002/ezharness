@@ -48,6 +48,7 @@ import (
 	"ezharness/core/internal/warp/modeldump"
 	"ezharness/core/internal/warp/noempty"
 	"ezharness/core/internal/warp/reasoningeffort"
+	"ezharness/core/internal/warp/sessionctx"
 	"ezharness/core/internal/warp/toolarg"
 	"ezharness/core/internal/warp/visionguard"
 )
@@ -192,6 +193,11 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	}
 	if maxIters > 128 {
 		maxIters = 128
+	}
+	/* 卸载阈值同样回落代码里的出厂值：零值设置快照不能把默认打回 ezloop 的 4096 */
+	offloadTh := st.OffloadThreshold
+	if offloadTh <= 0 {
+		offloadTh = domain.DefaultOffloadThreshold
 	}
 
 	prefs := s.Sess.Prefs()
@@ -390,10 +396,16 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
 	agent := core.NewAgent(provider,
 		core.WithModelWarp(modelWarps...),
-		core.WithToolWarp(toolarg.Warp(s.Fsys), limit.Warp(4), safetool.Warp()),
+		core.WithToolWarp(toolarg.Warp(s.Fsys), limit.Warp(4), safetool.Warp(),
+			sessionctx.Warp(sessionIDOf(s), sessionNameOf(s))), // 会话身份进 ctx：共享终端的占用与互斥据此判断
 		core.WithTools(agentTools...),
 		core.WithHooks(
-			sys,                          // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
+			sys, // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
+			hooks.NewGuide("guide-term", tools.TermGuide()),         // 工具场景：何时用 run / send、怎么读日志、接管后怎么做
+			hooks.NewGuide("guide-browser", tools.BrowserGuide()),   // 核样式用 eval 取数值、截图给 selector、接管后停下
+			hooks.NewGuide("guide-plan", tools.PlanGuide()),         // 计划的启用条件与收尾时机
+			hooks.NewGuide("guide-callback", tools.CallbackGuide()), // 定时回调的启用时机
+			hooks.NewGuide("guide-media", tools.MediaGuide()),       // 何时该想到生成图片/语音/视频
 			traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
 			hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
 			contextfix.New(),
@@ -415,10 +427,10 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 					return filepath.ToSlash(p)
 				})),
 			mcpHook,
-			offload.New(s.Fsys, offload.WithThreshold(st.OffloadThreshold),
+			offload.New(s.Fsys, offload.WithThreshold(offloadTh),
 				/* 头、尾摘要各随阈值分档但封顶（默认 512，最大 1KB），
 				   避免阈值调大后卸载结果仍占满上下文。 */
-				func(o *offload.Options) { o.Head = offloadHead(st.OffloadThreshold) },
+				func(o *offload.Options) { o.Head = offloadHead(offloadTh) },
 				offload.WithSkip(askuser.ToolName, task.ToolName, skilltool.ToolName), offload.WithReplayTool("read_file"),
 				offload.WithAbs(func(p string) string { // 提示给绝对路径：模型不知道 FS 挂载基准，按工作目录拼相对路径必错
 					if abs, err := filepath.Abs(p); err == nil {
@@ -426,9 +438,11 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 					}
 					return p
 				})), // load_skill 返回的指令集是后续行动依据,卸载再回读纯浪费
-			hooks.NewGuard(s.Fsys, window), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
-			trimHook,                       // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
-			s.Sess,                         // 最后落盘
+			hooks.NewGuard(s.Fsys, window, dataDirAbs()), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
+			trimHook, // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
+			/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */
+			hooks.NewReleaseOwner(a.Term, a.Browser, sessionIDOf(s)),
+			s.Sess, // 最后落盘
 		),
 		core.WithLoopParams(core.LoopParams{MaxIterations: maxIters}),
 		core.WithStreaming(true),
@@ -447,13 +461,43 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 }
 
 /*
+sessionIDOf 给工具调用提供**唯一**的会话标识（占用互斥与释放的键）。
+
+不能用标题：标题来自本代首条用户消息，不同会话很可能同名（都发“你好”、从
+同一话题分出两个分支），拿标题当键会让互斥失效、轮结束释放还会把别人的锁
+放掉。
+*/
+func sessionIDOf(s *domain.Session) func() string {
+	return func() string { return s.ID }
+}
+
+/*
+sessionNameOf 给工具调用提供人可读的展示名（只用于拒绝提示）。
+
+优先标题（人看得懂），为空回落 id；分身（fork）沿用所属线根的标题并注明，
+模型据此知道是谁在占用共享资源。
+*/
+func sessionNameOf(s *domain.Session) func() string {
+	return func() string {
+		label := strings.TrimSpace(s.Sess.Title())
+		if label == "" {
+			label = s.ID
+		}
+		if s.ID != s.RootID && s.RootID != "" {
+			label += "（分身）"
+		}
+		return "会话 " + label
+	}
+}
+
+/*
 	Reassemble 重建全部存活分支的 agent（配置变更后；运行中的分支
 
 跳过——保留旧 wiring 到其轮结束，下次变更追平）。活动分支 busy
 仍返回 ErrBusy 保持前端提示语义。
 */
 func (a *AgentService) Reassemble(st domain.Settings) error {
-	if a.Hub.ActiveSession().Busy() {
+	if s := a.Hub.ActiveSession(); s != nil && s.Busy() {
 		return domain.ErrBusy
 	}
 	for _, s := range a.Hub.Sessions() {
@@ -466,13 +510,12 @@ func (a *AgentService) Reassemble(st domain.Settings) error {
 }
 
 // offloadHead 返回卸载后头、尾各保留的字节数：随阈值分档但封顶。
-// 默认阈值 4096 → 每侧 512 字节；阈值 >= 8192 时每侧最多 1024；
-// 极小阈值下每侧不超过阈值一半。卸载的目的是缩小上下文，摘要若与阈值
+// 默认阈值 10240 → 每侧 1024 字节（封顶）；极小阈值下每侧不超过阈值一半。卸载的目的是缩小上下文，摘要若与阈值
 // 等长，多个大结果很快又把上下文灌满，模型仍要 read_file 补细节，
 // 等于两头都输。
 func offloadHead(threshold int) int {
 	if threshold <= 0 {
-		threshold = offload.DefaultThreshold
+		threshold = domain.DefaultOffloadThreshold
 	}
 	head := threshold / 8
 	if head < 256 {
@@ -492,7 +535,8 @@ func offloadHead(threshold int) int {
 
 查表键是工具名；合并式工具（term_action / browser_action）先试
 "工具名:action"。只读清单类动作恒免审；未知工具默认审批。运行时读设置
-快照（缺项回落内置默认），改策略即时生效（无需重建 agent）。
+快照——它是"内置默认 ← 覆盖项"合并后的完整表（LoadToolRules），改策略即时
+生效（无需重建 agent）。
 */
 func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 	name, action := ruleKeyOf(c)
@@ -506,9 +550,6 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 		return false // 未配置的能力调用只会得到“当前无此能力”的告知，无副作用，不打扰用户审批
 	}
 	rule := findRule(a.Hub.ToolRulesSnapshot(), name, action)
-	if rule == nil {
-		rule = findRule(domain.DefaultToolRules(), name, action) // 存量档缺项回落默认
-	}
 	if rule == nil {
 		return true
 	}
@@ -671,6 +712,22 @@ func matchMcp(list []string, white bool, key string) bool {
 
 /* isSpaceByte 命令词边界字符（空白）。 */
 func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' }
+
+/*
+dataDirAbs 返回数据目录的绝对路径（进程 cwd 即数据目录，启动时 chdir 过去）。
+
+给路径提示用：模型拿到的必须是能直接喂给 read_file / file:// 的绝对路径。
+*/
+func dataDirAbs() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	if abs, err := filepath.Abs(wd); err == nil {
+		return abs
+	}
+	return wd
+}
 
 /*
 ResolveWorkDir 把工作目录配置解析为绝对路径：空 = 数据目录下 workspace/

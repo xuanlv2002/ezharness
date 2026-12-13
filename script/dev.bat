@@ -4,6 +4,9 @@ rem chain: frontend build -> copy dist to core/web/dist -> go build (release/dev
 rem release/dev is the local dev folder: build output AND runtime data live there
 rem usage: script\dev.bat [--version 1.0.0]  (--version overrides the build
 rem       version for this run only; version.yaml and working tree untouched)
+rem dev build and an installed release can run side by side: different userData
+rem and data dir (dev lives in release\dev), so single-instance takes effect separately.
+rem build version comes from version.yaml (same as release builds).
 setlocal EnableExtensions
 rem enable model dump (print full model input per request to terminal and data/logs/); release builds leave it unset
 set "EZ_MODEL_DUMP=1"
@@ -22,6 +25,11 @@ shift & shift
 goto parse
 :parsed
 
+rem resolve build version: --version wins, else version.yaml
+set "VERSION=%DEV_VERSION%"
+if not defined VERSION for /f "tokens=2" %%v in ('findstr /b /c:"version:" script\version.yaml') do set "VERSION=%%v"
+set "LDFLAGS=-X ezharness/core/internal/config.Version=%VERSION%"
+
 if not defined DEV_VERSION goto no_ver
 echo [dev] version override: v%DEV_VERSION% (build artifact only, version.yaml untouched)
 copy /y "%ROOT%\core\frontend\package.json" "%ROOT%\core\frontend\package.json.devbak" >nul
@@ -38,10 +46,10 @@ if not "%RC%"=="0" exit /b %RC%
 
 powershell -NoProfile -Command "Remove-Item -Recurse -Force core/web/dist -ErrorAction SilentlyContinue; Copy-Item -Recurse core/frontend/dist core/web/dist"
 
-echo [dev] building core...
+echo [dev] building core (version %VERSION%)...
 if not exist release\dev mkdir release\dev
 cd core
-go build -o ..\release\dev\ezharness-core.exe .
+go build -ldflags "%LDFLAGS%" -o ..\release\dev\ezharness-core.exe .
 if errorlevel 1 exit /b 1
 cd ..
 
@@ -58,5 +66,7 @@ set "EZHARNESS_ROOT=%ROOT%\release\dev"
 if errorlevel 1 exit /b 1
 
 echo [dev] starting desktop...
+echo [dev] version %VERSION% (dev and installed release can run together)
 cd desktop
+set "EZHARNESS_CORE_EXE=%ROOT%\release\dev\ezharness-core.exe"
 call npm run start

@@ -3,7 +3,7 @@ Guard 是上下文兜底 ToolEndHook：估算"当前历史 tokens + 本次工具
 超出模型上下文窗口余量的结果卸载到 .ezloop/offload/，上下文只留头部
 摘要与文件路径——这是结果进入消息历史前的最后防线。
 
-与 offload 的分工：offload 按固定阈值（4096 字节）卸载常规大结果，但
+与 offload 的分工：offload 按设定阈值（默认 10240 字节，设置页可改）卸载常规大结果，但
 skip 名单与 ReplayTool 豁免的结果（read_file 等）不设防；本 hook 按
 窗口余量动态判定，专堵这些豁免漏网（如 read_file 读单行超长文件）。
 装配顺序在 offload 之后：常规大结果先被 offload 改小，到达这里的多
@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"unicode/utf8"
 
 	"github.com/xuanlv2002/ezloop/ext/fs"
@@ -39,11 +40,18 @@ const (
 type Guard struct {
 	fsys   fs.FileSystem
 	window int
+	dir    string // 数据目录的绝对路径（提示里给可直接用的路径）
 }
 
-/* NewGuard window 为模型上下文窗口（tokens），非正值时 hook 不动作。 */
-func NewGuard(fsys fs.FileSystem, window int) *Guard {
-	return &Guard{fsys: fsys, window: window}
+/*
+NewGuard window 为模型上下文窗口（tokens），非正值时 hook 不动作；
+dataDir 是数据目录绝对路径——卸载落在它的 .ezloop/offload/ 下。
+
+必须给绝对路径：read_file 与 file:// 入口都按绝对路径解析，相对路径会让模型
+在“按这个路径回放”时直接报文件不存在。
+*/
+func NewGuard(fsys fs.FileSystem, window int, dataDir string) *Guard {
+	return &Guard{fsys: fsys, window: window, dir: filepath.ToSlash(filepath.Join(dataDir, guardDir))}
 }
 
 func (g *Guard) Name() string { return "guard" }
@@ -60,9 +68,12 @@ func (g *Guard) OnToolEnd(ctx context.Context, state *types.LoopState, result *t
 
 	head := string([]rune(result.Content)[:min(guardHead, runes)])
 	sum := sha256.Sum256(append([]byte(result.Name+"\x00"), result.Content...))
-	path := guardDir + "/" + result.Name + "-" + hex.EncodeToString(sum[:6]) + ".txt"
-	note := fmt.Sprintf("[输出共 %d 字符，当前上下文约 %d/%d tokens，余量放不下完整结果，已卸载到 %s；如需查看请用 read_file 按行分段读取（offset/limit），勿整文件回放]",
-		runes, used, g.window, path)
+	/* 写到数据目录下的绝对路径（fsys 按工作目录解析相对路径，而提示里的路径要能被
+	   read_file 直接打开，两者基准不同——统一用绝对路径避开这类歧义） */
+	path := filepath.ToSlash(filepath.Join(g.dir, result.Name+"-"+hex.EncodeToString(sum[:6])+".txt"))
+	note := fmt.Sprintf("[输出共 %d 字符，当前上下文约 %d/%d tokens，余量放不下完整结果，已卸载到 %s；"+
+		"如需查看用 read_file 按行分段读它（offset/limit 翻页），不要整文件回放]\npath: %s",
+		runes, used, g.window, path, path)
 	if werr := g.fsys.Write(ctx, path, []byte(result.Content)); werr != nil {
 		result.Content = head + "\n" + note + "（卸载写入失败，超出部分已丢弃）"
 		return nil

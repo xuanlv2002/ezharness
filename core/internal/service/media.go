@@ -8,7 +8,7 @@ video 视频生成）的配置消费方与异步任务引擎。三类模型按�
 goroutine 执行（视频是上游异步任务：提交→轮询→下载成片）；调用方
 （agent 工具 / OpenAPI）短等待拿结果，未完成持任务 id 轮询
 （WaitJob/Job/Jobs）。配额在提交时占用、彻底失败（无产物）退还——
-失败的调用不吃当日额度。产物写 <工作目录>/tmp/（与附件暂存同区）。
+失败的调用不吃当日额度。产物写 <数据目录>/media/（成品跟任务档案走，不随工作目录挪动）。
 任务档案持久（mediajobs.json 封顶 200 条）；core 重启时把未完成任务
 标记失败并退还配额（上游任务 id 已随进程丢失，v1 不续查）。
 */
@@ -26,6 +26,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -515,10 +516,23 @@ func upstreamBrief(body []byte) string {
 	return s
 }
 
-/* ── 产物落盘（与 StashFiles 同区同风格：<工作目录>/tmp/）── */
+/*
+MediaDir 多媒体产物在数据目录下的子目录：成品与 mediajobs.json 同根，
+工作目录挪走也不丢。
+*/
+const MediaDir = "media"
+
+/* ── 产物落盘：<数据目录>/media/（工作目录是 agent 草稿区，成品不混进去）── */
 
 func (s *MediaService) saveGen(ctx context.Context, prefix, ext, mime string, data []byte, url string, embed bool) (domain.GenFile, error) {
-	dir := filepath.ToSlash(filepath.Join(ResolveWorkDir(s.Hub.SettingsSnapshot().WorkDir), "tmp"))
+	dataDir, _ := os.Getwd() // 进程 cwd 即数据目录（启动时 chdir）
+	// 产物路径给绝对路径：模型拿它拼 file:// 入口、对话里的图片卡按它取图，
+	// 相对路径两边都解析不到
+	abs, err := filepath.Abs(dataDir)
+	if err == nil {
+		dataDir = abs
+	}
+	dir := filepath.ToSlash(filepath.Join(dataDir, MediaDir))
 	name := fmt.Sprintf("gen-%s-%d-%s.%s", time.Now().Format("20060102-150405"), s.genSeq.Add(1), prefix, ext)
 	path := dir + "/" + name
 	if err := s.Hub.Fsys.Write(ctx, path, data); err != nil {

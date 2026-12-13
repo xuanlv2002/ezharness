@@ -303,7 +303,7 @@ export interface Settings {
   closeToTray?: boolean
   petEnabled?: boolean // 桌面悬浮球（desktop 壳启动时读取；关=不建窗，右键/设置页可切换）
   maxIterations?: number // 单轮最大模型迭代次数（0/空 = 默认 64，上限 128）
-  offloadThreshold?: number // 工具结果卸载阈值（字节，0 = 默认 4096；超过即卸载到文件只留摘要）
+  offloadThreshold?: number // 工具结果卸载阈值（字节，0 = 默认 10240；超过即卸载到文件只留摘要）
   debugMode?: boolean // 调试模式：模型完整输入写进日志（即改即生效）
   /* 生成类模型每日配额（0 = 默认 image 20 / audio 20 / video 3；agent 工具与 OpenAPI 同一计数） */
   genQuotaImage?: number
@@ -537,10 +537,28 @@ export interface TraceSpan {
 }
 
 export type ApproveLevel = 'ask' | 'black' | 'white' | 'auto'
-export interface ToolRule {
+/* ToolRuleDef 是一条安全配置项的**定义**（来自代码，随版本发布）：这个工具/动作
+   可以怎么配、默认是什么。ToolRuleValue 是用户设的**值**。两者分开：项不落盘，
+   文件里只有值（没改过的项不在里面）。生效值 = values[key] ?? 定义里的默认。 */
+export interface ToolRuleDef {
   key: string
+  tool: string
+  action?: string
+  defaultLevel: ApproveLevel
+  defaultList?: string[]
+  listKind: '' | 'path' | 'command' | 'mcpTool'
+  desc: string
+  order: number
+}
+
+export interface ToolRuleValue {
   level: ApproveLevel
-  list: string[]
+  list?: string[]
+}
+
+export interface SecurityView {
+  items: ToolRuleDef[]
+  values: Record<string, ToolRuleValue>
 }
 
 /* 生成类模型产物（任务 done 时填充；磁盘是唯一真身） */
@@ -749,7 +767,7 @@ export const api = {
 
   saveSettings: (s: Settings) => post<{ ok: boolean }>('/api/settings', s),
 
-  getSecurity: () => fetch('/api/security').then(json<{ rules: ToolRule[] }>),
+  getSecurity: () => fetch('/api/security').then(json<SecurityView>),
 
   getApps: () => fetch('/api/apps').then(json<{ apps: AppEntry[] }>),
 
@@ -935,7 +953,8 @@ export const api = {
     return fetch(`/api/memory/tree${qs ? `?${qs}` : ''}`).then(json<SessionTreePage>)
   },
 
-  saveSecurity: (rules: ToolRule[]) => post<{ ok: boolean }>('/api/security', { rules }),
+  saveSecurity: (values: Record<string, ToolRuleValue>) =>
+    post<{ ok: boolean; skipped?: string[] }>('/api/security', { values }),
 
   /* 长期记忆（条目式，与 memory 工具同层）：全量 / 条目整组保存 / 项目详情与增删 */
   getLongterm: () => fetch('/api/memory/longterm').then(json<LongtermMemory>),

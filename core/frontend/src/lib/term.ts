@@ -8,6 +8,9 @@ export type TermInfo = {
   desc?: string
   origin: string
   exited: boolean
+  aiBusy?: boolean // AI 有在途命令（标签显示「AI 操作中」）
+  takenOver?: boolean // 用户已接管：AI 的 send/run 被拒，直到交还
+  owner?: string // 占用终端的会话（别的会话调用时据此拒绝）
 }
 
 type HelloSession = TermInfo & { snapshot: string }
@@ -121,6 +124,24 @@ class TerminalManager {
     })
     if (!r.ok) throw new Error(`新建终端失败: ${r.status}`)
     return r.json()
+  }
+
+  /* 用户接管：AI 的后续操作立即被拒（在跑的命令不受影响，那是用户的终端） */
+  async takeOver(id: string): Promise<void> {
+    await fetch('/api/terminal/takeover', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
+  }
+
+  /* 交还 AI：解除接管 */
+  async release(id: string): Promise<void> {
+    await fetch('/api/terminal/release', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id }),
+    })
   }
 
   async close(id: string): Promise<void> {

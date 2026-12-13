@@ -184,7 +184,11 @@
     }
     const stored = localStorage.getItem('ez-explorer-dir') ?? ''
     let root = ''
-    if (stored && stored !== workdir) root = (await load(stored)) ?? ''
+    if (stored && stored !== workdir) {
+      root = (await load(stored)) ?? ''
+      /* 记住的目录已不在盘上（仓库挪位/外接盘卸载）：忘掉它，别每次挂载都白打一发 400 */
+      if (!root) localStorage.removeItem('ez-explorer-dir')
+    }
     if (!root) root = (await load(workdir)) ?? workdir
     explorer.dir = root
     await restoreExpanded(root)

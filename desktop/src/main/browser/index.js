@@ -8,7 +8,10 @@ const { attachInspectMenu } = require('../inspect')
 const devtools = require('./devtools')
 const acorn = require('../../vendor/acorn')
 
-let getBase = () => 'http://127.0.0.1:5260'
+/* core 地址由壳注入。默认返回空串而不是写死 5260：写死的话，装配完成前
+   任何一次连接尝试都会打到 5260——那里可能是另一个实例（开发版与安装版并存）。
+   空串时 connectBridge 直接等下一轮，不做任何连接。 */
+let getBase = () => ''
 let getToken = () => ''
 let getParentWindow = null
 let bridge = null          // WebSocket → core
@@ -57,6 +60,7 @@ function tabList() {
   return [...tabs.entries()].map(([id, t]) => ({
     id, name: t.name, desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
     loading: t.loading, active: id === activeTab, ai: t.origin === 'AI', busy: !!t.agentBusy,
+      holder: t.holder ? { kind: t.holder.kind, label: t.holder.label || '', name: t.holder.name || '' } : null,
   }))
 }
 
@@ -102,6 +106,63 @@ function flushTabs() {
    若执行完立刻解锁，用户根本看不到锁；连续工具调用间隔内也保持锁亮，
    表达"AI 正在这片页面上干活"。 */
 const BUSY_LINGER = 2500
+
+/*
+admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调用谁持有**。
+
+- 用户已接管：AI 的调用一律拒绝，直到用户交还
+- 被别的会话占用：拒绝并告知是谁
+- 放行：本会话成为持有者；无人持有时任何会话都能拿到
+
+持有的边界是"一轮"：core 在该会话的一轮结束时通知释放（见 release executor）。
+不靠定时器猜"AI 是不是停了"——轮结束是明确的事实。释放后页面无主，谁先调用
+谁锁定，不记旧账。
+*/
+function admit(tab, owner, ownerName) {
+  if (!tab) return null // 新建标签等不针对具体页面的调用
+  if (tab.holder && tab.holder.kind === 'user') {
+    return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）`
+  }
+  if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
+    const who = tab.holder.name || tab.holder.label
+    return `页面 ${tab.name || tab.id} 正由「${who}」操作，同一页面同一时刻只能有一个会话操作`
+  }
+  if (owner && !(tab.holder && tab.holder.kind === 'ai' && tab.holder.label === owner)) {
+    tab.holder = { kind: 'ai', label: owner, name: ownerName || '' }
+    broadcastTabs(true)
+  } else if (owner && ownerName && tab.holder.name !== ownerName) {
+    tab.holder.name = ownerName // 标题可能后补（首条消息取名），跟上展示名
+  }
+  return null
+}
+
+/* takeOverTab 用户接管：立刻收回控制权，输入解锁，AI 的在途与后续调用被拒。
+   不新开会话、不中断页面里正在跑的脚本——只收回"谁能操作这张页面"。 */
+function takeOverTab(id) {
+  const tab = tabs.get(id)
+  if (!tab) return
+  tab.agentBusy = false
+  tab.holder = { kind: 'user' }
+  broadcastTabs(true)
+}
+
+/* releaseTab 用户交还：页面回到无主状态，之后谁先调用谁锁定。 */
+function releaseTab(id) {
+  const tab = tabs.get(id)
+  if (!tab || !tab.holder || tab.holder.kind !== 'user') return
+  tab.holder = null
+  broadcastTabs(true)
+}
+
+/* releaseOwner 某会话的一轮结束：释放它占用的全部页面。用户已接管的保持接管。 */
+function releaseOwner(owner) {
+  for (const tab of tabs.values()) {
+    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
+      tab.holder = null
+    }
+  }
+  broadcastTabs(true)
+}
 
 /* markAgentBusy 给标签打/解 AI 忙碌标记。上锁立即广播，解锁延迟
    BUSY_LINGER 并把新调用视为连续活动（清掉待解锁定时器）。 */
@@ -231,6 +292,12 @@ function detachViewsFromWindow(win) {
 function selectTab(id) {
   if (!tabs.has(id)) return
   activeTab = id
+  const t = tabs.get(id)
+  /* 切到前台时以 webContents 的真实 URL 为准：个别导航路径不经过上面的事件 */
+  if (t && !t.view.webContents.isDestroyed()) {
+    const live = t.view.webContents.getURL()
+    if (live && live !== t.url) t.url = live
+  }
   syncHost()
   broadcastTabs()
 }
@@ -259,7 +326,7 @@ function createTab(name, desc, origin, startURL) {
     createTab(hostOf(target) || '新标签', '', '用户', target)
     return { action: 'deny' }
   })
-  attachInspectMenu(wc)
+  attachInspectMenu(wc, true) // 用户在看的网页：不出调试入口
   /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发） */
   wc.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
@@ -289,6 +356,11 @@ function createTab(name, desc, origin, startURL) {
   wc.on('did-start-loading', () => { tab.loading = true; broadcastTabs() })
   wc.on('did-stop-loading', () => { tab.loading = false; broadcastTabs() })
   wc.on('did-navigate', (_e, target) => { tab.url = target; broadcastTabs() })
+  /* SPA 的站内跳转（pushState/replaceState）不触发 did-navigate：不补这一条，
+     标签标题与地址栏会停在进入站点时的那一页 */
+  wc.on('did-navigate-in-page', (_e, target, isMainFrame) => {
+    if (isMainFrame) { tab.url = target; broadcastTabs() }
+  })
   wc.on('page-title-updated', (_e, title) => { tab.title = title })
   wc.on('page-title-set', () => { broadcastTabs() })
 
@@ -394,6 +466,13 @@ function __ezAbsRect(el) {
   }
   return r
 }
+/* eval 走的是间接 eval（全局作用域），看不到本段里用 function 声明的函数——
+   所以显式挂到 globalThis 上，用户的 eval 脚本才能用 __ezOne/__ezAll。
+   前缀 __ez 足够独特，与页面自身脚本重名的概率可忽略。 */
+globalThis.__ezRoots = __ezRoots
+globalThis.__ezAll = __ezAll
+globalThis.__ezOne = __ezOne
+globalThis.__ezAbsRect = __ezAbsRect
 `
 
 /* runDeep 在页面里执行一段代码（带深查询前置）。code 是 IIFE 体，可 return。 */
@@ -458,8 +537,8 @@ async function withSurface(tab, fn) {
    captureBeyondViewport 那条扩展视口路径——它在 Electron 上会把没合成到的区域回成
    黑色。CDP 在 target 换代（导航提交/渲染进程重建的瞬间）会报 target closed 类
    错误——重挂**当前** target 重试一次再定论；仍不行则退 capturePage 保底。 */
-async function screenshot(wc, fullPage, selector) {
-  const shoot = () => (selector ? cdpElementShot(wc, selector) : fullPage ? cdpShot(wc) : cdpViewportShot(wc))
+async function screenshot(wc, fullPage, selector, zoom) {
+  const shoot = () => (selector ? cdpElementShot(wc, selector, zoom) : fullPage ? cdpShot(wc) : cdpViewportShot(wc))
   try {
     return await shoot()
   } catch (err) {
@@ -558,7 +637,17 @@ async function cdpViewportShot(wc) {
 }
 
 /* cdpElementShot 截某个元素（矩形→页面坐标）：验证图表/组件这类局部时只截它。 */
-async function cdpElementShot(wc, selector) {
+/*
+cdpElementShot 截某个元素（矩形→页面坐标），并放大到看得清。
+
+为什么要放大：截图原样送多模态模型，图越大分给每个字的像素越少——一个按钮
+原尺寸只有几十像素，模型根本看不清它的边框、圆角和小字，于是"截图→改样式
+→再截图"来回好几轮也没改对。放大后像素集中在要看的那一块，细节才可辨。
+
+倍数选择：显式给 zoom 就用它；否则按「输出短边至少 320px、长边不超过
+1600px」自动算——太小看不清，太大反而会被模型整体压缩回去。
+*/
+async function cdpElementShot(wc, selector, zoom) {
   return withShotEnv(wc, async (cdp) => {
     const r = await runDeep(wc, `
       const el = __ezOne(${JSON.stringify(selector)})
@@ -570,13 +659,30 @@ async function cdpElementShot(wc, selector) {
     if (!r) throw new Error(`元素 ${selector} 未找到`)
     const width = Math.max(1, Math.ceil(r.w))
     const height = Math.max(1, Math.ceil(r.h))
+    const scale = pickShotScale(width, height, zoom)
     const data = await shotCapture(cdp, {
       format: 'png',
       captureBeyondViewport: true,
-      clip: { x: Math.round(r.x), y: Math.round(r.y), width, height, scale: 1 },
+      clip: { x: Math.round(r.x), y: Math.round(r.y), width, height, scale },
     })
-    return { images: [data], note: `元素 ${selector}，${width}×${height}` }
+    const outW = Math.round(width * scale)
+    const outH = Math.round(height * scale)
+    return {
+      images: [data],
+      note: `元素 ${selector}，原尺寸 ${width}×${height}，输出 ${outW}×${outH}（放大 ${scale}×）`,
+    }
   })
+}
+
+/* pickShotScale 选输出倍数：显式 zoom（1–4）优先；否则算出让短边 ≥ 320 的最小
+   倍数，并保证长边不超过 1600。 */
+function pickShotScale(width, height, zoom) {
+  if (zoom > 0) return Math.min(4, Math.max(1, zoom))
+  const short = Math.min(width, height)
+  const long = Math.max(width, height)
+  let scale = short > 0 ? 320 / short : 1
+  if (long * scale > 1600) scale = 1600 / long
+  return Math.min(4, Math.max(1, Math.round(scale * 10) / 10))
 }
 
 /* cdpShot 整页分段截图：逐段滚动到视口、抓真实画面，完了还原滚动位置。
@@ -791,6 +897,13 @@ const executors = {
       `)
     } else if (mode === 'frames') {
       body = (await frameReport(tab)) || '(无子 frame)'
+    } else if (selector) {
+      /* 正文只读指定子树：门户站的整页正文是几千字导航，白占上下文。
+         深查询穿透 shadow DOM 与同源 iframe */
+      body = await runDeep(wc, `
+        const el = __ezOne(${JSON.stringify(selector)})
+        return el ? el.innerText : '(未找到元素 ' + ${JSON.stringify(selector)} + ')'
+      `)
     } else {
       body = await wc.executeJavaScript(`document.body ? document.body.innerText : '(空页面)'`, true)
     }
@@ -798,15 +911,17 @@ const executors = {
       const extra = await frameReport(tab)
       if (extra) body = String(body || '(无可交互元素)') + '\n' + extra
     }
+    /* 截断从头保留（正文开头才是要点），并标出总字数 */
     const text = String(body ?? '')
-    const truncated = text.length > limit
+    const total = [...text].length
+    const truncated = total > limit
     return {
       result: JSON.stringify({
         ...tabState(tab.id),
         output: truncated
-          ? `${text.slice(0, limit)}\n…(过长已截断)`
+          ? `${[...text].slice(0, limit).join('')}\n…(过长已截断，共 ${total} 字)`
           : text || (mode === 'links' ? '(无链接)' : '(空页面)'),
-        note: truncated ? '过长已截断' : undefined,
+        note: truncated ? `过长已截断（共 ${total} 字，返回前 ${limit} 字）` : undefined,
       }),
     }
   },
@@ -815,6 +930,10 @@ const executors = {
     const tab = tabOf(tabId)
     const wc = tab.view.webContents
     await waitIdle(wc, 3000)
+    /* 先把深查询辅助挂到页面全局：用户评本里头就能用 __ezOne/__ezAll
+       （间接 eval 是全局作用域，不先挂就只是 ReferenceError）。
+       只做一次：页面导航后全局对象会丢，所以每次 eval 前补一次（挂载很轻）。 */
+    await wc.executeJavaScript(`(() => { ${DEEP_JS} })()`, true).catch(() => {})
     /* 主进程先解析包装(语法错误在这里拦下),页面侧只负责执行与异常透传 */
     const wrapped = wrapEval(js)
     const script = `(async (src) => await (0, eval)('(async()=>{try{return await('+src+')}catch(e){throw new Error((e&&(e.stack||e.message))||String(e))}})()'))(${JSON.stringify(wrapped)})`
@@ -846,7 +965,7 @@ const executors = {
       return out
     `).catch(() => [])
     if (deformed && deformed.length) {
-      text += `\n⚠ 你改动了页面全局视觉属性（${deformed.join('、')}）——这会持续偏移所有元素坐标、selector 截图会截到空白。还原用 action=reset`
+      text += `\n⚠ 你改动了页面全局视觉属性（${deformed.join('、')}）——这会持续偏移所有元素坐标、selector 截图会截到空白。还原：再 eval 一句把对应属性置空（如 \`document.body.style.zoom=''\` / \`document.documentElement.style.transform=''\`）`
     }
     return { result: JSON.stringify({ ...tabState(tab.id), output: text }) }
   },
@@ -872,14 +991,14 @@ const executors = {
     return { result: JSON.stringify({ ...tabState(tab.id), output: out }) }
   },
 
-  async screenshot({ tabId, fullPage, selector, timeoutMs }) {
+  async screenshot({ tabId, fullPage, selector, zoom, timeoutMs }) {
     const tab = tabOf(tabId)
     const wc = tab.view.webContents
     /* 先挂上屏再等加载：等待期间视图就在合成首帧，避免等完才挂、挂上
        立刻截又撞上"未合成"（首截必超时、重试秒过的根因）。 */
     const shot = await withSurface(tab, async () => {
       await waitIdle(wc, timeoutMs || 10000)
-      return screenshot(wc, !!fullPage, selector || '')
+      return screenshot(wc, !!fullPage, selector || '', Number(zoom) || 0)
     })
     return { result: JSON.stringify(tabState(tab.id)), images: shot.images, note: shot.note || '' }
   },
@@ -892,6 +1011,12 @@ const executors = {
 
   async list() {
     return { result: JSON.stringify(tabList()) }
+  },
+
+  /* 一轮结束：core 通知释放某会话占用的全部页面 */
+  async release({ owner }) {
+    releaseOwner(typeof owner === 'string' ? owner : '')
+    return { result: '{}' }
   },
 
   async close({ tabId }) {
@@ -908,13 +1033,26 @@ function delay(ms) {
 /* ── core 桥客户端 ── */
 
 /* bridgeURL 由本机 core 地址推出（跟随 server.json，重连即生效）。 */
+/* bridgeURL 由当前 core 地址推出；地址还没就绪时返回空串（调用方跳过本轮）。 */
 function bridgeURL() {
-  const u = new URL(getBase())
+  const base = getBase()
+  if (!base) return ''
+  const u = new URL(base)
   return `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}/api/browser/bridge`
 }
 
 function connectBridge() {
   if (bridge) return
+  if (!bridgeURL()) {
+    /* core 地址还没就绪：稍后再试，绝不猜测端口 */
+    if (!bridgeReconnectTimer) {
+      bridgeReconnectTimer = setTimeout(() => {
+        bridgeReconnectTimer = null
+        connectBridge()
+      }, 500)
+    }
+    return
+  }
   const token = getToken()
   if (!token) {
     /* 未登录：等页面登录后令牌就位再试（保持轮询，登录完成即连上） */
@@ -939,22 +1077,42 @@ function connectBridge() {
       reply = { id: req.id, ok: false, error: `未知浏览器指令 ${req.method}` }
     } else {
       const params = req.params || {}
-      /* 执行期间给目标标签打 busy（标签条画锁）；结束后延迟释放，瞬时
-         调用也看得见锁 */
       const tab = params.tabId ? tabs.get(params.tabId) : null
+      const owner = typeof req.owner === 'string' ? req.owner : ''
+      const ownerName = typeof req.ownerName === 'string' ? req.ownerName : ''
+      /* 页面准入：同一页面同一时刻只被一个持有者操作。
+         - 用户已接管 → AI 的调用一律拒绝（直到用户交还）
+         - 被别的会话占用 → 拒绝并告知是谁
+         - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
+      const denied = admit(tab, owner, ownerName)
+      if (denied) {
+        reply = { id: req.id, ok: false, error: denied }
+      } else {
       markAgentBusy(tab, true)
       try {
         const out = await exec(params)
-        reply = { id: req.id, ok: true, result: out.result, images: out.images, note: out.note }
+        /* 执行期间被用户接管：这次调用的结果不可信（页面已被人改过），
+           如实告知模型而不是把过时结果当真 */
+        if (tab && tab.holder && tab.holder.kind === 'user') {
+          reply = { id: req.id, ok: false, error: '用户已接管该页面——本次操作的结果不可信，暂停对这个页面的操作并告知用户' }
+        } else {
+          reply = { id: req.id, ok: true, result: out.result, images: out.images, note: out.note }
+        }
       } catch (err) {
         reply = { id: req.id, ok: false, error: String(err?.message || err) }
       } finally {
         markAgentBusy(tab, false)
       }
+      }
     }
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply))
   }
   const drop = () => {
+    /* 桥断了说明 core 不在了：解除全部 AI 占用，别让页面卡在"AI 操作中" */
+    for (const tab of tabs.values()) {
+      if (tab.holder && tab.holder.kind === 'ai') tab.holder = null
+    }
+    broadcastTabs(true)
     if (bridge === ws) bridge = null
     bridgeReconnectTimer = setTimeout(() => {
       bridgeReconnectTimer = null
@@ -1027,6 +1185,11 @@ function registerIpc() {
   /* Ctrl+滚轮：preload 在页面里捕获后转发（sender 就是该标签的 webContents） */
   ipcMain.on('ez-browser:wheel-zoom', (e, dir) => zoomTab(e.sender, dir))
 
+  /* 顶栏下拉（通知、便签）开合：开着的期间藏起视图，否则下拉被页面盖住 */
+  ipcMain.on('ez-browser:overlay', (_e, reason, on) => overlayBrowser(String(reason || ''), !!on))
+  /* 用户接管/交还页面（浏览器页标签条上的按钮） */
+  ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
+  ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
   /* browser:// chip 定位标签（前端同时展开抽屉页） */
   ipcMain.on('ez-browser:focus-tab', (_e, tabId) => {
     if (tabs.has(tabId)) selectTab(tabId)
@@ -1036,7 +1199,7 @@ function registerIpc() {
 /* startBrowserModule 壳装配入口。getBase 取值器：core 换端口或切服务器后
 重连即跟随。 */
 function startBrowserModule({ getBase: baseGetter, getToken: tokenGetter, getParentWindow: parent, findBrowserOwner }) {
-  getBase = baseGetter || (() => 'http://127.0.0.1:5260')
+  getBase = baseGetter || (() => '')
   getToken = tokenGetter || (() => '')
   getParentWindow = parent
   findOwner = findBrowserOwner || (() => null)
@@ -1044,23 +1207,29 @@ function startBrowserModule({ getBase: baseGetter, getToken: tokenGetter, getPar
   connectBridge()
 }
 
-/* overlayBrowser(hide)：主窗页面弹 modal（关闭确认框等）时临时藏起
-激活标签的视图——WebContentsView 是 OS 层子视图，永远浮在页面 DOM
-之上，页内 z-index 盖不住它（"弹框不在最上层"的根因）。恢复时无脑
-setVisible(true)（视图只可能因这里被藏）。 */
-let hiddenForOverlay = false
-function overlayBrowser(hide) {
+/* overlayBrowser(reason, on)：临时藏起激活标签的视图——WebContentsView 是 OS 层
+子视图，永远浮在页面 DOM 之上，页内 z-index 盖不住它（"弹框/下拉不在最上层"
+的根因）。
+
+按**原因**登记而不是单一开关：关闭确认框与顶栏下拉（通知、便签）都会藏视图，
+各自独立开合，用布尔量会互相覆盖（一个关了把另一个需要的也恢复了）。
+没有任何原因时才恢复；恢复时无脑 setVisible(true)（视图只可能因这里被藏）。 */
+const overlayReasons = new Set()
+function overlayBrowser(reason, on) {
+  if (on) {
+    overlayReasons.add(reason)
+  } else {
+    overlayReasons.delete(reason)
+  }
   const t = tabs.get(activeTab)
   if (!t) return
-  if (hide) {
+  if (overlayReasons.size > 0) {
     const parent = getParentWindow()
     if (hostWindow && parent && hostWindow === parent && !parent.isDestroyed()) {
-      hiddenForOverlay = true
       t.view.setVisible(false)
     }
-  } else if (hiddenForOverlay) {
-    hiddenForOverlay = false
-    if (!t.view.webContents.isDestroyed()) t.view.setVisible(true)
+  } else if (!t.view.webContents.isDestroyed()) {
+    t.view.setVisible(true)
   }
 }
 

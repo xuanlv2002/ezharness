@@ -63,25 +63,35 @@ func (c *SettingsController) UpdateModels(g *gin.Context) {
 	g.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-/* GetSecurity GET /api/security。 */
+/*
+GetSecurity GET /api/security：配置项与配置值分开给。
+
+	items  配置项定义（全集 + 默认值），来自代码——前端据此渲染，不自己维护清单
+	values 用户改过的值（key → {level, list}），没改过的项不在里面
+
+一项的生效值 = values[key] ?? items 里那一项的默认。
+*/
 func (c *SettingsController) GetSecurity(g *gin.Context) {
-	g.JSON(http.StatusOK, gin.H{"rules": c.Settings.SecurityRules()})
+	g.JSON(http.StatusOK, c.Settings.SecurityRules())
 }
 
-/* UpdateSecurity POST /api/security。 */
+/* UpdateSecurity POST /api/security：只提交值 {"values": {key: {level, list}}}。 */
 func (c *SettingsController) UpdateSecurity(g *gin.Context) {
 	var body struct {
-		Rules []domain.ToolRule `json:"rules"`
+		Values map[string]domain.ToolRuleValue `json:"values"`
 	}
 	if err := g.ShouldBindJSON(&body); err != nil {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := c.Settings.UpdateSecurity(g.Request.Context(), body.Rules); err != nil {
+	skipped, err := c.Settings.UpdateSecurity(g.Request.Context(), body.Values)
+	if err != nil {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	g.JSON(http.StatusOK, gin.H{"ok": true})
+	/* skipped 非空说明前端提交了已不存在的项（旧页面/旧缓存）：保存照旧成功，
+	   把跳过的键交给前端提示——既不卡整单，也不静默丢 */
+	g.JSON(http.StatusOK, gin.H{"ok": true, "skipped": skipped})
 }
 
 /* GetMemoryConfig GET /api/memory/config（记忆页技能清单与会话目录）。 */

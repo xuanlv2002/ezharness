@@ -12,9 +12,38 @@ const { startBrowserModule, overlayBrowser } = require('./browser')
 const { startPreviewModule, overlayPreview } = require('./preview')
 const { attachInspectMenu } = require('./inspect')
 
+/*
+testMode 自测模式（EZHARNESS_TEST=1）：给自动化验收用的第二个壳实例。
+正式端同时开着也不冲突——userData 跟着 EZHARNESS_ROOT 走（单实例锁按
+userData 目录算），不建托盘与悬浮球，按 EZHARNESS_CDP_PORT 开远程调试
+端口供 CDP 脚本驱动。不传该变量时一切照旧。
+*/
+const testMode = process.env.EZHARNESS_TEST === '1'
+
 /* 应用名先行确定：mac/Linux 的用户数据目录由 app.getPath('userData') 推导，
    不设置时开发态会用 package.json 的 name（ezharness-desktop）。 */
 app.setName('ezharness')
+
+/*
+userData 的归属决定"这是不是同一个应用"——单实例锁、窗口状态、登录项都按它算。
+
+- 安装版：系统用户数据目录（见下方 rootDir），全部安装版实例共用，互为同一应用
+- 开发态：跟着应用根走（release/dev/user-data）。这样开发版和已安装的正式版是
+  **两个应用**：可以同时开着，谁也不会把谁顶掉（单实例锁各算各的），窗口状态
+  互不污染。开发阶段不必为了调试先卸载正式版。
+- 显式给了 EZHARNESS_ROOT：userData 放在该根下，多套开发数据互不干扰。
+
+安装版**不能**改 userData：rootDir() 在安装态返回的正是 app.getPath('userData')，
+再拼一层就会变成 userData/user-data，等于把老用户的窗口状态与登录项搬走。
+*/
+if (!app.isPackaged || process.env.EZHARNESS_ROOT) {
+  app.setPath('userData', path.join(rootDir(), 'user-data'))
+  fs.mkdirSync(app.getPath('userData'), { recursive: true })
+}
+if (testMode && process.env.EZHARNESS_CDP_PORT) {
+  // 必须在 ready 前挂：之后 Chromium 不再接受该开关
+  app.commandLine.appendSwitch('remote-debugging-port', String(process.env.EZHARNESS_CDP_PORT))
+}
 
 let mainWindow = null
 let tray = null
@@ -22,7 +51,10 @@ let coreProc = null
 let quitting = false
 let coreReady = false
 let corePort = 5260
-let activeBase = 'http://127.0.0.1:5260' // 本机 core origin（跟随 server.json）
+/* 本机 core origin。初始为空而不是写死 5260：写死的话，refreshActiveBase 之前
+   任何一次 apiBase() 都会打到 5260——那个端口上可能是另一个实例（开发版与
+   安装版并存时），等于拿别人的数据办事。空值时 apiBase() 先刷新再返回。 */
+let activeBase = ''
 /* 桌面宠物：透明置顶小窗，固定 288×288 一次到位（不动态扩缩）。默认
    整窗鼠标穿透（透明区点击归下层应用）。悬浮/穿透判定：主进程 60ms 轮询
    把光标换算成窗口内坐标推给渲染层（ez:pet-move），渲染层用
@@ -75,7 +107,7 @@ function pageBase() {
 
 /* apiBase 主进程访问 core 的真实地址（开发模式也不走 Vite 代理）。 */
 function apiBase() {
-  refreshActiveBase()
+  if (!activeBase) refreshActiveBase()
   return activeBase
 }
 
@@ -85,8 +117,15 @@ function refreshActiveBase() {
   activeBase = `http://127.0.0.1:${corePort}`
 }
 
-/* probeBase 探活本机 core。 */
-function probeBase(base, timeoutMs = 1500) {
+/*
+probeBase 探活本机 core，并确认它是不是**我这个根**的 core。
+
+开发版与安装版可能同时在跑，各自的端口是各自动态挑的；端口号撞上（或
+server.json 残留着旧端口）时，盲目附着会连到对方的 core——界面里出现的
+就是另一套数据。core 的 health 带 dataDir，比对一致才算"我的"。
+wantDir 为空时只探活不校验（首次拉起前的可用性检查）。
+*/
+function probeBase(base, timeoutMs = 1500, wantDir = '') {
   return new Promise((resolve) => {
     let u
     try {
@@ -111,7 +150,14 @@ function probeBase(base, timeoutMs = 1500) {
         })
         res.on('end', () => {
           try {
-            resolve(res.statusCode === 200 && JSON.parse(body).ok === true)
+            const info = JSON.parse(body)
+            if (res.statusCode !== 200 || info.ok !== true) return resolve(false)
+            /* 给了 wantDir 就必须是同一套数据；否则说明端口上是别人的 core */
+            if (wantDir && path.resolve(String(info.dataDir || '')) !== path.resolve(wantDir)) {
+              console.log(`[probe] ${base} 上是另一个 core（dataDir=${info.dataDir}），不附着`)
+              return resolve(false)
+            }
+            resolve(true)
           } catch {
             resolve(false)
           }
@@ -204,6 +250,8 @@ rootDir 是配置与数据根（ezharness.json + data/）：
   （%APPDATA%\ezharness、~/Library/Application Support/ezharness、
   ~/.config/ezharness）。安装目录会被升级/卸载整目录删除，配置与数据
   放这里才能跨版本保留。EZHARNESS_ROOT 可显式覆盖。
+安装版的 userData 才是系统目录；开发态的 userData 跟着应用根走（见顶部），
+这样开发版与正式版是两个应用、可以并存。
 */
 function rootDir() {
   if (process.env.EZHARNESS_ROOT) return path.resolve(process.env.EZHARNESS_ROOT)
@@ -286,12 +334,23 @@ readServerInfo 读应用根的 server.json（core 常驻实例簿记）。端口
 为准（core 换端口重启后重读即跟随）；首次运行没有该文件，回落
 ezharness.json 的 port。
 */
+/*
+refreshPort 决定连哪个端口。server.json 是"当前跑着的 core"的簿记，优先信它
+（core 换端口重启后能跟上）；但它可能残留——上一次运行留下的记录，指向的端口
+现在也许是**另一个实例**（开发版与安装版并存时）。所以带 dataDir 的这份记录
+必须自证归属：数据目录对不上就不用它，回落到 ezharness.json 里配的端口。
+*/
 function refreshPort() {
+  const wantDir = dataDirOf(rootDir())
   try {
     const si = JSON.parse(fs.readFileSync(path.join(rootDir(), 'server.json'), 'utf8'))
-    if (si.port > 0) {
+    const siDir = si.dataDir ? path.resolve(String(si.dataDir)) : ''
+    if (si.port > 0 && (!siDir || siDir === path.resolve(wantDir))) {
       corePort = si.port
       return
+    }
+    if (si.port > 0) {
+      console.log(`[port] server.json 指向 ${si.port}，但那是另一个 core 的数据（${si.dataDir}），忽略`)
     }
   } catch {
     /* 无 server.json：首次运行 */
@@ -308,11 +367,24 @@ ezharness server / cli 拉起的）直接附着，没跑则 detached 拉起。co
 */
 async function ensureCore() {
   refreshActiveBase()
-  if (await probeBase(activeBase)) {
+  /* 附着前确认是自己这套数据的 core：端口可能与另一个实例（开发版/安装版）
+     撞上，附错了界面里就是别人的数据 */
+  if (await probeBase(activeBase, 1500, dataDirOf(rootDir()))) {
     console.log(`core 已在运行（${activeBase}），附着`)
     return
   }
   return spawnCore(rootDir())
+}
+
+/* dataDirOf 取某个应用根解析后的数据目录（与 core 的 chdir 目标一致）。 */
+function dataDirOf(root) {
+  try {
+    const cfg = JSON.parse(fs.readFileSync(path.join(root, 'ezharness.json'), 'utf8'))
+    if (cfg.dataDir) return path.isAbsolute(cfg.dataDir) ? cfg.dataDir : path.join(root, cfg.dataDir)
+  } catch {
+    /* 没有配置：core 会落在 <root>/data */
+  }
+  return path.join(root, 'data')
 }
 
 /* spawnCore detached 拉起 core 并等健康就绪（30s 超时）。 */
@@ -376,7 +448,10 @@ function spawnCore(root) {
       }
       // 新进程可能按 ezharness.json 落在别的端口（上一轮 server.json 已失效）
       refreshActiveBase()
-      if (await probeBase(activeBase)) {
+      /* 必须带 wantDir 校验：自己的 core 没起来、而该端口上恰好是另一个实例
+         （开发版/安装版共存）的 core 时，不带校验会误判启动成功并附到别人的
+         数据上——这正是本 commit 要根治的问题。 */
+      if (await probeBase(activeBase, 1500, dataDirOf(rootDir()))) {
         coreReady = true
         resolve()
         return
@@ -629,8 +704,8 @@ async function handleCloseRequest() {
      共享浏览器视图是 OS 层子视图（永远在页面 DOM 之上），一并临时
      藏起，否则浏览器内容会盖住确认框 */
   if (mainWindow && !mainWindow.isDestroyed()) showMain()
-  overlayBrowser(true)
-  overlayPreview(true)
+  overlayBrowser('confirm', true)
+  overlayPreview('confirm', true)
   mainWindow.webContents.send('ez:close-prompt')
   return { prompt: true }
 }
@@ -724,8 +799,8 @@ function registerIpc() {
   ipcMain.handle('ez:is-maximized', () => mainWindow?.isMaximized() ?? false)
   ipcMain.handle('ez:close-request', () => handleCloseRequest())
   ipcMain.on('ez:close-decision', (_e, tray, remember) => {
-    overlayBrowser(false) /* 恢复被确认框临时藏起的浏览器视图 */
-    overlayPreview(false)
+    overlayBrowser('confirm', false) /* 恢复被确认框临时藏起的浏览器视图 */
+    overlayPreview('confirm', false)
     if (tray) {
       hideMainToTray()
       if (remember) void saveSetting({ closeToTray: true })
@@ -735,9 +810,11 @@ function registerIpc() {
   })
   /* 取消关闭：同样恢复浏览器视图（关闭确认框把它临时藏起了） */
   ipcMain.on('ez:close-cancel', () => {
-    overlayBrowser(false)
-    overlayPreview(false)
+    overlayBrowser('confirm', false)
+    overlayPreview('confirm', false)
   })
+  /* 顶栏下拉开合：浏览器视图由 browser 模块自己处理，这里同步预览视图 */
+  ipcMain.on('ez-browser:overlay', (_e, reason, on) => overlayPreview(String(reason || ''), !!on))
   ipcMain.on('ez:open-url', (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//.test(url)) shell.openExternal(url)
   })
@@ -997,13 +1074,13 @@ app.whenReady().then(async () => {
   if (!hasLock) return
   installAppMenu()
   migrateLegacyRoot()
-  repairAutoLaunch()
+  if (!testMode) repairAutoLaunch() // 内部已判 !app.isPackaged：开发态不碰登录项
   loadSessionToken()
   await ensureCore()
   startPreviewModule()
   registerIpc()
   createMainWindow()
-  createTray()
+  if (!testMode) createTray()
   startBrowserModule({
     /* 桥断开后每 3s 重连一次：地址跟随本机 server.json */
     getBase: () => apiBase(),
@@ -1011,16 +1088,22 @@ app.whenReady().then(async () => {
     getParentWindow: () => mainWindow,
     findBrowserOwner: () => findBrowserPopout(),
   })
-  /* 悬浮球默认开：读 petEnabled !== false（coreSettings 失败返回 {} 时也开） */
-  const settings = await coreSettings()
-  if (settings.petEnabled !== false) petWindow = createPetWindow()
+  /* 悬浮球默认开：读 petEnabled !== false（coreSettings 失败返回 {} 时也开）。
+     自测模式不建：它常驻置顶，会挡住测试壳自己的窗口 */
+  if (!testMode) {
+    const settings = await coreSettings()
+    if (settings.petEnabled !== false) petWindow = createPetWindow()
+  }
 }).catch((err) => {
   console.error('启动失败:', err)
   failStart(String(err?.message || err))
 })
 
-/* 托盘常驻：全部窗口关闭不退出（退出只走托盘菜单/关闭确认） */
-app.on('window-all-closed', () => {})
+/* 托盘常驻：全部窗口关闭不退出（退出只走托盘菜单/关闭确认）。自测模式没有
+   托盘，关了最后一个窗口就没法再唤出——直接退出 */
+app.on('window-all-closed', () => {
+  if (testMode) app.quit()
+})
 
 /* macOS 点 Dock 图标恢复主窗（窗口是 hide 不是销毁，showMain 即可） */
 app.on('activate', () => {

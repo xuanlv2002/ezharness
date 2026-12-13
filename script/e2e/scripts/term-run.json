@@ -1,0 +1,1 @@
+{"calls":[{"name":"term_action","args":{"action":"run","tabId":"t1","command":"sleep 2; echo E2E_RUN_DONE; exit 3"}},{"name":"term_action","args":{"action":"result","tabId":"t1","job":"$json:job","waitMs":8000}}],"final":"自测：run/result 完成"}

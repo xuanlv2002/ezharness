@@ -42,13 +42,13 @@ TrimPercent/WorkDir/CloseToTray/MaxIterations 用指针：区分"未提交该
 */
 type SettingsView struct {
 	SystemExtra      string  `json:"systemExtra"`
-	TrimPercent      *int    `json:"compactPercent,omitempty"`
+	TrimPercent      *int    `json:"trimPercent,omitempty"`
 	WorkDir          *string `json:"workDir,omitempty"`
 	CloseToTray      *bool   `json:"closeToTray,omitempty"`
 	PetEnabled       *bool   `json:"petEnabled,omitempty"`
 	MaxIterations    *int    `json:"maxIterations,omitempty"`
 	DebugMode        *bool   `json:"debugMode,omitempty"`
-	OffloadThreshold *int    `json:"offloadThreshold,omitempty"` // 工具结果卸载阈值（字节，0=默认 4096）
+	OffloadThreshold *int    `json:"offloadThreshold,omitempty"` // 工具结果卸载阈值（字节，0=默认 10240）
 	GenQuotaImage    *int    `json:"genQuotaImage,omitempty"`    // 生成类每日配额（0=默认 20；image 按张计）
 	GenQuotaAudio    *int    `json:"genQuotaAudio,omitempty"`    // 0=默认 20；audio 按次计
 	GenQuotaVideo    *int    `json:"genQuotaVideo,omitempty"`    // 0=默认 3；video 按次计
@@ -95,7 +95,7 @@ func (s *SettingsService) Update(ctx context.Context, v SettingsView) error {
 	}
 	if v.OffloadThreshold != nil {
 		if *v.OffloadThreshold < 0 || *v.OffloadThreshold > 1048576 {
-			return errors.New("工具卸载阈值需在 0-1048576 字节之间（0 = 默认 4096）")
+			return errors.New("工具卸载阈值需在 0-1048576 字节之间（0 = 默认 10240）")
 		}
 		st.OffloadThreshold = *v.OffloadThreshold
 	}
@@ -256,50 +256,57 @@ func (s *SettingsService) UpdateMedia(ctx context.Context, m domain.MediaConfig)
 }
 
 /*
-	SecurityRules 返回当前审批策略：用户档为准，DefaultToolRules 补缺。
+	SecurityView 是安全页的数据：配置项与配置值**分开给**。
 
-DefaultToolRules 同时是「合法键全集」——落盘档里的键对不上它的，一律不展示：
-工具/动作已经删了，它的策略也就没有了（安全页只呈现真实存在的工具面）。
-旧键留在文件里不碍事，用户下次保存时自然写掉。
+Items 是配置项定义（有哪些工具/动作、默认档位、名单类型）——来自代码，随版本
+发布，前端据此渲染，不自己维护一份清单。Values 是用户设的值——只含改过的项。
+一项的生效值 = Values[key] ?? Item.default。
 */
-func (s *SettingsService) SecurityRules() []domain.ToolRule {
+type SecurityView struct {
+	Items  []domain.ToolRuleDef            `json:"items"`
+	Values map[string]domain.ToolRuleValue `json:"values"`
+}
+
+/* SecurityRules 给出安全页数据（配置项定义 + 用户值）。 */
+func (s *SettingsService) SecurityRules() SecurityView {
+	return SecurityView{
+		Items:  domain.DefaultToolRuleDefs(),
+		Values: domain.DiffToolRules(s.Hub.ToolRulesSnapshot()),
+	}
+}
+
+/*
+	UpdateSecurity 保存用户值：只落改过的项，运行时用"默认 ← 值"合并后的完整表。
+
+返回被跳过的未知键（前端拿去提示用户），而不是报错也不静默丢：
+  - 报错的话，一个失效键会卡住整单保存（升级后旧页面还开着就中招）
+  - 静默丢的话，用户以为改了却没有任何反馈
+非法档位仍报错——那是真错误，不是版本不一致。
+*/
+func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) (skipped []string, err error) {
 	defaults := domain.DefaultToolRules()
 	known := make(map[string]bool, len(defaults))
 	for _, r := range defaults {
 		known[r.Key] = true
 	}
-	seen := map[string]bool{}
-	out := make([]domain.ToolRule, 0, len(defaults))
-	for _, r := range s.Hub.ToolRulesSnapshot() {
-		if r.Key == "" || !known[r.Key] {
-			continue // 无 key 的旧格式残档 / 已删掉的工具与动作，都由内置默认补位
+	cleaned := make(map[string]domain.ToolRuleValue, len(values))
+	for key, v := range values {
+		if !known[key] {
+			skipped = append(skipped, key) // 已删工具的旧键：跳过并上报
+			continue
 		}
-		out = append(out, r)
-		seen[r.Key] = true
-	}
-	for _, r := range defaults {
-		if !seen[r.Key] {
-			out = append(out, r)
+		if !domain.ValidLevel(key, v.Level) {
+			return nil, fmt.Errorf("非法档位 %q（%s）", v.Level, key)
 		}
+		cleaned[key] = v
 	}
-	return out
-}
-
-/* UpdateSecurity 保存审批策略。needsApprove 运行时读设置快照，即时生效。 */
-func (s *SettingsService) UpdateSecurity(ctx context.Context, rules []domain.ToolRule) error {
-	for _, r := range rules {
-		if r.Key == "" {
-			return errors.New("工具策略缺少 key")
-		}
-		if !domain.ValidLevel(r.Key, r.Level) {
-			return fmt.Errorf("非法档位 %q（%s）", r.Level, r.Key)
-		}
+	slices.Sort(skipped)
+	full := domain.MergeToolRules(cleaned)
+	if err := SaveToolRules(ctx, s.Hub.Fsys, full); err != nil {
+		return nil, err
 	}
-	if err := SaveToolRules(ctx, s.Hub.Fsys, rules); err != nil {
-		return err
-	}
-	s.Hub.ApplyToolRules(rules)
-	return nil
+	s.Hub.ApplyToolRules(full)
+	return skipped, nil
 }
 
 /* MemoryService 记忆用例。 */

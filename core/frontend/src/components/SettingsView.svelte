@@ -81,7 +81,7 @@
   let origIters = $state<number | null>(null)
   let savingIters = $state(false)
 
-  /* 工具结果卸载阈值（字节；超过即卸载到文件只留摘要头，0 = 默认 4096，摘要头随阈值分档封顶 1KB，随 Reassemble 生效） */
+  /* 工具结果卸载阈值（字节；超过即卸载到文件只留摘要头，0 = 默认 10240，摘要头随阈值分档封顶 1KB，随 Reassemble 生效） */
   let offload = $state<number | ''>('')
   let origOffload = $state<number | null>(null)
   let savingOffload = $state(false)
@@ -135,7 +135,7 @@
       iters = rawIters > 0 ? rawIters : 64
       origIters = iters
       const rawOffload = st.offloadThreshold ?? 0
-      offload = rawOffload > 0 ? rawOffload : 4096
+      offload = rawOffload > 0 ? rawOffload : 10240
       origOffload = offload
     } catch {
       /* 上下文配置加载失败不阻塞页面 */
@@ -460,7 +460,7 @@
       {savingIters ? '保存中…' : '保存迭代次数'}
     </button>
     <label class="field">
-      <span title="超过即卸载到文件、上下文只留摘要头；0 = 默认 4096，上限 1MB；摘要头默认 512 字节、随阈值放宽但封顶 1KB">工具结果卸载阈值/字节</span>
+      <span title="超过即卸载到文件、上下文只留摘要头；0 = 默认 10240，上限 1MB；摘要头随阈值放宽但封顶 1KB">工具结果卸载阈值/字节</span>
       <input type="number" bind:value={offload} min="0" max="1048576" />
     </label>
     <button

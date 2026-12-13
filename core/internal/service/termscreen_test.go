@@ -13,7 +13,7 @@ import (
 func TestScreenPromptNotGlued(t *testing.T) {
 	s := newTermScreen(120, 30)
 	s.write([]byte("echo hello-term\r\n\x1b[?25lhello-term\x1b[7;1HC:\\core>\x1b[?25h"))
-	got := s.text(0)
+	got := s.text(0, 0)
 	if strings.Contains(got, "hello-termC:") {
 		t.Fatalf("提示符粘在输出上了:\n%s", got)
 	}
@@ -30,7 +30,7 @@ func TestScreenCmdNotFound(t *testing.T) {
 	s := newTermScreen(120, 30)
 	s.write([]byte("nosuchcmd\r\n\x1b]9001;CmdNotFound;nosuchcmd\x1b\\\x1b[?25l" +
 		"'nosuchcmd' 不是内部或外部命令，也不是可运行的程序\r\n或批处理文件。\x1b[11;1HC:\\core>\x1b[?25h"))
-	got := s.text(0)
+	got := s.text(0, 0)
 	for _, want := range []string{"nosuchcmd", "不是内部或外部命令", "或批处理文件。", "C:\\core>"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("丢了 %q:\n%s", want, got)
@@ -50,12 +50,12 @@ func TestScreenScrollback(t *testing.T) {
 	for i := 1; i <= 6; i++ {
 		s.write([]byte("line-" + string(rune('0'+i)) + "\r\n"))
 	}
-	got := s.text(0)
+	got := s.text(0, 0)
 	want := "line-1\nline-2\nline-3\nline-4\nline-5\nline-6"
 	if got != want {
 		t.Fatalf("回滚顺序错:\n got %q\nwant %q", got, want)
 	}
-	if tail := s.text(2); tail != "line-5\nline-6" {
+	if tail := s.text(2, 0); tail != "line-5\nline-6" {
 		t.Fatalf("取末尾 2 行 = %q", tail)
 	}
 }
@@ -64,7 +64,7 @@ func TestScreenScrollback(t *testing.T) {
 func TestScreenCarriageReturnOverwrite(t *testing.T) {
 	s := newTermScreen(40, 4)
 	s.write([]byte("progress   0%\rprogress  50%\rprogress 100%\r\n"))
-	if got := s.text(0); got != "progress 100%" {
+	if got := s.text(0, 0); got != "progress 100%" {
 		t.Fatalf("\\r 覆写后 = %q", got)
 	}
 }
@@ -74,7 +74,7 @@ func TestScreenEraseLine(t *testing.T) {
 	s := newTermScreen(40, 4)
 	s.write([]byte("C:\\long\\old\\prompt>abc"))
 	s.write([]byte("\r\x1b[KC:\\new>")) // 回到行首、擦到行尾、重写短提示符
-	if got := s.text(0); got != "C:\\new>" {
+	if got := s.text(0, 0); got != "C:\\new>" {
 		t.Fatalf("擦行后 = %q", got)
 	}
 }
@@ -83,7 +83,7 @@ func TestScreenEraseLine(t *testing.T) {
 func TestScreenSGRStripped(t *testing.T) {
 	s := newTermScreen(40, 4)
 	s.write([]byte("\x1b[1;32mOK\x1b[0m\x1b[?25l done\x1b[?25h"))
-	if got := s.text(0); got != "OK done" {
+	if got := s.text(0, 0); got != "OK done" {
 		t.Fatalf("SGR/模式序列没剥干净 = %q", got)
 	}
 }
@@ -94,7 +94,7 @@ func TestScreenSplitRune(t *testing.T) {
 	b := []byte("中文")
 	s.write(b[:2]) // 半个"中"
 	s.write(b[2:])
-	if got := s.text(0); got != "中文" {
+	if got := s.text(0, 0); got != "中文" {
 		t.Fatalf("跨分片 rune = %q", got)
 	}
 }
@@ -141,7 +141,7 @@ func TestScreenResizeShrink(t *testing.T) {
 	s := newTermScreen(40, 6)
 	s.write([]byte("a\r\nb\r\nc\r\nd\r\n"))
 	s.resize(40, 2)
-	got := s.text(0)
+	got := s.text(0, 0)
 	for _, want := range []string{"a", "b", "c", "d"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("变矮后丢了 %q:\n%s", want, got)

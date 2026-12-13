@@ -4,7 +4,7 @@
 真实浏览器 + 抽屉实时共见，经 /api/browser/bridge WS 转发并等回执）优先；
 桥未连接时用无头后端（chromedp 驱动本机 Chrome/Edge，见 browser_headless.go）
 兜底——抽屉/共见是桌面端独有，能力面跨端一致。截图统一 core 落盘并走
-image_loaded 通道转持久化图片消息。服务无页面状态,换代不重建;桥断线由
+image_loading 请求标记转持久化图片消息。服务无页面状态,换代不重建;桥断线由
 desktop 自动重连。
 */
 package service
@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"ezharness/core/internal/warp/sessionctx"
 )
 
 /* 桥调用等待上限分档：交互动作可等页面响应，快操作秒级，轮首快照不能拖住轮。 */
@@ -36,6 +38,11 @@ type bridgeRequest struct {
 	ID     int64          `json:"id"`
 	Method string         `json:"method"`
 	Params map[string]any `json:"params"`
+	/* Owner 是发起调用的**会话 ID**（唯一，桌面侧据此实现「同一页面同一时刻
+	   只被一个会话操作」与轮结束释放）；OwnerName 是展示名，只用于给人看的
+	   拒绝信息。以前两者合一用标题，同名会话会互斥失效、释放还会放错对象。 */
+	Owner     string `json:"owner,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
 }
 
 /* bridgeReply 是 desktop → core 的回执帧。 */
@@ -48,8 +55,11 @@ type bridgeReply struct {
 	Note   string   `json:"note,omitempty"`   // 附加说明(如整页超出屏数上限)
 }
 
-/* BrowserService 是浏览器门面：桥优先、无头兜底（桥连接期间不切后端——
-标签属于各自后端，中途切换会让 tabId 失效）。 */
+/*
+	BrowserService 是浏览器门面：桥优先、无头兜底（桥连接期间不切后端——
+
+标签属于各自后端，中途切换会让 tabId 失效）。
+*/
 type BrowserService struct {
 	mu         sync.Mutex
 	writeMu    sync.Mutex // WS 单写者
@@ -171,7 +181,8 @@ func (s *BrowserService) call(ctx context.Context, method string, params map[str
 	s.pending[id] = ch
 	s.mu.Unlock()
 
-	payload, err := json.Marshal(bridgeRequest{ID: id, Method: method, Params: params})
+	payload, err := json.Marshal(bridgeRequest{ID: id, Method: method, Params: params,
+		Owner: sessionctx.ID(ctx), OwnerName: sessionctx.Label(ctx)})
 	if err == nil {
 		s.writeMu.Lock()
 		wctx, wcancel := context.WithTimeout(context.Background(), bridgeWriteTimeout)
@@ -206,6 +217,18 @@ func (s *BrowserService) call(ctx context.Context, method string, params map[str
 		s.mu.Unlock()
 		return bridgeReply{}, fmt.Errorf("浏览器操作超时(%v)", timeout)
 	}
+}
+
+/*
+ReleaseOwner 一轮结束：通知桌面释放该会话占用的浏览器页面。
+
+桥没连上或通知失败都无妨：桌面侧在桥断开时统一解除全部 AI 占用。
+*/
+func (s *BrowserService) ReleaseOwner(ctx context.Context, owner string) {
+	if owner == "" {
+		return
+	}
+	_, _ = s.call(ctx, "release", map[string]any{"owner": owner}, 3*time.Second)
 }
 
 func bridgeTimeout(timeoutMs, fallbackMs, maxMs int) time.Duration {
@@ -347,13 +370,13 @@ ScreenshotBrowser 截图:两个后端都回分屏 PNG base64(整页按视口高�
 原生分辨率——一张大图会被视觉模型压缩到看不清),core 逐张落盘 workspace/
 browser/<tabID>-<时间戳>-<序号>.png(每张一个新文件——图片按路径进上下文与
 时间线,同名覆写会让历史截图全被最后一张顶掉)。主模型有视觉时每张给一个
-image_loaded 标记(filetools 的 OnLoop 会把批内全部标记合并成一条多图 user
+image_loading 请求标记(filetools 的 OnLoop 会把批内全部标记合并成一条多图 user
 消息),无视觉返回路径文字引导。
 */
-func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector, note string, timeoutMs int) (string, error) {
+func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error) {
 	images, shotNote := []string(nil), ""
 	if h := s.hd(); h != nil {
-		imgs, n, err := h.ScreenshotRaw(ctx, tabID, fullPage, selector, timeoutMs)
+		imgs, n, err := h.ScreenshotRaw(ctx, tabID, fullPage, selector, zoom, timeoutMs)
 		if err != nil {
 			return "", err
 		}
@@ -369,7 +392,7 @@ func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fu
 		}
 		timeout := time.Duration(waitMs+30000) * time.Millisecond
 		reply, err := s.call(ctx, "screenshot", map[string]any{
-			"tabId": tabID, "fullPage": fullPage, "selector": selector, "timeoutMs": timeoutMs,
+			"tabId": tabID, "fullPage": fullPage, "selector": selector, "zoom": zoom, "timeoutMs": timeoutMs,
 		}, timeout)
 		if err != nil {
 			return "", err
@@ -411,19 +434,25 @@ func (s *BrowserService) saveShots(tabID string, images []string, shotNote, note
 		return head + "\n已保存至 " + strings.Join(paths, "、") + ";当前模型无多模态能力,如需识别请在设置·模型为主模型勾选\"支持视觉\"", nil
 	}
 	note = imageNote(note)
+	/* 工具结果里给的是“请加载”的请求标记 image_loading（此时还没有图片数据）；
+	   filetools 的 OnLoop 把它转成真正的 image_loaded 图片消息。两者不能混用
+	   ——曾共用 image_loaded，模型看到工具结果里的标记会以为自己已经拿到了图。 */
 	markers := make([]string, 0, len(paths))
 	for _, p := range paths {
 		if note != "" {
-			markers = append(markers, `<image_loaded path="`+p+`" note="`+note+`"/>`)
+			markers = append(markers, `<image_loading path="`+p+`" note="`+note+`"/>`)
 			continue
 		}
-		markers = append(markers, `<image_loaded path="`+p+`"/>`)
+		markers = append(markers, `<image_loading path="`+p+`"/>`)
 	}
 	return head + "\n" + strings.Join(markers, "\n"), nil
 }
 
-/* imageNote 把看图目的压成单行标记属性值(空白折叠、双引号换单引号,
-属性正则才安全)。 */
+/*
+	imageNote 把看图目的压成单行标记属性值(空白折叠、双引号换单引号,
+
+属性正则才安全)。
+*/
 func imageNote(s string) string {
 	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), `"`, `'`)
 }

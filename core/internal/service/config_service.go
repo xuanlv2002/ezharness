@@ -23,18 +23,8 @@ func BootstrapHub(h *domain.Hub) {
 		h.Models = LoadModelsConfig(ctx, h.Fsys)
 	}
 	h.Media = LoadMediaConfig(ctx, h.Fsys)
-	if _, err := h.Fsys.Read(ctx, "settings.json"); err != nil {
-		h.Settings = domain.DefaultSettings()
-		_ = SaveSettings(ctx, h.Fsys, h.Settings)
-	} else {
-		h.Settings = LoadSettings(ctx, h.Fsys)
-	}
-	if _, err := h.Fsys.Read(ctx, "toolRules.json"); err != nil {
-		h.ToolRules = domain.DefaultToolRules()
-		_ = SaveToolRules(ctx, h.Fsys, h.ToolRules)
-	} else {
-		h.ToolRules = LoadToolRules(ctx, h.Fsys)
-	}
+	h.Settings = LoadSettings(ctx, h.Fsys)
+	h.ToolRules = LoadToolRules(ctx, h.Fsys)
 	h.Stats = domain.NewStats(h.Fsys)
 	h.Topics = hooks.NewTopics(h.Fsys)
 	h.SetActive(h.BootstrapActive())
@@ -101,90 +91,154 @@ func SaveMediaConfig(ctx context.Context, fsys osfs.OS, m domain.MediaConfig) er
 	return fsys.WritePrivate(ctx, mediaConfigFile, data)
 }
 
-/* LoadSettings 读 settings.json，缺失回落默认值。 */
+/*
+LoadSettings 读 settings.json：代码里的默认值 ← 文件里的值。
+
+与安全配置同一个原则——设置项的定义在代码里（Settings 结构 + DefaultSettings），
+文件里只存与默认不同的字段。缺的字段就是默认，不需要逐个判空；用户手动删掉
+某个字段等于把它恢复默认。读出来后整体过一遍范围校验（手改文件可能写出界）。
+*/
 func LoadSettings(ctx context.Context, fsys osfs.OS) domain.Settings {
 	out := domain.DefaultSettings()
 	data, err := fsys.Read(ctx, "settings.json")
 	if err != nil {
 		return out
 	}
-	var s struct {
-		SystemExtra      string   `json:"systemExtra"`
-		TrimPercent      *int     `json:"trimPercent"` // 指针：区分未提交与显式 0（禁用）
-		WorkDir          string   `json:"workDir"`
-		CloseToTray      *bool    `json:"closeToTray"`
-		PetEnabled       *bool    `json:"petEnabled"`
-		DisabledSkills   []string `json:"disabledSkills"`
-		MaxIterations    *int     `json:"maxIterations"`
-		DebugMode        *bool    `json:"debugMode"`
-		PinnedApps       []string `json:"pinnedApps"`
-		OffloadThreshold *int     `json:"offloadThreshold"`
-		GenQuotaImage    *int     `json:"genQuotaImage"`
-		GenQuotaAudio    *int     `json:"genQuotaAudio"`
-		GenQuotaVideo    *int     `json:"genQuotaVideo"`
-	}
-	if json.Unmarshal(data, &s) != nil {
+	// 解成 map 再逐字段覆盖：直接 Unmarshal 到 Settings 的话，文件里的 0/false
+	// 会盖掉非零默认（如 TrimPercent=75），分不清"设成了 0"和"没设"。
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil {
 		return out
 	}
-	out.SystemExtra = s.SystemExtra
-	out.WorkDir = s.WorkDir
-	if s.CloseToTray != nil {
-		out.CloseToTray = *s.CloseToTray
+	var (
+		i    int
+		str  string
+		b    bool
+		list []string
+	)
+	if v, ok := raw["systemExtra"]; ok && json.Unmarshal(v, &str) == nil {
+		out.SystemExtra = str
 	}
-	if s.PetEnabled != nil {
-		out.PetEnabled = *s.PetEnabled
+	if v, ok := raw["trimPercent"]; ok && json.Unmarshal(v, &i) == nil {
+		out.TrimPercent = clamp(i, 0, 100)
 	}
-	if s.TrimPercent != nil {
-		out.TrimPercent = clamp(*s.TrimPercent, 0, 100)
+	if v, ok := raw["workDir"]; ok && json.Unmarshal(v, &str) == nil {
+		out.WorkDir = str
 	}
-	out.DisabledSkills = s.DisabledSkills
-	if s.MaxIterations != nil {
-		out.MaxIterations = clamp(*s.MaxIterations, 0, 128)
+	if v, ok := raw["closeToTray"]; ok && json.Unmarshal(v, &b) == nil {
+		out.CloseToTray = b
 	}
-	if s.DebugMode != nil {
-		out.DebugMode = *s.DebugMode
+	if v, ok := raw["petEnabled"]; ok && json.Unmarshal(v, &b) == nil {
+		out.PetEnabled = b
 	}
-	if s.OffloadThreshold != nil {
-		out.OffloadThreshold = clamp(*s.OffloadThreshold, 0, 1048576)
+	if v, ok := raw["disabledSkills"]; ok && json.Unmarshal(v, &list) == nil {
+		out.DisabledSkills = list
 	}
-	if s.GenQuotaImage != nil {
-		out.GenQuotaImage = clamp(*s.GenQuotaImage, 0, 1000)
+	if v, ok := raw["maxIterations"]; ok && json.Unmarshal(v, &i) == nil {
+		out.MaxIterations = clamp(i, 0, 128)
 	}
-	if s.GenQuotaAudio != nil {
-		out.GenQuotaAudio = clamp(*s.GenQuotaAudio, 0, 1000)
+	if v, ok := raw["debugMode"]; ok && json.Unmarshal(v, &b) == nil {
+		out.DebugMode = b
 	}
-	if s.GenQuotaVideo != nil {
-		out.GenQuotaVideo = clamp(*s.GenQuotaVideo, 0, 1000)
+	if v, ok := raw["pinnedApps"]; ok && json.Unmarshal(v, &list) == nil {
+		out.PinnedApps = list
 	}
-	out.PinnedApps = s.PinnedApps
+	if v, ok := raw["offloadThreshold"]; ok && json.Unmarshal(v, &i) == nil {
+		out.OffloadThreshold = clamp(i, 0, 1048576)
+	}
+	if v, ok := raw["genQuotaImage"]; ok && json.Unmarshal(v, &i) == nil {
+		out.GenQuotaImage = clamp(i, 0, 1000)
+	}
+	if v, ok := raw["genQuotaAudio"]; ok && json.Unmarshal(v, &i) == nil {
+		out.GenQuotaAudio = clamp(i, 0, 1000)
+	}
+	if v, ok := raw["genQuotaVideo"]; ok && json.Unmarshal(v, &i) == nil {
+		out.GenQuotaVideo = clamp(i, 0, 1000)
+	}
 	return out
 }
 
-/* SaveSettings 落盘行为设置。 */
+/*
+SaveSettings 落盘行为设置：只写与默认不同的字段。
+
+文件表达的是"用户改了什么"，不是"配置长什么样"——新增设置项时所有人的文件
+里自动没有它（= 用默认），删掉的设置项下次保存自然消失。
+*/
 func SaveSettings(ctx context.Context, fsys osfs.OS, s domain.Settings) error {
-	data, err := json.MarshalIndent(s, "", "  ")
+	d := domain.DefaultSettings()
+	m := map[string]any{}
+	if s.SystemExtra != d.SystemExtra {
+		m["systemExtra"] = s.SystemExtra
+	}
+	if s.TrimPercent != d.TrimPercent {
+		m["trimPercent"] = s.TrimPercent
+	}
+	if s.WorkDir != d.WorkDir {
+		m["workDir"] = s.WorkDir
+	}
+	if s.CloseToTray != d.CloseToTray {
+		m["closeToTray"] = s.CloseToTray
+	}
+	if s.PetEnabled != d.PetEnabled {
+		m["petEnabled"] = s.PetEnabled
+	}
+	if len(s.DisabledSkills) > 0 {
+		m["disabledSkills"] = s.DisabledSkills
+	}
+	if s.MaxIterations != d.MaxIterations {
+		m["maxIterations"] = s.MaxIterations
+	}
+	if s.DebugMode != d.DebugMode {
+		m["debugMode"] = s.DebugMode
+	}
+	if len(s.PinnedApps) > 0 {
+		m["pinnedApps"] = s.PinnedApps
+	}
+	if s.OffloadThreshold != d.OffloadThreshold {
+		m["offloadThreshold"] = s.OffloadThreshold
+	}
+	if s.GenQuotaImage != d.GenQuotaImage {
+		m["genQuotaImage"] = s.GenQuotaImage
+	}
+	if s.GenQuotaAudio != d.GenQuotaAudio {
+		m["genQuotaAudio"] = s.GenQuotaAudio
+	}
+	if s.GenQuotaVideo != d.GenQuotaVideo {
+		m["genQuotaVideo"] = s.GenQuotaVideo
+	}
+	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return err
 	}
 	return fsys.Write(ctx, "settings.json", data)
 }
 
-/* LoadToolRules 读 toolRules.json；缺失或空档回落内置默认。 */
+/*
+LoadToolRules 返回运行时用的完整审批策略：代码里的默认 ← toolRules.json 里的值。
+
+toolRules.json 是**纯值表**：{"工具名[:动作]": {"level": "...", "list": [...]}}，
+只含用户改过的项。配置项的全集与默认值在代码里（domain.DefaultToolRuleDefs），
+所以新增工具/动作所有人升级后自动出现，删掉的其旧值在合并时被忽略——
+见 domain.MergeToolRules。
+*/
 func LoadToolRules(ctx context.Context, fsys osfs.OS) []domain.ToolRule {
-	data, err := fsys.Read(ctx, "toolRules.json")
-	if err != nil {
-		return domain.DefaultToolRules()
+	var values map[string]domain.ToolRuleValue
+	if data, err := fsys.Read(ctx, "toolRules.json"); err == nil {
+		values = domain.LoadToolRuleValues(data)
 	}
-	var rules []domain.ToolRule
-	if json.Unmarshal(data, &rules) != nil || len(rules) == 0 {
-		return domain.DefaultToolRules()
-	}
-	return rules
+	return domain.MergeToolRules(values)
 }
 
-/* SaveToolRules 落盘审批策略。 */
+/*
+SaveToolRuleValues 落盘**值表**：只写与默认不同的项。传入完整策略表，这里算差异。
+全默认时写空对象（文件存在、含义是"没有改过任何项"）。
+*/
 func SaveToolRules(ctx context.Context, fsys osfs.OS, rules []domain.ToolRule) error {
-	data, err := json.MarshalIndent(rules, "", "  ")
+	values := domain.DiffToolRules(rules)
+	if values == nil {
+		values = map[string]domain.ToolRuleValue{}
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
 	if err != nil {
 		return err
 	}

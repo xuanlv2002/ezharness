@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xuanlv2002/ezloop/types"
 
@@ -42,6 +43,10 @@ type MediaJobs interface {
 const toolWait = 15 * time.Second
 
 /* Media 返回统一的媒体工具（一个工具按 action 分派四类动作）。 */
+/* MediaActions：media 工具的全部 action，与 ArgsSchema 的 enum、Invoke 的分派
+同源维护；安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。 */
+var MediaActions = []string{"image", "audio", "video", "status"}
+
 func Media(m MediaJobs) types.Tool { return mediaTool{m} }
 
 type mediaTool struct{ m MediaJobs }
@@ -49,11 +54,11 @@ type mediaTool struct{ m MediaJobs }
 func (mediaTool) Name() string { return "media" }
 
 func (mediaTool) Description() string {
-	return "多媒体生成统一入口（图片/语音/视频；贵价：默认每次需用户审批，且有每日配额）。" +
-		"action=image/audio/video 提交异步任务；action=status 查询任务（省略 id 列最近任务）。" +
-		"提交后工具内部短等待约 15 秒，完成直接返回产物路径；未完成返回任务 id——之后隔 1-2 分钟用 action=status 查一次，不要密轮询。" +
-		"先用 system <media> 段确认当前可用的能力：未配置/已关闭的能力调用会返回「当前无…能力」，如实告知用户即可，不要重试或改用别的方式硬凑。" +
-		"各 action 的参数、成本与 OpenAPI 用法先 load_skill media 查看。"
+	return "多媒体生成（图片/语音/视频）。" +
+		"action=image/audio/video 提交异步任务；action=status 查任务（省略 id 列最近任务）。" +
+		"提交后短等待约 15 秒，完成直接返回产物路径与交付入口；未完成返回任务 id，隔 1-2 分钟再 status 查。" +
+		"**贵价**：默认每次需审批，且有每日配额。" +
+		"哪类任务、什么时候该想到用它——见 system 的 <tool-guide>；具体参数与成本、OpenAPI 用法——load_skill media。"
 }
 
 func (mediaTool) ArgsSchema() json.RawMessage {
@@ -186,7 +191,17 @@ func (t mediaTool) status(rawID string) (string, error) {
 	return jobResult(j, kindName(j.Kind), ""), nil
 }
 
-/* jobResult 统一的结果文案：完成给产物路径，未完成给任务 id 与查询方式。 */
+/*
+jobResult 统一的结果文案：完成给产物路径与交付入口，未完成给任务 id。
+
+每个产物给一行现成的交付入口——路径已按 file:// 的 URL 规则编码好，模型在
+回复里原样照抄即可。不给现成入口时模型会按归档习惯自己脑补一个「应该放在
+哪」的路径（实测：写成不存在的 tasks/… 路径，卡片点开 404）。
+
+只给路径与入口，不自动把图塞进上下文：要不要看这张图由模型自己决定
+（需要确认效果时它自己 read_file，那才是带 image_loaded 的路径），每次生成
+都强塞一张图只会白占上下文。
+*/
 func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 	switch {
 	case j == nil:
@@ -199,23 +214,56 @@ func jobResult(j *domain.MediaJob, kindLabel, etaNote string) string {
 		return fmt.Sprintf("%s生成失败：%s", kindLabel, msg)
 	case j.Status == domain.JobDone:
 		var b strings.Builder
-		if len(j.Files) == 1 {
-			fmt.Fprintf(&b, "%s已生成：%s（%s KB）", kindLabel, j.Files[0].Path, sizeKB(j.Files[0].Size))
-		} else {
-			fmt.Fprintf(&b, "%s已生成 %d 个产物：\n", kindLabel, len(j.Files))
-			for _, f := range j.Files {
-				fmt.Fprintf(&b, "- %s（%s KB）\n", f.Path, sizeKB(f.Size))
-			}
+		fmt.Fprintf(&b, "%s已生成 %d 个产物：\n", kindLabel, len(j.Files))
+		for _, f := range j.Files {
+			fmt.Fprintf(&b, "- %s（%s KB）\n", f.Path, sizeKB(f.Size))
+			fmt.Fprintf(&b, "交付入口（回复里原样照抄，不要改写路径）：<$supper_url>file://%s</$supper_url>\n",
+				fileURLPath(f.Path))
 		}
 		if j.Err != "" { // 部分成功的备注
 			b.WriteString(j.Err + "\n")
 		}
 		fmt.Fprintf(&b, "（今日配额已用 %d/%d）", j.Quota.Used, j.Quota.Limit)
+		if j.Kind == "image" {
+			b.WriteString("\n需要确认生成效果时，自己对上面的图片路径调 read_file 看图。")
+		}
 		return b.String()
 	default: // 未完成（超时返回时）
 		return fmt.Sprintf("%s任务已提交，仍在生成中（id: %s）。%s不要空转轮询：先做别的或告知用户，隔开时间后再用 media {\"action\":\"status\",\"id\": %q} 查询；完成会拿到产物落盘路径。",
 			kindLabel, j.ID, etaNote, j.ID)
 	}
+}
+
+/*
+	fileURLPath 把文件系统路径编成 file:// 里可用的形式：与前端解码
+
+（decodeURIComponent）对称，只保留 URL 安全字符与路径分隔符 /。mac 数据
+目录带空格（Application Support），不编码会在卡片解析时被截断。
+*/
+func fileURLPath(p string) string {
+	var b strings.Builder
+	for i := 0; i < len(p); {
+		c := p[i]
+		if c < 0x80 {
+			if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-_.!~*'()/:@", c) >= 0 {
+				b.WriteByte(c)
+			} else {
+				fmt.Fprintf(&b, "%%%02X", c)
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(p[i:])
+		if r == utf8.RuneError && size <= 1 {
+			i++
+			continue
+		}
+		for _, by := range []byte(p[i : i+size]) {
+			fmt.Fprintf(&b, "%%%02X", by)
+		}
+		i += size
+	}
+	return b.String()
 }
 
 func sizeKB(n int) string {
@@ -247,4 +295,24 @@ func kindName(kind string) string {
 	default:
 		return "视频"
 	}
+}
+
+/*
+MediaGuide 是多媒体生成的启用场景（怎么调参数、成本细则在 media 技能里）。
+
+这一层的价值是让模型在合适的时机**想到**它能用：用户说「画个图」「配个音」
+时不必翻技能；说「做个封面」时知道该配图而不是写字；说「做个视频」时要先
+弄清时长与比例。错过时机比参数写错更常见。
+*/
+func MediaGuide() string {
+	return "<tool-guide>\n" +
+		"# 多媒体 media（图片/语音/视频）\n" +
+		"- 什么时候用：用户要图（插画、封面、示意图、头像、壁纸）、要配音（旁白、朗读、播客片段）、要短视频（演示、宣传、动画）时。\n" +
+		"- **别用文字代替本该生成的东西**：用户说「给我做个封面/海报/logo」时先想图像生成，而不是写一段 CSS 或 SVG；" +
+		"说「念一下这段」时用语音合成，不要让用户自己念。\n" +
+		"- 动手前把关键参数问清楚或替用户定好并说明：尺寸/比例、风格、时长（视频 5-15 秒按秒计费）、要不要水印。含糊的描述会生成含糊的结果。\n" +
+		"- **贵价**：每次生成都要用户审批并占当日配额，不要为了「看看效果」连续试；一次不成先问用户想改哪里，而不是自己再生成三版。\n" +
+		"- 能力未启用时（<media> 段标「未启用」）如实告知用户去哪里配，不要尝试调用、也不要改用别的工具硬凑。\n" +
+		"- 产物路径与交付入口由工具返回，原样照抄给用户；要确认效果自己 read_file 看图。\n" +
+		"</tool-guide>"
 }

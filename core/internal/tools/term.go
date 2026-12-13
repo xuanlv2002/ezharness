@@ -16,9 +16,14 @@ package tools
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/xuanlv2002/ezloop/types"
 )
+
+/* termResultMaxWait 是 result 单次等待的上限：工具调用不能挂太久，长任务分多次查。 */
+const termResultMaxWait = 30 * time.Second
 
 /*
 	TermIO 是共享终端服务的能力面(service.TerminalService 实现)。
@@ -30,13 +35,26 @@ type TermIO interface {
 	NewTerm(name, desc string) (string, error)
 	/* SendTerm 发送命令/原始键入(id 必填),等输出静默后把这次命令的输出一并返回 */
 	SendTerm(ctx context.Context, id, command string) (string, error)
-	/* ReadTerm 读终端末尾 lines 行(默认 100;命令回显与输出都在里面,非增量) */
-	ReadTerm(id string, lines int) (string, error)
+	/* ReadTerm 读终端一段（默认末尾 100 行；from=绝对行号 1 基，offset=从末尾往回数行，二选一） */
+	ReadTerm(id string, lines, offset, from int) (string, error)
+	/* RunTerm 发出命令并立即返回任务 id(不等跑完;长任务用这个) */
+	RunTerm(ctx context.Context, id, command string) (string, error)
+	/* TermJobResult 取 run 任务的状态:跑完给一页输出+退出码,没跑完给进度尾部;wait>0 时最多等这么久;lines/offset 同 read 分页 */
+	TermJobResult(ctx context.Context, id, jobID string, wait time.Duration, lines, offset int) (string, error)
 	/* CloseTerm 关闭终端,返回 {"id":..,"closed":true} */
 	CloseTerm(id string) (string, error)
 	/* ListTermsJSON 终端清单(JSON 数组,条目含 id/name/desc/origin/exited) */
 	ListTermsJSON() string
 }
+
+/*
+	TermTabActions / TermActionActions 是两个工具各自的全部 action——与下面
+
+switch 分支同源维护；安全策略表（DefaultToolRules）的键必须与它一一对应，
+由 TestToolRulesCoverActions 校验。
+*/
+var TermTabActions = []string{"new", "list", "close"}
+var TermActionActions = []string{"send", "read", "run", "result"}
 
 type tabArgs struct {
 	Action string `json:"action" desc:"new=新建终端;list=列出全部终端;close=关闭终端"`
@@ -46,10 +64,14 @@ type tabArgs struct {
 }
 
 type actionArgs struct {
-	Action  string `json:"action" desc:"send=发送命令/控制键并等输出静默返回结果;read=读取终端末尾 n 行"`
+	Action  string `json:"action" desc:"run=发出命令立即返回任务id(长任务用这个,不阻塞);result=查 run 任务的状态与结果;send=发送命令并等输出静默返回(短命令用);read=读取终端末尾 n 行"`
 	TabID   string `json:"tabId" desc:"目标终端 id(term_tab 的 list 可查;必须显式指定,没有最近使用兜底)"`
-	Command string `json:"command,omitempty" desc:"send:要发送的命令或原始键入(\\u0003=Ctrl+C 中断当前命令;纯控制输入不会自动补回车)"`
-	Lines   int    `json:"lines,omitempty" desc:"read:返回末尾多少行,默认 100"`
+	Command string `json:"command,omitempty" desc:"send/run:要发送的命令;send 里原始键入 \\u0003=Ctrl+C 中断(纯控制输入不补回车)"`
+	Lines   int    `json:"lines,omitempty" desc:"read/result:返回多少行，默认 read=100、result 完成=200(运行中=30);单页上限 300"`
+	Job     string `json:"job,omitempty" desc:"result:run 返回的任务 id"`
+	WaitMs  int    `json:"waitMs,omitempty" desc:"result:任务没跑完时最多等多少毫秒(默认 0 立即返回;短任务给 5000-20000 可一次调用直接拿到结果,省一次轮询)"`
+	From    int    `json:"from,omitempty" desc:"read/result:绝对行号(1 基,含)——“从第几行开始读”,符合直觉;给了就忽略 offset"`
+	Offset  int    `json:"offset,omitempty" desc:"read/result:从末尾往回跳过多少行(不是从开头往前);返回的 nextOffset 就是该传的值。不知道行号时用它翻页"`
 }
 
 /* SharedTerm 构造 term_tab / term_action(t 为 nil 返回 nil,测试装配可不注入)。 */
@@ -59,10 +81,9 @@ func SharedTerm(t TermIO) []types.Tool {
 	}
 	return []types.Tool{
 		types.NewTool("term_tab",
-			"共享终端的标签管理(全局共享:任何会话都能操作全部终端,用户可在魔法看板实时看到并接管)。"+
-				"action=new 新建终端(name 简短名称、desc 用途描述)并返回 id;action=list 列出全部终端"+
-				"(用户手开的与 AI 新建的都在内,所有会话共享);action=close 关闭终端(tabId,结束 shell 进程树)。"+
-				"返回 JSON:{id,name,desc,origin,exited}(list 为数组;close 为 {id,closed})。",
+			"共享终端的标签管理(全局共享,用户在看板里实时看到并可直接接管)。"+
+				"new=新建终端(name 简短标识,desc 用途描述)并返回 id;list=列出全部终端(含用户手开的);close=关闭终端(tabId,结束 shell 进程树)。"+
+				"返回 id/name/desc/origin/exited(list 为数组;close 为 {id,closed})。",
 			func(_ context.Context, in *tabArgs) (string, error) {
 				switch in.Action {
 				case "new":
@@ -75,20 +96,51 @@ func SharedTerm(t TermIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(new/list/close)", in.Action)
 			}),
 		types.NewTool("term_action",
-			"对已存在的共享终端发命令或读输出(tabId 必填,term_tab 的 list 可查)。与用户看板是同一会话:输出对用户实时可见,cd/环境变量跨命令有效。"+
-				"action=send 发送命令(或原始键入:\\u0003=Ctrl+C 中断,此时不自动补回车)——**等输出静默后把这次命令的输出一并返回**(最多等 10 秒),"+
-				"所以短命令一条调用就能拿到结果;命令还在跑(超时)会带说明,后续输出用 action=read 取。要等命令**跑完**的长任务(下载/构建)直接用 terminal;定时等待用 sleep 工具(别往这里发睡眠命令)。"+
-				"action=read 读终端末尾 n 行(lines 默认 100)——命令回显和输出都在里面,就是肉眼看终端看到的那一块,适合看大段输出;"+
-				"**不是增量**:重复读拿到的是同一份内容,读多少次都一样。"+
-				"返回 JSON:{id,name,desc,exited,output,note}。output 是**终端屏幕还原后的多行文本**——命令回显、输出各占一行,提示符单独一行,跟人肉眼看终端一样。",
+			"操作一个已有的共享终端(tabId 必填,term_tab 的 list 可查)。输出对用户实时可见,cd/环境变量跨命令有效。"+
+				"run=发命令并立即返回 job id(不等跑完);result=取 run 的结果(job 必填,waitMs 可在本次调用里顺手等一会);"+
+				"send=发命令并等输出静默(最多 10 秒)后返回,\\u0003 可发 Ctrl+C;read=读终端的一段(lines 行数,from 绝对行号或 offset 从末尾往回数)。"+
+				"返回 output(已整理的文本)、problems(带行号的 error/fail 行)、totalLines/range/nextOffset;run/result 另有 job/state/exitCode。"+
+				"何时用 run 何时用 send、怎么读日志、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
 					return t.SendTerm(ctx, in.TabID, in.Command)
 				case "read":
-					return t.ReadTerm(in.TabID, in.Lines)
+					return t.ReadTerm(in.TabID, in.Lines, in.Offset, in.From)
+				case "run":
+					return t.RunTerm(ctx, in.TabID, in.Command)
+				case "result":
+					if strings.TrimSpace(in.Job) == "" {
+						return "", fmt.Errorf("result 需要 job(run 返回的任务 id)")
+					}
+					wait := time.Duration(in.WaitMs) * time.Millisecond
+					if wait > termResultMaxWait {
+						wait = termResultMaxWait
+					}
+					return t.TermJobResult(ctx, in.TabID, in.Job, wait, in.Lines, in.Offset)
 				}
-				return "", fmt.Errorf("未知 action %q(send/read)", in.Action)
+				return "", fmt.Errorf("未知 action %q(run/result/send/read)", in.Action)
 			}),
 	}
+}
+
+/*
+TermGuide 是共享终端的使用场景与选型（描述只说“是什么”，这里说“何时用”）。
+
+工具描述列动作与参数，但“该走哪个动作”是一个判断题（几秒能否跑完），
+归这里；以后改超时策略或占用规则，只改这一个函数。
+*/
+func TermGuide() string {
+	return "<tool-guide>\n" +
+		"# 共享终端 term_tab / term_action（用户在看板里实时可见、可随时接管）\n" +
+		"- 选哪个动作只看一条：**这条命令几秒内能跑完吗**。能 → terminal（同步等结果）；" +
+		"不能 → term_action run（下载、装依赖、构建、测试套件、dev server、容器）。terminal 超时说明命令太长，换 run，不要调大超时。\n" +
+		"- run 发出即返回 job id，可以先做别的，再 result 取（短任务给 waitMs 一次拿到）。\n" +
+		"- **终端已有任务在跑时不要 send**：命令会排进它的输入流造成交错，先 result 等它结束。\n" +
+		"- 输出已整理过（去回显与提示符、重复行折叠）：失败先看 problems（带行号），不要通读全量日志；" +
+		"要读某段用 from（绝对行号），不知道行号才用 offset 从末尾往回翻。\n" +
+		"- 用户接管后你的调用返回「用户已接管」：停下并如实告知，不要重试抢回。\n" +
+		"- 装依赖（npm/pip/cargo 等）前先花几秒测网络（`npm ping` 或 `curl -I --max-time 5 <registry>`）：" +
+		"不通或明显很慢就先告知用户、换镜像或跳过——直接跑安装大概率干等一轮。\n" +
+		"</tool-guide>"
 }

@@ -33,10 +33,10 @@ func CreateLayout() ([]string, error) {
 	ctx := context.Background()
 	fsys := osfs.OS{}
 
-	// 目录：会话/记忆/技能/快应用/日志 + 工作目录下的草稿、截图与任务归档区
+	// 目录：会话/记忆/技能/快应用/日志/多媒体产物 + 工作目录下的附件暂存、截图与任务归档区
 	workDir := ResolveWorkDir(LoadSettings(ctx, fsys).WorkDir)
 	dirs := []string{
-		"sessions", hooks.LongtermDir, hooks.SkillsDir, AppsDir, "logs", PinboardImagesDir,
+		"sessions", hooks.LongtermDir, hooks.SkillsDir, AppsDir, "logs", PinboardImagesDir, MediaDir,
 		workDir, filepath.Join(workDir, "tmp"), filepath.Join(workDir, "browser"),
 		filepath.Join(workDir, "tasks"),
 	}
@@ -58,7 +58,7 @@ func CreateLayout() ([]string, error) {
 			return SaveSettings(ctx, fsys, domain.DefaultSettings())
 		}},
 		{"toolRules.json", func(ctx context.Context, fsys osfs.OS) error {
-			return SaveToolRules(ctx, fsys, domain.DefaultToolRules())
+			return SaveToolRules(ctx, fsys, domain.DefaultToolRules()) // 全默认 → 写空覆盖项
 		}},
 		{"stats.json", func(_ context.Context, fsys osfs.OS) error {
 			_, err := domain.CreateStatsFile(fsys)

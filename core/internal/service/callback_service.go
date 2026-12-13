@@ -477,7 +477,8 @@ func (s *CallbackService) runScript(ctx context.Context, task callback.Task) (ca
 	out.Content = target.Command
 	runCtx, cancel := context.WithTimeout(ctx, callbackScriptTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(runCtx, shellPath(), scriptArgs(target.Command)...)
+	sh, _ := shellCommand() // 非交互执行（-c），只取路径
+	cmd := exec.CommandContext(runCtx, sh, scriptArgs(target.Command)...)
 	cmd.Dir = ResolveWorkDir(s.Hub.SettingsSnapshot().WorkDir)
 	cmd.WaitDelay = 5 * time.Second
 	prepareScriptCommand(cmd)

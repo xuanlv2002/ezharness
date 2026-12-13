@@ -183,6 +183,38 @@ func (c *TerminalController) Create(g *gin.Context) {
 	g.JSON(http.StatusOK, info)
 }
 
+/* TakeOver POST /api/terminal/takeover:用户接管终端(body{id})。 */
+func (c *TerminalController) TakeOver(g *gin.Context) {
+	var body struct {
+		ID string `json:"id" binding:"required"`
+	}
+	if err := g.ShouldBindJSON(&body); err != nil {
+		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := c.Svc.TakeOverTerm(body.ID); err != nil {
+		g.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	g.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
+/* Release POST /api/terminal/release:把终端交还 AI(body{id})。 */
+func (c *TerminalController) Release(g *gin.Context) {
+	var body struct {
+		ID string `json:"id" binding:"required"`
+	}
+	if err := g.ShouldBindJSON(&body); err != nil {
+		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := c.Svc.ReleaseTerm(body.ID); err != nil {
+		g.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+		return
+	}
+	g.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
 /* Close POST /api/terminal/close:关闭终端(body{id})。 */
 func (c *TerminalController) Close(g *gin.Context) {
 	var body struct {

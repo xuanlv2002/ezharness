@@ -10,6 +10,10 @@
 #   script/dev.sh --no-build   跳过构建，直接启动（只改前端/Go 后想快速重启时用）
 #   script/dev.sh --version 1.0.0  覆盖本次构建的版本号（测版本检查；只进
 #                                 构建产物，version.yaml 与工作区不动）
+#
+# 开发版与已安装的正式版可以同时开着：两者的 userData 与数据目录都不同
+# （开发版在 release/dev 下），单实例锁各算各的，不会互相顶掉。
+# 页脚显示的版本号取自 version.yaml（与正式构建一致）。
 set -euo pipefail
 
 # 打开 modeldump（每次模型请求全量输入的打印，进终端与 data/logs/）；正式版不设即关闭
@@ -43,12 +47,38 @@ command -v npm >/dev/null 2>&1 || { echo "[dev] 找不到 npm，请先安装 Nod
 DEV_DIR="$ROOT/release/dev"
 CORE_EXE="$DEV_DIR/ezharness-core.exe"   # 内核按该文件名查找 core，macOS 下沿用
 
-# 只停本轮 dev 根的 core：旧进程占着端口时，桌面壳会按 server.json 附着旧实例，
-# 本轮构建就不会生效；--no-build 也靠这一步做到重启
+# 版本号：version.yaml 是唯一来源（--version 可临时覆盖）。core 的版本是构建期
+# 注入的（config.Version），不注入会显示 dev——页脚与 /api/app/health 都对不上。
+VERSION="$DEV_VERSION"
+if [ -z "$VERSION" ]; then
+  VERSION="$(sed -n 's/^version:[[:space:]]*//p' script/version.yaml | head -1)"
+fi
+LDFLAGS="-X ezharness/core/internal/config.Version=${VERSION}"
+
+# 只停本轮 dev 根的 core，并且**删掉 server.json**。
+#
+# 两件事都必须做：
+#   1) 旧进程占着端口时，桌面壳会按 server.json 附着旧实例，本轮构建就不生效
+#   2) server.json 残留会让壳连错 core：壳读端口的顺序是 server.json 优先、
+#      ezharness.json 兜底。上一次 dev 用的端口（比如 5260）现在可能被正式版
+#      占着，壳就会附着到正式版的 core 上，拿着生产数据调试——必须清掉，让它
+#      回落到本次 ezharness.json 里刚选的端口。
+#
+# 杀进程前核对命令行：pid 会被系统复用，照 server.json 里的 pid 盲杀可能杀掉
+# 无关进程。
 stop_dev_core() {
-  if [ -x "$DEV_DIR/ezharness.exe" ]; then
-    EZHARNESS_ROOT="$DEV_DIR" "$DEV_DIR/ezharness.exe" stop >/dev/null 2>&1 || true
+  local pidf="$DEV_DIR/server.json"
+  [ -f "$pidf" ] || return 0
+  local pid
+  pid=$(sed -n 's/.*"pid": *\([0-9][0-9]*\).*/\1/p' "$pidf" | head -1)
+  if [ -n "$pid" ] && ps -p "$pid" -o command= 2>/dev/null | grep -q "$DEV_DIR"; then
+    kill "$pid" 2>/dev/null || true
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      ps -p "$pid" >/dev/null 2>&1 || break
+      sleep 0.2
+    done
   fi
+  rm -f "$pidf"
 }
 
 if [ "$DO_BUILD" = 1 ]; then
@@ -71,9 +101,9 @@ if [ "$DO_BUILD" = 1 ]; then
   rm -rf core/web/dist
   cp -R core/frontend/dist core/web/dist
 
-  echo "[dev] building core..."
+  echo "[dev] building core（版本 ${VERSION}）..."
   mkdir -p "$DEV_DIR"
-  ( cd core && go build -o "$CORE_EXE" . )
+  ( cd core && go build -ldflags "$LDFLAGS" -o "$CORE_EXE" . )
   echo "[dev] building cli..."
   ( cd cli && go build -o "$DEV_DIR/ezharness.exe" . )
 else
@@ -105,13 +135,19 @@ cat > "$DEV_DIR/ezharness.json" <<EOF
 }
 EOF
 echo "[dev] 端口 ${PORT}，数据目录 $DEV_DIR/data"
+echo "[dev] 版本 ${VERSION}（开发版与正式版可同时运行）"
 
 if [ ! -d desktop/node_modules ]; then
   echo "[dev] installing desktop deps..."
-  ( cd desktop && npm install )
+  # 镜像走环境变量而不是 .npmrc：npm 11 已警告 .npmrc 里的未知键（electron_mirror）
+  # 下个大版本将不再传给生命周期脚本，届时 electron 会改从 GitHub 拉二进制（国内不通）
+  ( cd desktop && ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" \
+      ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" \
+      npm install )
 fi
 
 echo "[dev] starting desktop..."
 trap stop_dev_core EXIT
 cd desktop
-npm run start
+# 显式给应用根：壳据此把 userData 放在 $DEV_DIR/user-data，与安装版互不干扰
+EZHARNESS_ROOT="$DEV_DIR" EZHARNESS_CORE_EXE="$CORE_EXE" npm run start

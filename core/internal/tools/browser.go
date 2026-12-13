@@ -3,7 +3,7 @@
 的同一批真实 Chromium 标签,全局共享(个人助手语义)。页面镜像到工作区
 抽屉·浏览器页供用户实时共见;用户接管在抽屉页原生完成。检索、查资料、
 操作网页用本组工具(与 terminal 互补:那是本机命令,这是真实浏览器);
-截图经 image_loaded 标记转持久化图片消息(多模态模型直接看图)。
+截图经 image_loading 请求标记转持久化图片消息(多模态模型直接看图)。
 
 按 AI 心智分两面:tab 管标签生命周期;action 操作/观察单个标签页——
 操作(navigate/click/type/key/scroll)、观察(screenshot/read)、
@@ -34,8 +34,8 @@ type BrowserIO interface {
 	UploadBrowser(ctx context.Context, tabID, selector, files string) (string, error)
 	/* ReadBrowser 读页面(modes 见工具说明;selector 供 html/element 定位) */
 	ReadBrowser(ctx context.Context, tabID, mode, selector string, chars, timeoutMs int) (string, error)
-	/* ScreenshotBrowser 截图(默认视口,fullPage=true 截整页;落盘+image_loaded 标记;note=看图目的;timeoutMs=等首帧上限) */
-	ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector, note string, timeoutMs int) (string, error)
+	/* ScreenshotBrowser 截图(默认视口,fullPage=true 截整页;落盘+image_loading 请求标记;note=看图目的;timeoutMs=等首帧上限) */
+	ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error)
 	/* EvalBrowser 页面内执行 JS(改 DOM / 读状态;返回求值结果) */
 	EvalBrowser(ctx context.Context, tabID, js string) (string, error)
 	/* ConsoleBrowser 读/清控制台(errorsOnly 只留 error;mode=read|clear) */
@@ -52,6 +52,14 @@ type BrowserIO interface {
 	ModelSeesImages() bool
 }
 
+/*
+	BrowserTabActions / BrowserActionActions：全部 action，与 switch 分支同源维护；
+
+安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。
+*/
+var BrowserTabActions = []string{"open", "list", "select", "close"}
+var BrowserActionActions = []string{"navigate", "read", "eval", "console", "network", "screenshot", "upload"}
+
 type browserTabArgs struct {
 	Action    string `json:"action" desc:"open=新建标签(可带首跳网址);list=列出全部标签;select=切到前台(用户也会看到);close=关闭标签"`
 	Name      string `json:"name,omitempty" desc:"open:标签名称,简短标识(如 查竞品、看文档),list 与看板中展示"`
@@ -66,13 +74,14 @@ type browserActionArgs struct {
 	TabID      string `json:"tabId" desc:"目标标签 id(browser_tab 的 list 可查)"`
 	URL        string `json:"url,omitempty" desc:"navigate:要打开的网址"`
 	TimeoutMs  int    `json:"timeoutMs,omitempty" desc:"navigate/screenshot/read:等待上限毫秒(navigate 默认 20000,截图 10000,读取 8000;慢页可调大)"`
-	Selector   string `json:"selector,omitempty" desc:"CSS 选择器(upload/screenshot/read mode=element·html;支持穿透 shadow DOM 与同源 iframe)"`
+	Selector   string `json:"selector,omitempty" desc:"CSS 选择器(upload/screenshot/read;read 的 text/html/element 用它只读该元素,选择器穿透 shadow DOM 与同源 iframe)"`
 	FullPage   bool   `json:"fullPage,omitempty" desc:"screenshot:截整页(默认只截当前视口;整页按视口高分段,段数超上限只截前几段并带说明)"`
+	Zoom       int    `json:"zoom,omitempty" desc:"screenshot 配 selector:输出放大倍数(1-4)。不给则自动——小元素会放大到看得清;核对样式细节时用"`
 	Mode       string `json:"mode,omitempty" desc:"read:text=正文(默认);html=DOM;elements=可交互元素清单(含选择器);links=链接;element=单元素详情;frames=子帧清单。console:read(默认)/clear"`
 	Index      int    `json:"index,omitempty" desc:"network:清单里的序号 #n,给了就返回该条详情(请求/响应头 + 响应体)"`
 	ErrorsOnly bool   `json:"errorsOnly,omitempty" desc:"console:只看 error;network:只看失败/4xx/5xx"`
 	Filter     string `json:"filter,omitempty" desc:"network:URL 子串过滤"`
-	Chars      int    `json:"chars,omitempty" desc:"read:text/html/elements/links:返回字符数上限,默认 4000,上限 20000"`
+	Chars      int    `json:"chars,omitempty" desc:"read:text/html/elements/links:返回字符数上限(从头保留),默认 4000,上限 20000"`
 	Note       string `json:"note,omitempty" desc:"screenshot:本次看图要确认什么(验证哪个假设/看哪个区域);目的会随图片一起写入上下文"`
 	JS         string `json:"js,omitempty" desc:"eval:在页面内执行的 JS(自动按 async 函数包裹:顶层可直接 await,末尾表达式自动作为返回值(同浏览器 console),也可显式 return;真实异常含堆栈会回传。已注入 __ezOne/__ezAll 深查询辅助)"`
 	Files      string `json:"files,omitempty" desc:"upload:本机文件绝对路径,多个用逗号分隔"`
@@ -105,17 +114,12 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(open/list/select/close)", in.Action)
 			}),
 		types.NewTool("browser_action",
-			"操作/观察一个浏览器标签页(tabId 必填,browser_tab list 可查)。只有 7 个 action:"+
-				"navigate 打开网址并等加载;"+
-				"read 读页面内容(mode=text 正文/elements 可交互元素清单含选择器/html/links/element 单元素/frames 子帧清单;选择器穿透 shadow DOM 与同源 iframe,跨域 iframe 只给帧地址;动态内容 read 拿不到时,先 eval 里 await 一下或轮询再 read);"+
-				"screenshot 截图(默认当前视口——浏览器真实渲染的那一块,尺寸与用户所见一致;fullPage=true 截整页看整体结构,按视口高分段;给 selector 只截该元素。不做设备仿真,截的就是真实大小。经 image_loaded 转图片消息,多模态模型直接看图);"+
-				"截图是昂贵操作:每次必须在 note 写明这次要确认什么(验证哪个假设/看哪个区域),目的会随图片写进上下文;一次只改一个变量,改完再截;同一画面不要重复截——先复用已有截图,能用 read/eval 拿到数值判断的就不截图;"+
-				"eval 页面内执行 JS——**页面里的 DOM 操作都走这里**:找元素/点击/填值/滚动/断言都行(已注入 __ezOne/__ezAll 深查询辅助)。脚本自动按 async 函数包裹:顶层可直接 await,末尾表达式自动作为返回值(同浏览器 console),也可显式 return;执行异常带堆栈原样回传。点击用 __ezOne(选择器).click();填值设 value 后派发 input/change(React 受控组件用原生 value setter);滚动用 window.scrollTo 或容器的 scrollTop。改了 html/body 的 zoom/transform/filter 会持续污染后续截图与坐标,会当场警告。"+
-				"console 读控制台(含未捕获异常与 CSP/混合内容日志,errorsOnly 只看 error,mode=clear 清空);"+
-				"network 读网络请求(index 省略=清单,index=n 取该条详情:请求/响应头+响应体;filter 过滤 URL;errorsOnly 只看失败);"+
-				"upload 给 <input type=file> 传本机文件(selector+files;非 multiple 的输入框只设第一个)。"+
-				"采集自建标签起就在(含首次加载),用户手动打开该标签的开发者工具时会让出槽位、期间采集暂停。"+
-				"原生 alert/confirm 一律**自动取消**(页面不会被弹窗挂住),发生时会记进控制台。",
+			"操作/观察一个浏览器标签页(tabId 必填,browser_tab 的 list 可查)。"+
+				"navigate=打开网址并等加载。read=读页面(mode=text 正文/elements 可交互元素/html/links/element/frames;selector 只读该子树,穿透 shadow DOM 与同源 iframe)。"+
+				"screenshot=截图(镜像视口;fullPage 截整页;selector 只截该元素并自动放大,zoom 1-4;note 必填)。"+
+				"eval=在页面里执行 JS(已注入 __ezOne/__ezAll;顶层可 await,末尾表达式自动返回)。"+
+				"console=读控制台(errorsOnly/mode=clear)。network=读请求(index 省略给清单)。upload=给 <input type=file> 传本机文件。"+
+				"什么场景用哪个动作、怎么核样式、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {
 				switch in.Action {
 				case "navigate":
@@ -129,11 +133,29 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				case "network":
 					return b.NetworkBrowser(ctx, in.TabID, in.Index, in.Filter, in.ErrorsOnly)
 				case "screenshot":
-					return b.ScreenshotBrowser(ctx, in.TabID, in.FullPage, in.Selector, in.Note, in.TimeoutMs)
+					return b.ScreenshotBrowser(ctx, in.TabID, in.FullPage, in.Selector, in.Zoom, in.Note, in.TimeoutMs)
 				case "upload":
 					return b.UploadBrowser(ctx, in.TabID, in.Selector, in.Files)
 				}
 				return "", fmt.Errorf("未知 action %q(navigate/read/eval/console/network/screenshot/upload)", in.Action)
 			}),
 	}
+}
+
+/* BrowserGuide 是共享浏览器“什么场景走哪个动作”与核样式的正确姿势。 */
+func BrowserGuide() string {
+	return "<tool-guide>\n" +
+		"# 共享浏览器 browser_tab / browser_action（真实 Chromium，用户实时共见）\n" +
+		"- 查资料、操作网页走这里（与 terminal 分工：那个是本机命令，这个是真实浏览器）。\n" +
+		"- 观察用 read（要子区域就给 selector，别读整页导航）；改页面、点按钮、填值用 eval；" +
+		"控制台报错用 console；接口问题用 network。\n" +
+		"- **核样式/坐标/可见性用 eval 读计算样式**（getComputedStyle、getBoundingClientRect）拿精确值，" +
+		"不要靠反复截图猜。截图只用于看整体观感与小元素细节，且必须给 selector 并写 note；" +
+		"同一画面不重复截。\n" +
+		"- 改了 html/body 的 zoom/transform/filter 会持续偏移后续所有坐标与截图，" +
+		"用完 eval 把它们置空。\n" +
+		"- 用户接管后你的调用返回「用户已接管页面」：停下并如实告知，不要重试抢回。\n" +
+		"- 界面操作走 DOM/选择器/键盘语义（如 __ezOne(sel).click()），不按截图估算的像素坐标点击——" +
+		"DPI、缩放、多显示器都会让坐标漂移。截图只用于确认状态与观感。\n" +
+		"</tool-guide>"
 }

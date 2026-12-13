@@ -44,7 +44,7 @@ function getPreview(win) {
   })
   wc.on('did-navigate', (_e, url) => (entry.url = url))
   wc.on('did-navigate-in-page', (_e, url) => (entry.url = url))
-  attachInspectMenu(wc)
+  attachInspectMenu(wc, true) // 预览的是用户的 HTML：不出调试入口
   previews.set(win, entry)
   win.on('closed', () => {
     previews.delete(win)
@@ -76,7 +76,16 @@ function showPreview(win, rect) {
 }
 
 /* 关闭确认框是页面 DOM 弹层，原生视图永远盖在 DOM 上——弹框期间先藏预览 */
-function overlayPreview(hide) {
+/* overlayPreview(reason, on)：按原因临时藏起预览视图（与浏览器视图同款——
+关闭确认框与顶栏下拉都会藏，各自独立开合，不能互相覆盖）。 */
+const previewOverlayReasons = new Set()
+function overlayPreview(reason, on) {
+  if (on) {
+    previewOverlayReasons.add(reason)
+  } else {
+    previewOverlayReasons.delete(reason)
+  }
+  const hide = previewOverlayReasons.size > 0
   for (const p of previews.values()) {
     if (p.view.webContents.isDestroyed()) continue
     p.hidden = hide
