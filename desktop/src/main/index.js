@@ -448,7 +448,10 @@ function spawnCore(root) {
       }
       // 新进程可能按 ezharness.json 落在别的端口（上一轮 server.json 已失效）
       refreshActiveBase()
-      if (await probeBase(activeBase)) {
+      /* 必须带 wantDir 校验：自己的 core 没起来、而该端口上恰好是另一个实例
+         （开发版/安装版共存）的 core 时，不带校验会误判启动成功并附到别人的
+         数据上——这正是本 commit 要根治的问题。 */
+      if (await probeBase(activeBase, 1500, dataDirOf(rootDir()))) {
         coreReady = true
         resolve()
         return
