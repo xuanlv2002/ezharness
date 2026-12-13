@@ -33,6 +33,8 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
 
 One real PTY per tab. The agent runs commands in this shell and you can type into it too — you both see the same terminal.
 
+Long-running work doesn't block: the command returns a job id immediately, you watch the progress, it goes off to do something else and picks the result up later. Output is cleaned before it reaches the model — command echo and prompts stripped, hundreds of repeated warnings folded into one line, error lines pulled out with line numbers, so it can spot the cause even in a messy log.
+
 <br clear="right">
 
 <img src="docs/assets/协同-浏览器.gif" width="46%" align="right" alt="Shared browser">
@@ -40,6 +42,8 @@ One real PTY per tab. The agent runs commands in this shell and you can type int
 **Browser**
 
 An embedded Chromium. While the agent drives the page the UI locks and mirrors it to you; between actions you can take the mouse back.
+
+For styles and element lookups it prefers `eval` with computed values over guessing from screenshots; when a screenshot is needed it captures just the element you care about, auto-zoomed until it's legible.
 
 <br clear="right">
 
@@ -108,6 +112,7 @@ data/
 ├── sessions/<id>/        trace.jsonl · session.json · prefs.json
 ├── memory/               longterm/ · skills/ · pending-ops.json
 ├── apps/<app-id>/        quick apps
+├── media/                generated images / audio / video
 ├── workspace/            agent working directory
 ├── callbacks.json        scheduled callbacks
 ├── models.json           language models

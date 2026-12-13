@@ -127,6 +127,13 @@ jobs:
         run: node script/sync-version.js
 
       - name: Build frontend
+        # npm audit 停在 high：这三个 moderate 都是**上游锁死**的传递依赖，只能靠
+        # overrides 强制大版本跳跃，风险大于收益：
+        #   - echarts 5.6.0（pptx-preview 内嵌，^5.5.1 不允许 6.x）
+        #   - uuid 10（pptx-preview 内嵌，^10 不允许 11+）
+        #   - katex 0.16（mermaid 依赖 ^0.16.47，0.x 下 minor 即 breaking）
+        # 它们都需要渲染不可信的第三方内容才会触发（恶意 PPTX / 恶意公式），
+        # 而本应用预览的是用户自己的本地文件。上游发出兼容版本后自然消失。
         run: cd core/frontend && npm ci && npm audit --audit-level=high --registry=https://registry.npmjs.org && npm run build
 
       - name: Embed dist into core

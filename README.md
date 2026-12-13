@@ -33,6 +33,8 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
 
 每个标签一个真实 PTY。它在这条 shell 里执行命令，你也可以直接敲，两边看到的是同一个终端。
 
+长任务不用等：命令一发出就返回任务 id，你看着进度，它去做别的，回头取结果。输出经过整理再进模型——去掉了命令回显和提示符、几百行重复警告折叠成一行、错误行单独拗出来带行号，日志烂掉它也能一眼看出病因。
+
 <br clear="right">
 
 <img src="docs/assets/协同-浏览器.gif" width="46%" align="right" alt="共享浏览器">
@@ -40,6 +42,8 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
 **浏览器**
 
 内嵌 Chromium。它操作页面时界面锁定并同步给你看，操作间隙你可以随时接管鼠标。
+
+核样式、找元素它优先用 `eval` 读计算值，不靠反复截图猜；必须截图时只截你关心的那个元素，自动放大到看得清。
 
 <br clear="right">
 
@@ -108,6 +112,7 @@ data/
 ├── sessions/<id>/        trace.jsonl · session.json · prefs.json
 ├── memory/               longterm/ · skills/ · pending-ops.json
 ├── apps/<app-id>/        快应用
+├── media/                生成的图/音/视频
 ├── workspace/            agent 的工作目录
 ├── callbacks.json        定时回调
 ├── models.json           语言模型
