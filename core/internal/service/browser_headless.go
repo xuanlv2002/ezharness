@@ -573,8 +573,10 @@ func (h *headlessBrowser) ReadBrowser(ctx context.Context, tabID, mode, selector
 	body = strings.TrimSpace(body)
 	note := ""
 	if n := len([]rune(body)); n > chars {
-		body = string([]rune(body)[:chars]) + "\n…(过长已截断)"
-		note = "过长已截断"
+		/* 与桌面桥保持一致：从头保留，并标出总字数（只有「已截断」的提示时
+		   模型不知道还剩多少，也无法判断要不要再看后面） */
+		note = fmt.Sprintf("过长已截断（共 %d 字，返回前 %d 字）", n, chars)
+		body = string([]rune(body)[:chars]) + "\n…(" + note + ")"
 	} else if body == "" {
 		if mode == "links" {
 			body = "(无链接)"

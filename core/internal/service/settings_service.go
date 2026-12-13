@@ -278,8 +278,8 @@ func (s *SettingsService) SecurityRules() SecurityView {
 /*
 	UpdateSecurity 保存用户值：只落改过的项，运行时用"默认 ← 值"合并后的完整表。
 
-不认识的键（前端缓存了旧清单、或该工具已被删）报错而不静默丢弃——否则
-用户改了个不存在的项却显示保存成功。
+不认识的键（前端缓存了旧清单、或该工具已被删）直接忽略——报错的话用户只
+看到「保存失败」却不知道该删哪一项；非法档位仍报错（那是真错误）。
 */
 func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) error {
 	defaults := domain.DefaultToolRules()
@@ -287,15 +287,17 @@ func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]
 	for _, r := range defaults {
 		known[r.Key] = true
 	}
+	cleaned := make(map[string]domain.ToolRuleValue, len(values))
 	for key, v := range values {
 		if !known[key] {
-			return fmt.Errorf("未知的工具策略项 %q", key)
+			continue // 已删工具的旧键：丢弃
 		}
 		if !domain.ValidLevel(key, v.Level) {
 			return fmt.Errorf("非法档位 %q（%s）", v.Level, key)
 		}
+		cleaned[key] = v
 	}
-	full := domain.MergeToolRules(values)
+	full := domain.MergeToolRules(cleaned)
 	if err := SaveToolRules(ctx, s.Hub.Fsys, full); err != nil {
 		return err
 	}
