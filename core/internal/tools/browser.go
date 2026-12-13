@@ -155,5 +155,7 @@ func BrowserGuide() string {
 		"- 改了 html/body 的 zoom/transform/filter 会持续偏移后续所有坐标与截图，" +
 		"用完 eval 把它们置空。\n" +
 		"- 用户接管后你的调用返回「用户已接管页面」：停下并如实告知，不要重试抢回。\n" +
+		"- 界面操作走 DOM/选择器/键盘语义（如 __ezOne(sel).click()），不按截图估算的像素坐标点击——" +
+		"DPI、缩放、多显示器都会让坐标漂移。截图只用于确认状态与观感。\n" +
 		"</tool-guide>"
 }

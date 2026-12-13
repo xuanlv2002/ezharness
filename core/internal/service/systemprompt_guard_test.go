@@ -21,19 +21,21 @@ import (
 改成 from 之后，base 立刻变成过期指引，模型看到两份矛盾的说法。
 */
 
-/* <action> 只放准则，不得复制工具机制（参数名、返回字段、动作枚举）。 */
+/* <action> 只放 ezharness 自己的行为逻辑，不写插件的事。 */
 func TestActionSectionHasNoToolMechanics(t *testing.T) {
 	sec := actionSection()
 	banned := []string{
-		"nextOffset", "totalLines", "problems", // 返回字段
-		"action=result", "action=send", "action=read", "action=run", // 动作清单
-		"tabId", "job 必填", "waitMs", "zoom", "selector", "fullPage", // 参数名
-		"__ezOne", "__ezAll", "getComputedStyle", // 内部辅助
-		"term_action", "browser_action", // 工具机制细节应下沉到各自 Guide
+		// 参数名、返回字段、动作枚举
+		"nextOffset", "totalLines", "problems", "action=result", "action=send",
+		"action=read", "action=run", "tabId", "job 必填", "waitMs", "zoom",
+		"selector", "fullPage", "__ezOne", "__ezAll", "getComputedStyle",
+		// 工具触发时机与坑（应住 Guide）
+		"term_action", "browser_action", "装依赖", "npm ping", "像素坐标",
+		"MCP", "task 分身", "ask_user", "load_skill",
 	}
 	for _, b := range banned {
 		if strings.Contains(sec, b) {
-			t.Errorf("<action> 出现工具机制文本 %q——应只住在工具描述或该工具的 Guide 里", b)
+			t.Errorf("<action> 出现插件层面的内容 %q——触发时机归 Guide，参数归描述，怎么用归技能", b)
 		}
 	}
 }
@@ -52,10 +54,10 @@ func TestBaseHasNoLiteralBackslashN(t *testing.T) {
 	}
 }
 
-/* 准则条数收敛：行为逻辑不该无限膨胀。 */
+/* 准则必须短：能写成四、五条就不写十条。 */
 func TestActionSectionConcise(t *testing.T) {
-	if n := len([]rune(actionSection())); n > 1500 {
-		t.Errorf("<action> 长 %d 字，超过 1500——准则应短，工具细节进 Guide", n)
+	if n := len([]rune(actionSection())); n > 800 {
+		t.Errorf("<action> 长 %d 字，超过 800——这里只放行为逻辑与风格，插件的事去 Guide", n)
 	}
 }
 
