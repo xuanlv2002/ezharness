@@ -16,5 +16,8 @@
   },
   "dependencies": {
     "ws": "^8.22.0"
+  },
+  "overrides": {
+    "tar": "^8.1.8"
   }
 }
