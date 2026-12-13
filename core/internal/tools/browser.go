@@ -95,8 +95,8 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 	return []types.Tool{
 		types.NewTool("browser_tab",
 			"浏览器标签管理(真实 Chromium,画面镜像到工作区抽屉·浏览器页,用户实时共见可接管)。"+
-				"action=open 新建标签并可选导航——name 是简短名称、desc 是详细描述,url 可选,"+
-				"首次使用会自动下载 Chromium(约 150MB,timeoutMs 给 600000);"+
+				"action=open 新建标签并可选导航——name 是简短名称、desc 是详细描述,url 可选;"+
+				"首次使用/冷启动较慢(无头模式还要拉本机 Chrome),timeoutMs 给 600000 不要用默认 20s;"+
 				"action=list 列出全部标签(用户手动开的与 AI 新开的都在内,所有会话共享);"+
 				"action=close 关闭标签(用完及时关,释放资源)。"+
 				"返回 JSON:id/name/desc/origin/url/title/loading/note(close 为 {id,closed})。",
@@ -118,6 +118,7 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				"navigate=打开网址并等加载。read=读页面(mode=text 正文/elements 可交互元素/html/links/element/frames;selector 只读该子树,穿透 shadow DOM 与同源 iframe)。"+
 				"screenshot=截图(镜像视口;fullPage 截整页;selector 只截该元素并自动放大,zoom 1-4;note 必填)。"+
 				"eval=在页面里执行 JS(已注入 __ezOne/__ezAll;顶层可 await,末尾表达式自动返回)。"+
+				"read mode=text 建议给 selector(复杂页面整页取文本可能报错，退路是 mode=elements 先看结构或 eval 自己抠)。"+
 				"console=读控制台(errorsOnly/mode=clear)。network=读请求(index 省略给清单)。upload=给 <input type=file> 传本机文件。"+
 				"什么场景用哪个动作、怎么核样式、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {
@@ -149,6 +150,9 @@ func BrowserGuide() string {
 		"- 查资料、操作网页走这里（与 terminal 分工：那个是本机命令，这个是真实浏览器）。\n" +
 		"- 观察用 read（要子区域就给 selector，别读整页导航）；改页面、点按钮、填值用 eval；" +
 		"控制台报错用 console；接口问题用 network。\n" +
+		"- **read mode=text 永远先给 selector**：整页取文本在部分站点会报 \"Script failed to execute\"（现在报错会带 mode/selector 与降级建议）；" +
+		"不知道结构就先 mode=elements 探一下，或 eval 里 __ezOne 自己抠。\n" +
+		"- 首次打开/冷启动可能很慢：timeoutMs 给 600000，不要用默认 20s 然后当成失败。\n" +
 		"- **核样式/坐标/可见性用 eval 读计算样式**（getComputedStyle、getBoundingClientRect）拿精确值，" +
 		"不要靠反复截图猜。截图只用于看整体观感与小元素细节，且必须给 selector 并写 note；" +
 		"同一画面不重复截。\n" +

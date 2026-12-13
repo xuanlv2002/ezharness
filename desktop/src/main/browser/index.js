@@ -870,6 +870,18 @@ const executors = {
     const wc = tab.view.webContents
     await waitIdle(wc, timeoutMs || 8000)
     let body
+    try {
+      body = await readBody()
+    } catch (e) {
+      /* executeJavaScript 的报错只有一句 "Script failed to execute."，不说是哪一步、
+         哪个 mode——模型只能二分。这里补上调用参数与降级建议。 */
+      const where = `read mode=${mode || 'text'}${selector ? ` selector=${selector}` : ''}`
+      const msg = String((e && e.message) || e)
+      throw new Error(`${where} 执行失败（页面脚本报错）: ${msg}。` +
+        '可改用 selector 精确读、mode=elements 先看结构，或 eval 里自己 querySelector 抠')
+    }
+
+    async function readBody() {
     if (mode === 'elements') {
       body = await runDeep(wc, `
         const attr = (v) => String(v).replace(/"/g, '&quot;')
@@ -963,21 +975,28 @@ const executors = {
     } else {
       /* 正文也穿透 shadow DOM 与同源 iframe：门户/后台系统常把内容挂在
          shadow root 或 iframe 里，document.body.innerText 只给外层壳（常常是
-         一片空白），模型据此会误判“页面没内容”。按 document 的深度遍历顺序
-         拼接各 root 的 innerText（短 root 在前、避免重复输出同一子树）。 */
+         一片空白），模型据此会误判“页面没内容”。
+         每个 root 单独 try：某一帧的异常（畸形 shadow、已卸载的 frame）不能
+         把整次 read 拖成 "Script failed to execute"——实测某些门户页就是这里挂的。 */
       body = await runDeep(wc, `
         const parts = []
-        for (const root of __ezRoots(document)) {
+        let roots = [document]
+        try { roots = __ezRoots(document) } catch { roots = [document] }
+        for (const root of roots) {
           let text = ''
-          if (root.nodeType === 11) {
-            /* shadow root：innerText 不可用（不在渲染树里），textContent 会把
-               style/script 的源码也算进来——克隆一份剔掉再取文本 */
-            const c = root.cloneNode(true)
-            if (c.querySelectorAll) c.querySelectorAll('script,style,noscript,template').forEach((n) => n.remove())
-            text = c.textContent || ''
-          } else if (root.body) text = root.body.innerText || '' // document / 同源 iframe
-          else if (root.documentElement) text = root.documentElement.innerText || ''
-          text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+          try {
+            if (root.nodeType === 11) {
+              /* shadow root：innerText 不可用（不在渲染树里），textContent 会把
+                 style/script 的源码也算进来——克隆一份剔掉再取文本 */
+              const c = root.cloneNode(true)
+              if (c.querySelectorAll) c.querySelectorAll('script,style,noscript,template').forEach((n) => n.remove())
+              text = c.textContent || ''
+            } else if (root.body) text = root.body.innerText || '' // document / 同源 iframe
+            else if (root.documentElement) text = root.documentElement.innerText || ''
+          } catch { text = '' }
+          try {
+            text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+          } catch { text = '' }
           if (text) parts.push(text)
         }
         return parts.length ? parts.join('\n\n') : '(空页面)'
@@ -999,6 +1018,7 @@ const executors = {
           : text || (mode === 'links' ? '(无链接)' : '(空页面)'),
         note: truncated ? `过长已截断（共 ${total} 字，返回前 ${limit} 字）` : undefined,
       }),
+    }
     }
   },
 
