@@ -25,7 +25,7 @@ ok(!!termId, `终端已创建 ${termId}`)
 await fs.writeFile(
   '/Users/xuanlv/codeProject/ezharness/script/e2e/scripts/term-run.json',
   JSON.stringify({
-    calls: [{ name: 'term_action', args: { action: 'send', tabId: termId, command: 'echo E2E_SEND_DONE; exit 3' } }],
+    calls: [{ name: 'term_action', args: { action: 'send', tabId: termId, command: 'echo E2E_SEND_DONE; sh -c "exit 3"' } }],
     final: '自测：send 完成',
   }),
 )

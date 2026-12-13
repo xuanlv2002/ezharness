@@ -682,12 +682,11 @@ func (s *TerminalService) writeAI(sess *TermSession, b []byte) {
 }
 
 /*
-SendTerm 写入命令,**等输出静默后把这次命令改动的那几行返回**。
+SendTerm 发一条命令并等它跑完，把**这次命令的输出与退出码**返回。
 
-静默判定从写入时刻起算(命令还没开始输出时不会被误判成"已结束"),静默
-termSendQuiet 或 shell 退出即返回;长驻命令最多等 termSendWait,到点先返回
-已产出的部分,其余留给 ReadTerm。取哪几行:写入前后比对可视屏,从第一处
-不同的行截到屏底——输出是追加、进度条是原地改写,两种都能落进这一段。
+完成判定靠哨兵（命令后拼一行 OSC 7777;<token>;<退出码>，token 每次随机），
+最多等 termSendWait；长驻命令到点先返回「还在跑」，其余留给 ReadTerm。
+输出取写入点之后的原始字节重放：只有这条命令写的行，哨兵被屏模型吞掉。
 */
 func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string, error) {
 	sess, err := s.Get(id)
@@ -706,19 +705,35 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 		return "", fmt.Errorf("终端 %s 上还有一条命令在跑，等它结束（action=read 看进度）再发下一条", id)
 	}
 	/* 登记本次 send 的哨兵 token 与输出起点：命令后面拼 \033]7777;<token>;<退出码>\007，
-	   屏模型解析到它就说明这条命令跑完了（退出码是它的），且这个序列不上屏。 */
+	   屏模型解析到它就说明这条命令跑完了（退出码是它的），且这个序列不上屏。
+	   命令包在花括号组里再拼哨兵：花括号**不是子 shell**，cd/export 照常跨命令
+	   生效；整条只占一行，回显在最前面，输出整理时能整段剥掉（分两行发的话，
+	   第二行的回显会跑到输出之后，把真输出一起剥没）。 */
 	token := randHex(4)
 	sess.sending = true
 	sess.sentToken, sess.sentDone, sess.sentCode = token, false, 0
 	sess.lastOut = time.Now()
 	mark := sess.ring.written
-	before := sess.screen.visible()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 
-	/* 子 shell 包一层：命令里的 cd/exit 不影响用户之后在这个终端里的会话；
-	   退出码先存进 __ez 再打哨兵，中间插别的命令会把 $? 冲掉。 */
-	s.writeAI(sess, []byte("( "+cmd+" ); __ez=$?; printf \"\\033]7777;"+token+";%s\\007\" \"$__ez\"\r"))
+	/* 原始控制输入（^C 等）单独走：原样写、不挂哨兵 */
+	if raw := decodeEscapes(cmd); isRawControl(raw) {
+		/* 原始控制输入（如 ^C）：原样写，不挂哨兵——挂上去就会变成在提示符上
+		   敲了一行 shell 命令。不等结果，立刻返回。 */
+		s.writeAI(sess, []byte(raw))
+		sess.mu.Lock()
+		sess.sending = false
+		info := *sess.info()
+		sess.mu.Unlock()
+		return termResultJSON(info, "", "已发送中断信号（^C）；之后用 action=read 看终端状态"), nil
+	}
+	/* 命令以 & 结尾时用空格代替分号，否则 `{ xxx &; }` 是语法错误。 */
+	sep := ";"
+	if strings.HasSuffix(strings.TrimSpace(cmd), "&") {
+		sep = ""
+	}
+	s.writeAI(sess, []byte("{ "+cmd+sep+" }; __ez=$?; printf \"\\033]7777;"+token+";%s\\007\" \"$__ez\"\r"))
 	done, err := waitSent(ctx, sess, termSendWait)
 	sess.mu.Lock()
 	sess.sending = false
@@ -745,9 +760,7 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	if done {
 		exitCode = &code
 	}
-	res := termResultPagedProblems(info, strings.Join(cooked, "\n"), sendNote(done, code), 0, 0, 0, problems, exitCode)
-	_ = before
-	return res, nil
+	return termResultPagedProblems(info, strings.Join(cooked, "\n"), sendNote(done, code), 0, 0, 0, problems, exitCode), nil
 }
 
 /*

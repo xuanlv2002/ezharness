@@ -40,7 +40,7 @@ func TestTermResultAgentReadable(t *testing.T) {
 
 	cmd := `for i in 1 2 3 4 5; do echo "warn: deprecated API used"; done; ` +
 		`echo "src/app.ts:42:10 - error TS2304: Cannot find name 'foo'"; ` +
-		`echo "0 errors, 0 warnings"; exit 1`
+		`echo "0 errors, 0 warnings"; sh -c "exit 1"`
 	res, err := s.SendTerm(context.Background(), info.ID, cmd)
 	if err != nil {
 		t.Fatalf("send: %v", err)

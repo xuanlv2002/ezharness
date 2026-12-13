@@ -1,1 +1,1 @@
-{"calls":[{"name":"term_action","args":{"action":"send","tabId":"t3","command":"echo E2E_SEND_DONE; exit 3"}}],"final":"自测：send 完成"}
+{"calls":[{"name":"term_action","args":{"action":"send","tabId":"t3","command":"echo E2E_SEND_DONE; sh -c \"exit 3\""}}],"final":"自测：send 完成"}

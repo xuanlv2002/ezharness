@@ -172,7 +172,8 @@ func TestSendRunThrough(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	out, err := s.SendTerm(context.Background(), info.ID, "echo SEND_OK_$$; exit 7")
+	/* 退出码用子 shell 造：直接 `exit 7` 会真的把会话退掉（真终端就是这样） */
+	out, err := s.SendTerm(context.Background(), info.ID, `echo SEND_OK_$$; sh -c "exit 7"`)
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -455,5 +456,66 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	time.Sleep(2500 * time.Millisecond)
 	if _, err := s.SendTerm(context.Background(), a.ID, "echo free"); err != nil {
 		t.Fatalf("释放且任务结束后应可被任意会话锁定: %v", err)
+	}
+}
+
+/*
+send 必须像真终端一样：cd / export 跨命令有效（描述里承诺了「cd/环境变量跨命令有效」），
+^C 原样发中断而不是被拼成一行 shell 命令。
+*/
+func TestSendKeepsSessionState(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+	info, err := s.Create("t-sess", "", "AI", 120, 30)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+
+	/* cd 跨命令：曾因为给命令套了子 shell 而失效 */
+	if _, err := s.SendTerm(context.Background(), info.ID, "cd /tmp"); err != nil {
+		t.Fatalf("cd: %v", err)
+	}
+	out, err := s.SendTerm(context.Background(), info.ID, "pwd")
+	if err != nil {
+		t.Fatalf("pwd: %v", err)
+	}
+	var r termResult
+	_ = json.Unmarshal([]byte(out), &r)
+	if !strings.Contains(r.Output, "/tmp") {
+		t.Fatalf("cd 应跨命令有效，pwd 得 %q", r.Output)
+	}
+
+	/* export 跨命令 */
+	if _, err := s.SendTerm(context.Background(), info.ID, "export EZ_T=hello"); err != nil {
+		t.Fatalf("export: %v", err)
+	}
+	out, err = s.SendTerm(context.Background(), info.ID, "echo \"T=$EZ_T\"")
+	if err != nil {
+		t.Fatalf("echo env: %v", err)
+	}
+	_ = json.Unmarshal([]byte(out), &r)
+	if !strings.Contains(r.Output, "T=hello") {
+		t.Fatalf("export 应跨命令有效，得 %q", r.Output)
+	}
+
+	/* ^C：原样发，不能把哨兵那行敲到提示符上 */
+	out, err = s.SendTerm(context.Background(), info.ID, "sleep 30")
+	if err != nil {
+		t.Fatalf("sleep: %v", err)
+	}
+	if _, err := s.SendTerm(context.Background(), info.ID, `\u0003`); err != nil {
+		t.Fatalf("ctrl-c: %v", err)
+	}
+	time.Sleep(500 * time.Millisecond)
+	tail, err := s.ReadTerm(context.Background(), info.ID, 10, 0, 0)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if strings.Contains(tail, "__ez") || strings.Contains(tail, "7777;") {
+		t.Fatalf("^C 之后哨兵包装不得出现在终端上: %q", tail)
 	}
 }
