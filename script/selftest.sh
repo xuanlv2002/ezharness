@@ -110,7 +110,7 @@ cleanup() {
 trap cleanup EXIT
 
 # 假模型：有用例需要才起（按需，端口固定给出）
-node script/e2e/fakemodel.mjs "$FAKE_PORT" script/e2e/scripts/terminal-read.json &
+node script/e2e/fakemodel.mjs "$FAKE_PORT" script/e2e/scripts/term-run.json &
 echo $! >> "$DEV_DIR/pids"
 
 # core：独立数据目录（全新，走默认密码静默登录）
