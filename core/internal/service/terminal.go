@@ -694,6 +694,10 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	if err != nil {
 		return "", err
 	}
+	/* 会终结 shell 的命令在写入前就拒掉：走了再报错，终端已经没了 */
+	if kw := shellExitsShell(cmd); kw != "" {
+		return "", fmt.Errorf("命令里有 %s：它会把终端 %s 的交互 shell 一起结束（标签直接消失）。要测退出码请放进子 shell，如 bash -c 'exit 3'", kw, id)
+	}
 	sess.mu.Lock()
 	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
 		sess.mu.Unlock()
@@ -707,9 +711,9 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	}
 	/* 登记本次 send 的哨兵 token 与输出起点：命令后面拼 \033]7777;<token>;<退出码>\007，
 	   屏模型解析到它就说明这条命令跑完了（退出码是它的），且这个序列不上屏。
-	   命令包在花括号组里再拼哨兵：花括号**不是子 shell**，cd/export 照常跨命令
-	   生效；整条只占一行，回显在最前面，输出整理时能整段剥掉（分两行发的话，
-	   第二行的回显会跑到输出之后，把真输出一起剥没）。 */
+	   命令先落临时脚本再用 . 执行（见 sendLine），整行只剩 `. 脚本` 加哨兵，
+	   回显一行，输出整理时能整段剥掉（分两行发的话，第二行的回显会跑到输出
+	   之后，把真输出一起剥没）。 */
 	token := randHex(4)
 	sess.sending = true
 	sess.sentToken, sess.sentDone, sess.sentCode = token, false, 0
@@ -729,12 +733,9 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 		sess.mu.Unlock()
 		return termResultJSON(info, "", "已发送中断信号（^C）；之后用 action=read 看终端状态"), nil
 	}
-	/* 命令以 & 结尾时用空格代替分号，否则 `{ xxx &; }` 是语法错误。 */
-	sep := ";"
-	if strings.HasSuffix(strings.TrimSpace(cmd), "&") {
-		sep = ""
-	}
-	s.writeAI(sess, []byte("{ "+cmd+sep+" }; __ez=$?; printf \"\\033]7777;"+token+";%s\\007\" \"$__ez\"\r"))
+	line, cleanup := sendLine(cmd, token)
+	s.writeAI(sess, []byte(line+"\r"))
+	defer cleanup()
 	done, err := waitSent(ctx, sess, termSendWait)
 	sess.mu.Lock()
 	sess.sending = false
@@ -761,7 +762,12 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	if done {
 		exitCode = &code
 	}
-	return termResultPagedProblems(info, strings.Join(cooked, "\n"), sendNote(done, code), 0, 0, 0, problems, exitCode), nil
+	text, shapeNote := shapeSendOutput(cooked)
+	note := sendNote(done, code)
+	if shapeNote != "" {
+		note += "；" + shapeNote
+	}
+	return termResultPagedProblems(info, text, note, 0, 0, 0, problems, exitCode), nil
 }
 
 /*

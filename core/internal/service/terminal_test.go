@@ -536,8 +536,21 @@ func TestShellExitClosesTerminal(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	/* 命令里带 exit：shell 真的退出（共享终端就是真终端） */
+	/* exit 在写入前就被拒：终端会话不能因为一条命令而消失 */
 	_, err = s.SendTerm(context.Background(), info.ID, "exit 0")
+	if err == nil || !strings.Contains(err.Error(), "会把终端") {
+		t.Fatalf("send exit 应被拒，得到 %v", err)
+	}
+	if _, err := s.Get(info.ID); err != nil {
+		t.Fatalf("拒绝 exit 后终端应还在: %v", err)
+	}
+	if out, err := s.SendTerm(context.Background(), info.ID, "echo alive"); err != nil || !strings.Contains(out, "alive") {
+		t.Fatalf("拒绝 exit 后终端应仍可执行命令: %v %s", err, out)
+	}
+
+	/* 真把 shell 弄死（kill 自己不算 exit，拦不到）：仍得报「shell 已退出」
+	   而不是留一个死标签 */
+	_, err = s.SendTerm(context.Background(), info.ID, "kill -9 $$")
 	if err == nil || !strings.Contains(err.Error(), "shell 已退出") {
 		t.Fatalf("send 应报 shell 已退出，得到 %v", err)
 	}
