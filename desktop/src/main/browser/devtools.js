@@ -162,7 +162,11 @@ function exceptionEntry(x) {
   const frames = (x.stackTrace?.callFrames || []).slice(0, 4).map(frameLine).filter(Boolean)
   const desc = x.exception ? remoteText(x.exception) : ''
   const text = [x.text, desc !== x.text ? desc : ''].filter(Boolean).join(' ')
-  return { level: 'error', text: text || '未捕获异常', stack: frames, source: x.url || '' }
+  /* 位置：异常自带 url/line/column；eval 出来的没有 url，用 scriptId 代替 */
+  let where = ''
+  if (x.url) where = `${shortURL(x.url)}:${(x.lineNumber ?? 0) + 1}:${(x.columnNumber ?? 0) + 1}`
+  else if (x.scriptId) where = `script#${x.scriptId}:${(x.lineNumber ?? 0) + 1}:${(x.columnNumber ?? 0) + 1}`
+  return { level: 'error', text: text || '未捕获异常', stack: frames, source: where }
 }
 
 function logEntry(e) {
@@ -173,7 +177,10 @@ function logEntry(e) {
 
 function frameLine(f) {
   if (!f) return ''
-  const loc = f.url ? `${shortURL(f.url)}:${(f.lineNumber ?? 0) + 1}` : ''
+  /* eval / 内联脚本没有 url：用 scriptId:行:列 代替，至少能定位到具体帧 */
+  const line = (f.lineNumber ?? 0) + 1
+  const col = (f.columnNumber ?? 0) + 1
+  const loc = f.url ? `${shortURL(f.url)}:${line}:${col}` : `script#${f.scriptId || '?'}:${line}:${col}`
   return `${f.functionName || '(匿名)'} @ ${loc}`.trim()
 }
 

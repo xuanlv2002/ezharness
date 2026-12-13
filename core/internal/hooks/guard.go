@@ -72,7 +72,7 @@ func (g *Guard) OnToolEnd(ctx context.Context, state *types.LoopState, result *t
 	   read_file 直接打开，两者基准不同——统一用绝对路径避开这类歧义） */
 	path := filepath.ToSlash(filepath.Join(g.dir, result.Name+"-"+hex.EncodeToString(sum[:6])+".txt"))
 	note := fmt.Sprintf("[输出共 %d 字符，当前上下文约 %d/%d tokens，余量放不下完整结果，已卸载到 %s；"+
-		"如需查看用 read_file 按行分段读它（offset/limit 翻页），不要整文件回放]\npath: %s",
+		"查内容不必整篇回读：先 grep 搜关键词，或终端里 grep -n 关键词 拿行号，再 read_file 按 offset/limit 只读命中段]\npath: %s",
 		runes, used, g.window, path, path)
 	if werr := g.fsys.Write(ctx, path, []byte(result.Content)); werr != nil {
 		result.Content = head + "\n" + note + "（卸载写入失败，超出部分已丢弃）"

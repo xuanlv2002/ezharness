@@ -9,7 +9,7 @@
 
   type TabInfo = {
     id: string; name: string; desc?: string; origin: string; url: string; title: string; loading: boolean; active: boolean; ai?: boolean; busy?: boolean
-    /* 页面持有者：ai=某会话在操作（期间屏蔽用户输入）；user=用户已接管（AI 被拒） */
+    /* 页面持有者：ai=某会话持有（已上输入锁，用户只能点接管）；user=用户已接管（AI 被拒） */
     holder?: { kind: 'ai' | 'user'; label?: string } | null
   }
 
@@ -148,9 +148,9 @@
           <span class="name">{t.title || t.name}</span>
           {#if t.ai}<span class="ai">AI</span>{/if}
           {#if t.holder?.kind === 'user'}
-            <span class="ownbtn" role="button" tabindex="0" title="交还 AI：允许 AI 继续操作这个页面" onclick={(e) => { e.stopPropagation(); ezBrowser()?.releaseTab?.(t.id) }}>交还 AI</span>
+            <span class="hold">人工接管中</span>
           {:else if t.holder?.kind === 'ai'}
-            <span class="ownbtn take" role="button" tabindex="0" title="接管：立即收回控制权，AI 对这个页面的操作会被拒绝" onclick={(e) => { e.stopPropagation(); ezBrowser()?.takeOver?.(t.id) }}>AI 操作中 · 接管</span>
+            <span class="hold ai">AI 操作中</span>
           {/if}
           <span class="x" onclick={(e) => { e.stopPropagation(); ezBrowser().close(t.id) }} role="button" tabindex="-1" title="关闭">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -179,14 +179,14 @@
         type="text"
         bind:value={addressValue}
         disabled={busy}
-        placeholder={userHolds ? '你已接管这个页面（AI 的操作已暂停）' : busy ? 'AI 操作中，地址栏已锁定' : current ? '输入网址回车导航' : '新建标签后可导航'}
+        placeholder={userHolds ? '你已接管这个页面（AI 的操作已暂停）' : aiHolds ? 'AI 操作中，页面已锁定' : current ? '输入网址回车导航' : '新建标签后可导航'}
         onfocus={() => (addressFocused = true)}
         onblur={() => (addressFocused = false)}
         spellcheck="false"
         autocomplete="off"
       />
       {#if busy}
-        <span class="busytag" title="AI 的浏览器工具正在此标签上执行，地址栏已锁定，避免同时操作互相干扰">
+        <span class="busytag" title="AI 正在操作此页面：页面输入已锁定（鼠标/键盘无效），点标签上的「接管」才能自己操作">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="5" y="11" width="14" height="9" rx="2" />
             <path d="M8 11V8a4 4 0 1 1 8 0v3" />
@@ -373,24 +373,21 @@
   .address input::placeholder {
     color: var(--faint);
   }
-  /* 页面持有者的状态钮：AI 占用时可点接管，接管后转为「交还 AI」 */
-  .ownbtn {
+  /* 持有状态标签：只标状态不可点，接管/释放在页面内的浮条上 */
+  .hold {
     flex: none;
     padding: 1px 6px;
     border-radius: 999px;
     font-size: 10px;
     line-height: 1.5;
-    cursor: pointer;
     background: var(--bg-soft);
     color: var(--fg);
+    pointer-events: none;
   }
-  .ownbtn.take {
+  .hold.ai {
     background: color-mix(in srgb, var(--accent) 16%, var(--bg));
     color: var(--accent);
     font-weight: 600;
-  }
-  .ownbtn:hover {
-    filter: brightness(1.08);
   }
   .address input:disabled {
     color: var(--faint);

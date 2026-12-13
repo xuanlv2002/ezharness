@@ -104,7 +104,7 @@ contextBridge.exposeInMainWorld('ez', {
     focusTab: (tabId) => ipcRenderer.send('ez-browser:focus-tab', tabId),
     /* 顶栏下拉开合期间藏起页面视图（否则原生视图盖住下拉） */
     overlay: (reason, on) => ipcRenderer.send('ez-browser:overlay', reason, on),
-    /* 用户接管页面（AI 的操作立即被拒）/ 交还 AI */
+    /* 用户接管页面（AI 的操作立即被拒）/ 释放锁 */
     takeOver: (tabId) => ipcRenderer.send('ez-browser:takeover', tabId),
     releaseTab: (tabId) => ipcRenderer.send('ez-browser:release', tabId),
   },

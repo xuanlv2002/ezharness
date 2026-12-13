@@ -2,8 +2,8 @@ package service
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -31,10 +31,11 @@ func TestTermOwnerUsesSessionIDNotTitle(t *testing.T) {
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 你好")
 	ctxB := sessionctx.WithIdentity(context.Background(), "sess-B", "会话 你好")
 
-	if _, err := s.RunTerm(ctxA, info.ID, "sleep 3"); err != nil {
-		t.Fatalf("A run: %v", err)
-	}
-	sess, _ := s.Get(info.ID)
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+	go func() { _, _ = s.SendTerm(ctxA, info.ID, "sleep 2", 2000) }()
+	time.Sleep(200 * time.Millisecond)
+
+	sess := mustSess(t, s, info.ID)
 	sess.mu.Lock()
 	owner, ownerName := sess.owner, sess.ownerName
 	sess.mu.Unlock()
@@ -46,7 +47,7 @@ func TestTermOwnerUsesSessionIDNotTitle(t *testing.T) {
 	}
 
 	// 同名会话 B 必须被拒（标题相同时以前会放行）
-	_, err = s.SendTerm(ctxB, info.ID, "echo from-b")
+	_, err = s.SendTerm(ctxB, info.ID, "echo from-b", 1000)
 	if err == nil {
 		t.Fatal("同名但不同会话应被拒")
 	}
@@ -64,119 +65,8 @@ func TestTermOwnerUsesSessionIDNotTitle(t *testing.T) {
 	}
 }
 
-/*
-在途任务完成只解除**发起者**的占用：A 起任务 → A 轮结束释放 → B 占用同一终端 →
-A 的旧任务完成时不能把 B 的锁清掉。
-*/
-func TestTermJobDoneKeepsOtherOwner(t *testing.T) {
-	if testing.Short() {
-		t.Skip("spawns a real shell")
-	}
-	s := NewTerminalService(t.TempDir())
-	defer s.Shutdown(time.Second)
-	info, err := s.Create("t-keep", "", "AI", 120, 30)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
-
-	out, err := s.RunTerm(ctxA, info.ID, "sleep 1; echo done-a")
-	if err != nil {
-		t.Fatalf("A run: %v", err)
-	}
-	var jr termResult
-	_ = json.Unmarshal([]byte(out), &jr)
-
-	sess, _ := s.Get(info.ID)
-	// 模拟 A 这一轮结束：占用被释放（任务仍在跑）
-	s.ReleaseOwner(context.Background(), "sess-A")
-	sess.mu.Lock()
-	sess.owner = "sess-B" // B 抢到了这个终端
-	sess.ownerName = "会话 B"
-	sess.mu.Unlock()
-
-	// 等 A 的任务跑完（哨兵到达 → onJobDone）
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		sess.mu.Lock()
-		j := sess.jobs[jr.Job]
-		done := j != nil && j.done
-		sess.mu.Unlock()
-		if done {
-			break
-		}
-		time.Sleep(50 * time.Millisecond)
-	}
-
-	sess.mu.Lock()
-	owner := sess.owner
-	sess.mu.Unlock()
-	if owner != "sess-B" {
-		t.Fatalf("旧任务完成不该清掉新占用者的锁，得 owner=%q", owner)
-	}
-}
-
-/*
-shell 退出时在途任务必须被判失败，不能永远停在 running。
-
-以前哨兵不会再来，result 一直回「仍在运行，稍后再查」，模型会无限轮询一个
-已经死掉的任务。
-*/
-func TestTermJobFailsWhenShellExits(t *testing.T) {
-	if testing.Short() {
-		t.Skip("spawns a real shell")
-	}
-	s := NewTerminalService(t.TempDir())
-	defer s.Shutdown(time.Second)
-	info, err := s.Create("t-exit", "", "AI", 120, 30)
-	if err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	ctx := sessionctx.WithIdentity(context.Background(), "sess-X", "会话 X")
-	out, err := s.RunTerm(ctx, info.ID, "sleep 30")
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	var jr termResult
-	_ = json.Unmarshal([]byte(out), &jr)
-
-	// 直接杀掉 shell（模拟崩溃）
-	sess, _ := s.Get(info.ID)
-	if _, err := s.CloseTerm(info.ID); err != nil {
-		t.Fatalf("close: %v", err)
-	}
-	_ = sess
-
-	sess2 := sess
-	/* 关终端 = 杀进程树，waitPump 会在 cmd.Wait 返回后置失败——稍等它跑完 */
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		sess2.mu.Lock()
-		j := sess2.jobs[jr.Job]
-		done := j != nil && j.done
-		sess2.mu.Unlock()
-		if done {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
-	sess2.mu.Lock()
-	j := sess2.jobs[jr.Job]
-	done, failed := false, ""
-	if j != nil {
-		done, failed = j.done, j.failed
-	}
-	sess2.mu.Unlock()
-	if !done {
-		t.Fatal("shell 退出后在途任务应被判结束（不能永远 running）")
-	}
-	if failed == "" {
-		t.Fatal("应记录失败原因（shell 已退出）")
-	}
-}
-
-/* 同一终端上已有在途任务时，第二条 run 被拒（输出交织会让 result 分段不可靠）。 */
-func TestTermRunRejectsConcurrent(t *testing.T) {
+/* 同一终端上已有一条 send 在采集输出时，第二条被拒（输出交织分不清谁写的）。 */
+func TestTermSendRejectsConcurrent(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a real shell")
 	}
@@ -184,30 +74,68 @@ func TestTermRunRejectsConcurrent(t *testing.T) {
 	defer s.Shutdown(time.Second)
 	info, _ := s.Create("t-conc", "", "AI", 120, 30)
 	ctx := sessionctx.WithIdentity(context.Background(), "sess-C", "会话 C")
-	if _, err := s.RunTerm(ctx, info.ID, "sleep 2"); err != nil {
-		t.Fatalf("first run: %v", err)
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+
+	// 持续输出（yes）才会一直占着采集期；无输出命令 150ms 就安静返回了
+	go func() { _, _ = s.SendTerm(ctx, info.ID, "yes ez", 3000) }()
+	time.Sleep(200 * time.Millisecond)
+	if _, err := s.SendTerm(ctx, info.ID, "echo second", 500); err == nil || !strings.Contains(err.Error(), "在采集输出") {
+		t.Fatalf("并发 send 应被拒: %v", err)
 	}
-	if _, err := s.RunTerm(ctx, info.ID, "echo second"); err == nil || !strings.Contains(err.Error(), "已有任务") {
-		t.Fatalf("并发 run 应被拒: %v", err)
-	}
+	_, _ = s.SendTerm(ctx, info.ID, `\u0003`, 0)
 }
 
-/*
-job id 必须不可预测：以前是 j1/j2，命令输出里恰好打出 "7777;j1;0"
-（cat 一份含哨兵的日志）会被当成本任务的完成哨兵，任务提前判成功。
-*/
-func TestTermJobIDNotPredictable(t *testing.T) {
+/* 终端被关掉之后，send 立刻报「不存在」，不会卡在采集里。 */
+func TestTermSendAfterClose(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a real shell")
 	}
 	s := NewTerminalService(t.TempDir())
 	defer s.Shutdown(time.Second)
-	info, _ := s.Create("t-jid", "", "AI", 120, 30)
-	ctx := sessionctx.WithIdentity(context.Background(), "sess-J", "会话 J")
-	out, _ := s.RunTerm(ctx, info.ID, "sleep 2")
-	var jr termResult
-	_ = json.Unmarshal([]byte(out), &jr)
-	if jr.Job == "j1" || len(jr.Job) < 6 {
-		t.Fatalf("job id 应带随机后缀，得 %q", jr.Job)
+	info, err := s.Create("t-close", "", "AI", 120, 30)
+	if err != nil {
+		t.Fatalf("create: %v", err)
 	}
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+
+	if _, err := s.CloseTerm(info.ID); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := s.SendTerm(context.Background(), info.ID, "echo x", 500); err == nil || !strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("关闭后 send 应报不存在: %v", err)
+	}
+}
+
+/* 哨兵 token 必须带随机后缀：可预测的话，命令输出里打出同样的序列就会被误认完成。 */
+func TestTermSentinelTokenRandom(t *testing.T) {
+	seen := map[string]bool{}
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for i := 0; i < 50; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			tok := randHex(4)
+			mu.Lock()
+			defer mu.Unlock()
+			if len(tok) != 8 {
+				t.Errorf("token 应是 8 位十六进制，得 %q", tok)
+			}
+			if seen[tok] {
+				t.Errorf("token 重复: %q", tok)
+			}
+			seen[tok] = true
+		}()
+	}
+	wg.Wait()
+}
+
+/* mustSess 取会话（测试辅助）。 */
+func mustSess(t *testing.T, s *TerminalService, id string) *TermSession {
+	t.Helper()
+	sess, ok := s.get(id)
+	if !ok {
+		t.Fatalf("终端 %s 不存在", id)
+	}
+	return sess
 }

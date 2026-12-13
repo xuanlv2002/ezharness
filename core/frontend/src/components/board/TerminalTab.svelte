@@ -60,7 +60,7 @@
 
   function closeOne(e: Event, s: TermInfo) {
     e.stopPropagation()
-    if (isAppTerm(s) && !s.exited) {
+    if (isAppTerm(s)) {
       stopTarget = s
       return
     }
@@ -72,6 +72,20 @@
     stopTarget = null
     if (s) void termManager.close(s.id)
   }
+
+  /* 当前终端持有人：AI 持有（输入锁死）或用户接管（AI 被拒） */
+  const curInfo = $derived(sessions.find((s) => s.id === current))
+  const curLocked = $derived(!!curInfo && !curInfo.takenOver && !!curInfo.aiBusy)
+  const curTakenOver = $derived(!!curInfo?.takenOver)
+
+  /* AI 持有期间屏蔽键入（xterm 原生 disableStdin，连本地回显都没有）：
+     与浏览器页面同款——用户只能点「接管」拿回控制权，不能人机同时写同一个 PTY */
+  $effect(() => {
+    for (const s of sessions) {
+      const t = terms.get(s.id)
+      if (t) t.term.options.disableStdin = !s.takenOver && !!s.aiBusy
+    }
+  })
 
   /* 终端双色板：跟应用主题（暗板取 GitHub Dark 系，ANSI 全段在深底上可辨）。 */
   const TERM_THEMES: Record<Theme, ITheme> = {
@@ -210,8 +224,8 @@
     }
     if (!current || !seen.has(current)) {
       /* 切换到新增终端(AI 刚建的)或保底第一个 */
-      const fresh = ss.find((s) => !prevIds.includes(s.id) && !s.exited)
-      current = (fresh ?? ss.find((s) => !s.exited) ?? ss[0]).id
+      const fresh = ss.find((s) => !prevIds.includes(s.id))
+      current = (fresh ?? ss[0]).id
     }
   }
 
@@ -363,15 +377,17 @@
         class:aiowner={s.aiBusy}
         class:taken={s.takenOver}
         onclick={() => switchTo(s.id)}
-        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
+        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.exited ? ' · shell 已退出（历史可读，下一次 send 会自动重启）' : ''}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
       >
-        <span class="dot" class:exited={s.exited}></span>
+        <span class="dot"></span>
         <span class="tid">{s.id}</span>
         <span class="name">{s.name}</span>
-        {#if s.takenOver}
-          <span class="own" role="button" tabindex="0" title="交还 AI：允许 AI 继续操作这个终端" onclick={(e) => { e.stopPropagation(); void termManager.release(s.id) }}>交还 AI</span>
+        {#if s.exited}
+          <span class="hold dead">已退出</span>
+        {:else if s.takenOver}
+          <span class="hold">人工接管中</span>
         {:else if s.aiBusy}
-          <span class="own take" role="button" tabindex="0" title="接管：立即收回控制权，AI 对这个终端的操作会被拒绝" onclick={(e) => { e.stopPropagation(); void termManager.takeOver(s.id) }}>AI 操作中 · 接管</span>
+          <span class="hold ai">AI 操作中</span>
         {/if}
         <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -384,7 +400,7 @@
       <span class="grouplab" title="快应用的后端服务终端（agent 启动应用时拉起；应用卸载时自动收掉）">快应用后端</span>
       {#each appTerms as s (s.id)}
         <button class="strip-item app" class:active={current === s.id} onclick={() => switchTo(s.id)} title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}">
-          <span class="dot" class:exited={s.exited}></span>
+          <span class="dot"></span>
           <span class="tid">{s.id}</span>
           <AppLogo
             size={13}
@@ -393,10 +409,12 @@
             icon={metaOf(appNameOf(s)).icon}
           />
           <span class="name">{appNameOf(s)}</span>
-          {#if s.takenOver}
-            <span class="own" role="button" tabindex="0" title="交还 AI" onclick={(e) => { e.stopPropagation(); void termManager.release(s.id) }}>交还 AI</span>
+          {#if s.exited}
+            <span class="hold dead">已退出</span>
+          {:else if s.takenOver}
+            <span class="hold">人工接管中</span>
           {:else if s.aiBusy}
-            <span class="own take" role="button" tabindex="0" title="接管：收回控制权" onclick={(e) => { e.stopPropagation(); void termManager.takeOver(s.id) }}>AI 操作中 · 接管</span>
+            <span class="hold ai">AI 操作中</span>
           {/if}
           <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭（先确认再停止后端）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -411,6 +429,17 @@
   </div>
 
   <div class="terms" bind:this={root}>
+    {#if curLocked}
+      <div class="lockbar">
+        <span>AI 操作中 · 输入已锁定</span>
+        <button onclick={() => void termManager.takeOver(current)}>接管</button>
+      </div>
+    {:else if curTakenOver}
+      <div class="lockbar">
+        <span>人工接管中</span>
+        <button onclick={() => void termManager.release(current)}>释放</button>
+      </div>
+    {/if}
     {#each sessions as s (s.id)}
       <div class="holder" class:hidden={current !== s.id} use:holder={s.id}></div>
     {/each}
@@ -490,14 +519,14 @@
     font-size: var(--font-size-small);
     color: var(--faint);
   }
-  /* AI 占用/用户接管的状态钮：占用时高亮可点接管，接管后转为「交还」 */
+  /* AI 占用/用户接管：标签条只标状态（不可点），接管/释放统一在内容区的浮条上 */
   .strip-item.aiowner {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 55%, transparent);
   }
   .strip-item.taken {
     box-shadow: inset 0 0 0 1px var(--line);
   }
-  .own {
+  .hold {
     flex: none;
     display: inline-flex;
     align-items: center;
@@ -505,17 +534,19 @@
     border-radius: 999px;
     font-size: 10px;
     line-height: 1.5;
-    cursor: pointer;
     background: var(--bg-soft);
     color: var(--fg);
+    pointer-events: none;
   }
-  .own.take {
+  .hold.ai {
     background: color-mix(in srgb, var(--accent) 16%, var(--bg));
     color: var(--accent);
     font-weight: 600;
   }
-  .own:hover {
-    filter: brightness(1.08);
+  .hold.dead {
+    background: color-mix(in srgb, #e25555 14%, var(--bg));
+    color: #e25555;
+    font-weight: 600;
   }
   .strip-item.active .tid {
     color: var(--accent);
@@ -532,9 +563,6 @@
     border-radius: 50%;
     background: #2ecc71;
     flex: none;
-  }
-  .dot.exited {
-    background: #e74c3c;
   }
   .x {
     display: grid;
@@ -590,6 +618,34 @@
   .holder {
     position: absolute;
     inset: 0;
+  }
+  /* AI 持有时的输入锁提示：浮在终端顶部，点「接管」立刻拿回控制权 */
+  .lockbar {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    z-index: 2;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+    font-size: var(--font-size-small);
+    box-shadow: var(--shadow-1);
+  }
+  .lockbar button {
+    border: none;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: var(--font-size-small);
+    font-weight: 600;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
   }
   .holder.hidden {
     display: none;

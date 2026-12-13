@@ -148,8 +148,8 @@ func TestAppsLaunch(t *testing.T) {
 	if v, err = svc.Launch(context.Background(), "svc"); err != nil || v.TermID != "t1" || len(term.calls) != 1 {
 		t.Fatalf("reuse: %+v %v calls=%d", v, err, len(term.calls))
 	}
-	// shell 退出后会话作废，重开一个
-	term.sessions[0].Exited = true
+	// shell 退出后会话已自行收掉（清单里没有它了），重开一个
+	term.sessions = nil
 	if _, err = svc.Launch(context.Background(), "svc"); err != nil || len(term.calls) != 2 {
 		t.Fatalf("restart after exit: %v calls=%d", err, len(term.calls))
 	}

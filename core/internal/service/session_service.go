@@ -289,8 +289,11 @@ func (s *SessionService) History(ctx context.Context, rootID string, tail int) H
 	return h
 }
 
-/* prevInfo 判定 id 上翻是否还有上一级（与 Prev 同规则：fork 换源后算），
-   并带回上一级标题供时间线的会话边界显示。 */
+/*
+prevInfo 判定 id 上翻是否还有上一级（与 Prev 同规则：fork 换源后算），
+
+	并带回上一级标题供时间线的会话边界显示。
+*/
 func (s *SessionService) prevInfo(ctx context.Context, id string) (bool, string) {
 	cur, err := hooks.LoadSnapMeta(ctx, s.Hub.Fsys, id)
 	if err != nil {

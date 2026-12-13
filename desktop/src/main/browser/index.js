@@ -58,7 +58,8 @@ function zoomTab(wc, dir) {
    执行——提示用户此刻别抢着操作，避免人机同时动一张页面互相打架。 */
 function tabList() {
   return [...tabs.entries()].map(([id, t]) => ({
-    id, name: t.name, desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
+    id, name: t.name, label: t.title ? `${t.title}${t.name && t.name !== id ? ` · ${t.name}` : ''}` : (t.name || id),
+    desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
     loading: t.loading, active: id === activeTab, ai: t.origin === 'AI', busy: !!t.agentBusy,
       holder: t.holder ? { kind: t.holder.kind, label: t.holder.label || '', name: t.holder.name || '' } : null,
   }))
@@ -110,7 +111,7 @@ const BUSY_LINGER = 2500
 /*
 admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调用谁持有**。
 
-- 用户已接管：AI 的调用一律拒绝，直到用户交还
+- 用户已接管：AI 的调用一律拒绝，直到用户释放
 - 被别的会话占用：拒绝并告知是谁
 - 放行：本会话成为持有者；无人持有时任何会话都能拿到
 
@@ -118,10 +119,17 @@ admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调
 不靠定时器猜"AI 是不是停了"——轮结束是明确的事实。释放后页面无主，谁先调用
 谁锁定，不记旧账。
 */
-function admit(tab, owner, ownerName) {
+/* READ_ONLY_METHODS 是「只看不动」的调用：读正文/截图/看控制台/看网络/列标签。
+   用户接管期间这些**照常放行**——它们既不写页面也不抢输入，拦了只会造成
+   「用户接管后想让 AI 看看刚才发生了什么，它说不能操作」的尴尬。
+   放行也不改持有者（否则接管状态被这次读悄悄翻回 AI）。 */
+const READ_ONLY_METHODS = new Set(['read', 'screenshot', 'console', 'network', 'list', 'frames'])
+
+function admit(tab, owner, ownerName, method) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
   if (tab.holder && tab.holder.kind === 'user') {
-    return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）`
+    if (method && READ_ONLY_METHODS.has(method)) return null // 只读：放行，且不动持有者
+    return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「释放」后可继续）`
   }
   if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
     const who = tab.holder.name || tab.holder.label
@@ -143,14 +151,16 @@ function takeOverTab(id) {
   if (!tab) return
   tab.agentBusy = false
   tab.holder = { kind: 'user' }
+  syncHold(tab)
   broadcastTabs(true)
 }
 
-/* releaseTab 用户交还：页面回到无主状态，之后谁先调用谁锁定。 */
+/* releaseTab 用户释放锁：页面回到无主状态，之后谁先调用谁锁定。 */
 function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
   tab.holder = null
+  syncHold(tab)
   broadcastTabs(true)
 }
 
@@ -159,9 +169,25 @@ function releaseOwner(owner) {
   for (const tab of tabs.values()) {
     if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
       tab.holder = null
+      syncHold(tab)
     }
   }
   broadcastTabs(true)
+}
+
+/*
+syncHold 把持有状态推给页面：页面自己画浮条、并据此拦用户输入。
+
+锁必须在页面里做（见 preload/browser.js）：CDP 的 Input.setIgnoreInputEvents 是
+renderer 入口的全量拦截，连浮条上的「接管」钮也点不了，用户就永远无法拿回控制权。
+*/
+function syncHold(tab) {
+  if (!tab) return
+  const kind = tab.holder ? tab.holder.kind : ''
+  tab.inputLocked = kind === 'ai'
+  const wc = tab.view.webContents
+  if (wc.isDestroyed()) return
+  wc.send('ez-browser:hold', kind)
 }
 
 /* markAgentBusy 给标签打/解 AI 忙碌标记。上锁立即广播，解锁延迟
@@ -193,9 +219,12 @@ function markAgentBusy(tab, on) {
 function tabState(id) {
   const t = tabs.get(id)
   if (!t) return { id, note: '标签已不存在' }
+  /* label 是用户在标签条上看到的那一行（标题 · 名字）——AI 提到标签时要用它，
+     只说 name 的话人对不上：name 是 AI 自己起的短名，界面上显示的是网页标题 */
+  const label = t.title ? `${t.title}${t.name && t.name !== t.id ? ` · ${t.name}` : ''}` : (t.name || id)
   return {
     id, name: t.name, ...(t.desc ? { desc: t.desc } : {}), origin: t.origin,
-    url: t.url, title: t.title || '(无标题)', loading: !!t.loading,
+    url: t.url, title: t.title || '(无标题)', loading: !!t.loading, label,
   }
 }
 
@@ -314,7 +343,7 @@ function createTab(name, desc, origin, startURL) {
       preload: path.join(__dirname, '../../preload/browser.js'), // 只管 Ctrl+滚轮缩放
     },
   })
-  const tab = { id, view, name: name || id, desc: desc || '', origin, url, title: '', loading: !!startURL }
+  const tab = { id, view, name: name || id, desc: desc || '', origin, url, title: '', loading: !!startURL, inputLocked: false }
   tabs.set(id, tab)
 
   const wc = view.webContents
@@ -327,8 +356,14 @@ function createTab(name, desc, origin, startURL) {
     return { action: 'deny' }
   })
   attachInspectMenu(wc, true) // 用户在看的网页：不出调试入口
-  /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发） */
+  /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发）
+     AI 持有期间键盘一律拦下：页面里 preload 也拦了，这一层挡在合成器入口，
+     页面脚本的监听照样收不到 */
   wc.on('before-input-event', (event, input) => {
+    if (tab.inputLocked) {
+      event.preventDefault()
+      return
+    }
     if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
     if (input.key === '=' || input.key === '+') {
       event.preventDefault()
@@ -361,7 +396,12 @@ function createTab(name, desc, origin, startURL) {
   wc.on('did-navigate-in-page', (_e, target, isMainFrame) => {
     if (isMainFrame) { tab.url = target; broadcastTabs() }
   })
-  wc.on('page-title-updated', (_e, title) => { tab.title = title })
+  wc.on('page-title-updated', (_e, title) => {
+    tab.title = title
+    /* 没起过名字的标签（name 还是默认的 b1/b2…）用网页标题顶上：标签条上
+       显示「标题 · b1」对用户毫无意义，不如直接显示标题 */
+    if (tab.name === tab.id && title && title.trim()) tab.name = ''
+  })
   wc.on('page-title-set', () => { broadcastTabs() })
 
   selectTab(id)
@@ -401,17 +441,52 @@ function closeTab(id) {
 }
 
 /* loadSettled 导航并等加载收尾（did-finish/did-fail 或超时），返回尽力而为
-的标题。必须走 loadURL 返回的 promise（页面收尾时落定）：旧实现先 fire
-loadLoad 再查 isLoading()，而 loadURL 尚未把 loading 置位——竞态下
+的标题与加载结果。必须走 loadURL 返回的 promise（页面收尾时落定）：旧实现先
+fire loadLoad 再查 isLoading()，而 loadURL 尚未把 loading 置位——竞态下
 "!isLoading" 立即成立，返回「已加载」时页面根本没开始加载，紧接着的
-截图就撞在首帧未合成上。超时/失败都照常返回（不 throw）：标签状态里
-url/title/loading 自明，调用方语义是"尽力等到稳定"。 */
+截图就撞在首帧未合成上。
+
+失败必须带回来说（旧实现 .catch(()=>{}) 把错误吞了）：打不开的站点返回的是
+**上一次的 title/url + loading:false**，模型会当成页面已打开，接着 read 只
+拿到「(空页面)」，得自己去翻 network 才知道是 ERR_TIMED_OUT。 */
 async function loadSettled(wc, url, timeoutMs) {
-  await Promise.race([
-    wc.loadURL(url).catch(() => {}), /* 加载失败（DNS/拒绝）不算调用失败 */
-    delay(timeoutMs || 20000),
-  ])
-  return wc.getTitle()
+  let fail = ''
+  let timedOut = false
+  /* did-fail-load 只认主帧：子帧（广告、埋点）失败不代表页面打不开；
+     -3 是 ERR_ABORTED（导航被新请求/用户操作顶掉），不算失败 */
+  const onFail = (_e, code, desc, _target, isMainFrame) => {
+    if (isMainFrame !== false && code !== -3) {
+      fail = `${desc || '加载失败'} (${code})`
+    }
+  }
+  wc.on('did-fail-load', onFail)
+  try {
+    await Promise.race([
+      wc.loadURL(url).catch((err) => {
+        /* loadURL 被拒通常也是 did-fail-load 已报到的情况，补上保险 */
+        if (!fail) fail = String((err && err.message) || err)
+      }),
+      delay(timeoutMs || 20000).then(() => (timedOut = true)),
+    ])
+  } finally {
+    wc.removeListener('did-fail-load', onFail)
+  }
+  /* 超时必须真的停下这次导航：不响应的端口既不 fail 也不 reject，loadURL 会
+     一直挂着——标签停在「加载中」，之后的 read/eval 全部撞护栏超时（实测整个
+     标签废掉）。stop() 之后页面回到可操作状态（about:blank 或上次的内容）。 */
+  if (timedOut && !fail) {
+    try {
+      wc.stop()
+    } catch { /* 视图已销毁 */ }
+    await delay(150)
+  }
+  let title = ''
+  try {
+    title = await wc.getTitle()
+  } catch {
+    /* 视图已销毁 */
+  }
+  return { title, fail, timedOut }
 }
 
 /* waitIdle 等加载收尾（每 150ms 轮询 isLoading，封顶 capMs 后放行）——
@@ -475,9 +550,51 @@ globalThis.__ezOne = __ezOne
 globalThis.__ezAbsRect = __ezAbsRect
 `
 
-/* runDeep 在页面里执行一段代码（带深查询前置）。code 是 IIFE 体，可 return。 */
-function runDeep(wc, code) {
-  return wc.executeJavaScript(`(() => { ${DEEP_JS} ${code} })()`, true)
+/* runDeep 在页面里执行一段代码（带深查询前置）。code 是 IIFE 体，可 return。
+
+   executeJavaScript 只回一句 "Script failed to execute."——不说是哪行、什么错，
+   排查只能二分。这里在页面侧把异常接住、把 stack 一起抛回来（真实异常仍然
+   中断调用，只是消息可读了）。 */
+async function runDeep(wc, code) {
+  const body = `(() => { ${DEEP_JS} ${code} })()`
+  /* 走 CDP 的 Runtime.evaluate 而不是 executeJavaScript：WebContentsView 上
+     executeJavaScript 只回一句 "Script failed to execute."（不带位置、也无法
+     在页面侧 try 住），而 CDP 能把异常细节原样带回来。异常包成 sentinel 对象
+     返回，由这里翻成可读错误。 */
+  const wrapped = `(() => { try { return { __ezOk: true, v: (${body}) } } catch (e) { return { __ezOk: false, e: String((e && (e.stack || e.message)) || e) } } })()`
+  const r = await withShotEnv(wc, (cdp) =>
+    cdp('Runtime.evaluate', { expression: wrapped, returnByValue: true, awaitPromise: true }),
+  )
+  const val = r && r.result ? r.result.value : undefined
+  if (val && val.__ezOk === false) throw new Error(`[页面脚本] ${val.e}`)
+  if (r && r.exceptionDetails) {
+    const ed = r.exceptionDetails
+    throw new Error(`[页面脚本] ${(ed.exception && (ed.exception.description || ed.exception.value)) || ed.text}`)
+  }
+  return val ? val.v : val
+}
+
+/*
+explainEvalError 把浏览器里最常见的那几句「天书」翻成人话。
+
+`getComputedStyle(null)` 报的是 "parameter 1 is not of type 'Element'"——模型
+看不出是自己 __ezOne 没命中。这类错误翻一层，省掉一轮二分。
+*/
+function explainEvalError(msg) {
+  const m = String(msg || '')
+  if (/parameter 1 is not of type 'Element'|not of type 'Node'/i.test(m)) {
+    return `${m}\n→ 多半是选择器没命中、拿到 null 就去取属性了。先判空再用：const el = __ezOne(sel); if (!el) return '未找到';`
+  }
+  if (/Cannot read propert(?:y|ies) of (null|undefined)/i.test(m)) {
+    return `${m}\n→ 读属性前对象是空的：多半是 __ezOne 没命中或页面还没渲染完。先判空，或等一下再 read。`
+  }
+  if (/is not defined/i.test(m)) {
+    return `${m}\n→ 名字不存在：__ezOne/__ezAll 只在 eval 里注入过；页面导航后要重新注入（每次 eval 会自动补，别跨页面复用变量）。`
+  }
+  if (/Illegal invocation/i.test(m)) {
+    return `${m}\n→ 把 DOM 方法当成普通函数调了（如 const f = el.click; f()）。要绑定对象：el.click() 或 f.call(el)。`
+  }
+  return m
 }
 
 /* wrapEval 把用户脚本包成 async IIFE 源码:按 async 函数体解析(顶层 await 与
@@ -518,7 +635,18 @@ async function withSurface(tab, fn) {
   const size = win.getContentSize()
   tab.view.setBounds({ x: -30000, y: 0, width: size[0] || 1280, height: size[1] || 800 })
   try {
-    await delay(300) /* 等首帧合成 */
+    /* 等首帧**真的**合成：固定 300ms 对从没渲染过的冷标签不够（实测 fullPage
+       首截撞"未合成首帧"、重试秒过）。轮询 capturePage，成功即走；到上限也放行
+       ——降级语义，晚到好过不到。 */
+    const cap = Date.now() + 2500
+    for (;;) {
+      try {
+        const img = await tab.view.webContents.capturePage()
+        if (img && !img.isEmpty()) break
+      } catch { /* 还没合成，继续等 */ }
+      if (Date.now() > cap) break
+      await delay(120)
+    }
     return await fn()
   } finally {
     try {
@@ -697,24 +825,76 @@ async function cdpShot(wc) {
     const segH = Math.max(200, Math.ceil(lv.clientHeight || 0) || 800)
     const total = Math.ceil(cs.height || 0)
     if (total <= 0) return { images: [await shotCapture(cdp, { format: 'png' })] } // 尺寸拿不到：退单张
-    const segs = Math.max(1, Math.ceil(total / segH))
-    const n = Math.min(segs, SHOT_TILES)
+    /* 按**可滚动距离**分段，不按页高：页高 763 / 视口 688 算出 2 段，但第二段
+       只能滚 75px，两张图几乎一样（实测）。最后一段对齐页底，不重叠、不遗漏。 */
+    const scrollable = Math.max(0, total - segH)
+    /* 分段点：从 0 按视口高步进；步进够不到底时，**用贴底那一段替换最后一个
+       步进点**（不是追加）。否则页高 1817 / 视口 709 会得到 0/709/1108 三段，
+       第二、三段重叠 310px（实测 SEC-3 在两段里各出现一次）。
+       正确结果：可滚 1108 → 步进 0、709（覆盖到 1418 已超底部）→ 709 换成 1108
+       → 最终 0/1108 两段，恰好首尾相接。 */
+    /* 段起点**均匀分布**在 [0, scrollable] 上：段与段之间按等距推进，重叠 =
+       视口高 − 间距，间距越接近视口高重叠越小。这样不会出现「步进 + 贴底」
+       并存导致末两段大面积重叠（实测 1817/709 曾重叠 310px）。
+       页底由最后一段（起点 = scrollable）保证覆盖到。 */
+    let raw = Math.ceil(scrollable / segH) + 1
+    /* 页高只比视口高一点点（如 763 vs 688）：可滚只有 75px，截两段等于同一屏
+       戊两遍。这种就只截一段（顶部），漏掉的 75px 在 note 里说。 */
+    if (scrollable < segH * 0.5) raw = 1
+    const n = Math.max(1, Math.min(raw, SHOT_TILES))
+    const offsets = []
+    for (let i = 0; i < n; i++) {
+      offsets.push(n === 1 ? 0 : Math.round((scrollable * i) / (n - 1)))
+    }
+    const segs = n
     const pos = await scrollPos(cdp)
+    /* 分段期间把固定/粘性元素（吸顶导航、登录浮层）隐藏掉：它们在每一屏都会
+       重复出现，拼起来就是同一条导航重复 N 次（实测 B11 的噪音来源）。
+       首段保留——那是页面真实的首屏。 */
+    const HIDE_STICKY = `(()=>{window.__ezSticky=[];const st=getComputedStyle(document.documentElement);const scan=(root)=>{let all;try{all=root.querySelectorAll('*')}catch{return}for(const el of all){const cs=getComputedStyle(el);if(cs.position==='fixed'||cs.position==='sticky'){const r=el.getBoundingClientRect();if(r.width>2&&r.height>2){window.__ezSticky.push([el,el.style.visibility]);el.style.visibility='hidden'}}}};scan(document);return window.__ezSticky.length})()`
+    const SHOW_STICKY = `(()=>{for(const [el,v] of (window.__ezSticky||[])){try{el.style.visibility=v}catch{}}window.__ezSticky=[];return 1})()`
     const images = []
     try {
       for (let i = 0; i < n; i++) {
-        await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${i * segH})` })
+        const y = offsets[i]
+        await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${y})` })
         await delay(120) // 等这一屏落帧再抓
         images.push(await shotCapture(cdp, { format: 'png' }))
+        /* 首段截完再隐藏：第一屏要保持用户真实所见 */
+        if (i === 0 && n > 1) await cdp('Runtime.evaluate', { expression: HIDE_STICKY })
       }
     } finally {
+      try {
+        await cdp('Runtime.evaluate', { expression: SHOW_STICKY })
+      } catch { /* 页面可能已跳走 */ }
       try {
         await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${pos.y})` })
       } catch { /* 页面可能已跳走 */ }
     }
     const notes = []
     if (segs > n) notes.push(`页面共 ${segs} 段，已截前 ${n} 段；其余滚动后逐屏看或 viewport 截图`)
-    if (Math.ceil(cs.width || 0) > vw + 1) notes.push(`页面有横向溢出（宽 ${Math.ceil(cs.width || 0)}，视口 ${vw}），横向部分用 scroll left/right 看`)
+    /* 只截一段但页面比视口高：说清漏了多少，别让人以为整页都在 */
+    if (n === 1 && total > segH) notes.push(`页面高 ${total}、视口 ${segH}：只截了顶部这一屏，底部 ${total - segH}px 需要滚动后再截`)
+    /* 横向溢出：宽度方向也切几刀，每列各自截一遍（否则右半边内容永远看不到） */
+    const pageW = Math.ceil(cs.width || 0)
+    if (pageW > vw + 1) {
+      const cols = Math.min(SHOT_TILES, Math.ceil(pageW / vw))
+      const wide = []
+      try {
+        for (let c = 0; c < cols; c++) {
+          const x = c === cols - 1 && cols > 1 ? Math.max(0, pageW - vw) : c * vw
+          await cdp('Runtime.evaluate', { expression: `window.scrollTo(${x}, 0)` })
+          await delay(120)
+          wide.push(await shotCapture(cdp, { format: 'png' }))
+        }
+      } finally {
+        try {
+          await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${pos.y})` })
+        } catch { /* 页面可能已跳走 */ }
+      }
+      images.push(...wide)
+      notes.push(`页面有横向溢出（宽 ${pageW}，视口 ${vw}）：上面是纵向分段，末尾 ${cols} 张是每列顶部的横向切片`)
+    }
     return { images, note: notes.join('；') }
   })
 }
@@ -773,9 +953,22 @@ const executors = {
 
   async navigate({ tabId, url, timeoutMs }) {
     const tab = tabOf(tabId)
-    const title = await loadSettled(tab.view.webContents, completeURL(url), timeoutMs || 20000)
+    const target = completeURL(url)
+    const { title, fail, timedOut } = await loadSettled(tab.view.webContents, target, timeoutMs || 20000)
     const state = tabState(tab.id)
     if (title) state.title = title
+    if (fail) {
+      state.note = `加载失败：${fail}；请求的地址是 ${target}，当前页面可能仍是上一个（url/title 是旧页面的）`
+      /* 失败页的 title 常常就是目标域名（Chrome 的错误页），留着容易被读成
+         「打开成功了」——失败时清掉，只留 note 里的原因 */
+      state.title = '(加载失败)'
+    } else if (timedOut) {
+      state.note = `加载超时（等了 ${timeoutMs || 20000}ms 没有响应，已中止这次导航）：` +
+        `目标 ${target} 不响应——可能是端口没服务、防火墙丢包，或站点极慢。` +
+        `当前页面不是目标页；确认地址后再试，或把 timeoutMs 调大`
+      state.loading = false
+      state.title = '(加载超时)'
+    }
     return { result: JSON.stringify(state) }
   },
 
@@ -813,6 +1006,8 @@ const executors = {
     const limit = chars > 0 ? chars : 4000
     const wc = tab.view.webContents
     await waitIdle(wc, timeoutMs || 8000)
+    /* readBody 内部自己完成组装并返回 {result}；外层只负责把异常翻成可读信息 */
+    const readBody = async () => {
     let body
     if (mode === 'elements') {
       body = await runDeep(wc, `
@@ -891,9 +1086,26 @@ const executors = {
           cs + (text ? '\\ntext "' + text + '"' : '')
       `)
     } else if (mode === 'links') {
+      /* 给了 selector 就只列它里面的链接：整页 a 标签动辄几百个（导航、推荐、
+         页脚），要「搜索结果里的前三条」得先缩到结果块。只取可见的、去重。 */
+      const scope = selector ? `__ezOne(${JSON.stringify(selector)}) || document` : 'document'
       body = await runDeep(wc, `
-        return __ezAll('a').slice(0, 200)
-          .map(a => (a.innerText.trim().slice(0,60) || '(无文字)') + ' → ' + a.href).join('\\n')
+        const root = ${scope}
+        const seen = new Set()
+        const out = []
+        for (const a of (root.querySelectorAll ? root.querySelectorAll('a[href]') : [])) {
+          const r = a.getBoundingClientRect()
+          if (r.width < 2 || r.height < 2) continue
+          const st = getComputedStyle(a)
+          if (st.display === 'none' || st.visibility === 'hidden') continue
+          const text = (a.innerText || a.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 80)
+          const line = (text || '(无文字)') + ' → ' + a.href
+          if (seen.has(line)) continue
+          seen.add(line)
+          out.push(line)
+          if (out.length >= 200) break
+        }
+        return out.join('\\n')
       `)
     } else if (mode === 'frames') {
       body = (await frameReport(tab)) || '(无子 frame)'
@@ -905,7 +1117,34 @@ const executors = {
         return el ? el.innerText : '(未找到元素 ' + ${JSON.stringify(selector)} + ')'
       `)
     } else {
-      body = await wc.executeJavaScript(`document.body ? document.body.innerText : '(空页面)'`, true)
+      /* 正文也穿透 shadow DOM 与同源 iframe：门户/后台系统常把内容挂在
+         shadow root 或 iframe 里，document.body.innerText 只给外层壳（常常是
+         一片空白），模型据此会误判“页面没内容”。
+         每个 root 单独 try：某一帧的异常（畸形 shadow、已卸载的 frame）不能
+         把整次 read 拖成 "Script failed to execute"——实测某些门户页就是这里挂的。 */
+      body = await runDeep(wc, `
+        const parts = []
+        let roots = [document]
+        try { roots = __ezRoots(document) } catch { roots = [document] }
+        for (const root of roots) {
+          let text = ''
+          try {
+            if (root.nodeType === 11) {
+              /* shadow root：innerText 不可用（不在渲染树里），textContent 会把
+                 style/script 的源码也算进来——克隆一份剔掉再取文本 */
+              const c = root.cloneNode(true)
+              if (c.querySelectorAll) c.querySelectorAll('script,style,noscript,template').forEach((n) => n.remove())
+              text = c.textContent || ''
+            } else if (root.body) text = root.body.innerText || '' // document / 同源 iframe
+            else if (root.documentElement) text = root.documentElement.innerText || ''
+          } catch { text = '' }
+          try {
+            text = text.replace(/[ \t]+/g, ' ').replace(/\s{3,}/g, '\\n\\n').trim()
+          } catch { text = '' }
+          if (text) parts.push(text)
+        }
+        return parts.length ? parts.join('\\n\\n') : '(空页面)'
+      `)
     }
     if (mode === 'elements') {
       const extra = await frameReport(tab)
@@ -924,6 +1163,18 @@ const executors = {
         note: truncated ? `过长已截断（共 ${total} 字，返回前 ${limit} 字）` : undefined,
       }),
     }
+    }
+    try {
+      return await readBody()
+    } catch (e) {
+      console.error('[browser read] mode=%s selector=%s url=%s', mode, selector, (() => { try { return wc.getURL() } catch { return '(wc gone)' } })())
+      /* executeJavaScript 的报错只有一句 "Script failed to execute."，不说是哪一步、
+         哪个 mode——模型只能二分。这里补上调用参数与降级建议。 */
+      const where = `read mode=${mode || 'text'}${selector ? ` selector=${selector}` : ''}`
+      const msg = String((e && e.message) || e)
+      throw new Error(`${where} 执行失败: ${msg}。` +
+        '可改用 selector 精确读、mode=elements 先看结构，或 eval 里自己 querySelector 抠')
+    }
   },
 
   async eval({ tabId, js }) {
@@ -941,7 +1192,7 @@ const executors = {
     try {
       val = await wc.executeJavaScript(script, true)
     } catch (err) {
-      throw new Error(`eval 执行出错：${String(err?.message || err)}`)
+      throw new Error(`eval 执行出错：${explainEvalError(String(err?.message || err))}`)
     }
     let text
     if (val === undefined) text = '(已执行，无返回值)'
@@ -1081,13 +1332,15 @@ function connectBridge() {
       const owner = typeof req.owner === 'string' ? req.owner : ''
       const ownerName = typeof req.ownerName === 'string' ? req.ownerName : ''
       /* 页面准入：同一页面同一时刻只被一个持有者操作。
-         - 用户已接管 → AI 的调用一律拒绝（直到用户交还）
+         - 用户已接管 → AI 的调用一律拒绝（直到用户释放）
          - 被别的会话占用 → 拒绝并告知是谁
          - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
-      const denied = admit(tab, owner, ownerName)
+      const denied = admit(tab, owner, ownerName, req.method)
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {
+      /* 放行即上锁：页面浮条显示「AI 操作中 · 输入已锁定」，用户输入在页面里被拦 */
+      syncHold(tab)
       markAgentBusy(tab, true)
       try {
         const out = await exec(params)
@@ -1111,6 +1364,7 @@ function connectBridge() {
     /* 桥断了说明 core 不在了：解除全部 AI 占用，别让页面卡在"AI 操作中" */
     for (const tab of tabs.values()) {
       if (tab.holder && tab.holder.kind === 'ai') tab.holder = null
+      syncHold(tab)
     }
     broadcastTabs(true)
     if (bridge === ws) bridge = null
@@ -1169,17 +1423,17 @@ function registerIpc() {
   ipcMain.on('ez-browser:navigate', (_e, tabId, url) => {
     const tab = tabs.get(tabId)
     if (!tab || !url) return
-    /* AI 操作中（标签条亮锁）：用户改地址一律忽略，别和 AI 抢同一个页面。
+    /* AI 持有时改地址栏会被前端禁用，这里再兜一层；用户接管/无主时可用。
        AI 自己的导航走 executors 直接调用，不经过这条 IPC */
-    if (tab.agentBusy) return
+    if (tab.holder?.kind === 'ai') return
     tab.view.webContents.loadURL(completeURL(url))
   })
   ipcMain.on('ez-browser:select', (_e, tabId) => selectTab(tabId))
   ipcMain.on('ez-browser:close', (_e, tabId) => closeTab(tabId))
-  /* 地址栏刷新钮：与 navigate 同规则，AI 操作中不抢页面 */
+  /* 地址栏刷新钮：与 navigate 同规则，AI 持有时不抢页面 */
   ipcMain.on('ez-browser:reload', (_e, tabId) => {
     const tab = tabs.get(tabId)
-    if (!tab || tab.agentBusy) return
+    if (!tab || tab.holder?.kind === 'ai') return
     tab.view.webContents.reload()
   })
   /* Ctrl+滚轮：preload 在页面里捕获后转发（sender 就是该标签的 webContents） */
@@ -1187,9 +1441,27 @@ function registerIpc() {
 
   /* 顶栏下拉（通知、便签）开合：开着的期间藏起视图，否则下拉被页面盖住 */
   ipcMain.on('ez-browser:overlay', (_e, reason, on) => overlayBrowser(String(reason || ''), !!on))
-  /* 用户接管/交还页面（浏览器页标签条上的按钮） */
+  /* 用户接管/释放页面（页面浮条上的按钮） */
   ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
   ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
+  /* 页面浮条：加载完先问一次当前状态（主进程之前发的消息页面还没接住）；
+     点浮条上的钮就是接管/释放——用户唯一的入口，AI 锁不会把它拦掉 */
+  ipcMain.on('ez-browser:hold-sync', (e) => {
+    for (const tab of tabs.values()) {
+      if (tab.view.webContents === e.sender) {
+        syncHold(tab)
+        return
+      }
+    }
+  })
+  ipcMain.on('ez-browser:hold-action', (e, kind) => {
+    for (const tab of tabs.values()) {
+      if (tab.view.webContents !== e.sender) continue
+      if (kind === 'ai') takeOverTab(tab.id)
+      else if (kind === 'user') releaseTab(tab.id)
+      return
+    }
+  })
   /* browser:// chip 定位标签（前端同时展开抽屉页） */
   ipcMain.on('ez-browser:focus-tab', (_e, tabId) => {
     if (tabs.has(tabId)) selectTab(tabId)

@@ -53,9 +53,6 @@ func DefaultToolRules() []ToolRule {
 		read 只读免审 */
 		{Key: "term_tab", Level: LevelAsk},
 		{Key: "term_action:send", Level: LevelWhite, List: defaultCommandWhite},
-		/* run 与 send 同为可执行动作，共用命令白名单；result 只读 */
-		{Key: "term_action:run", Level: LevelWhite, List: defaultCommandWhite},
-		{Key: "term_action:result", Level: LevelAuto},
 		{Key: "term_action:read", Level: LevelAuto},
 		/* 共享浏览器：标签开关一档；观察类动作免审，改变页面/外发数据的动作
 		（导航、脚本、上传）默认审批。每一项都必须在这里列全——漏掉的 action 在
@@ -110,7 +107,7 @@ func ListKindOf(key string) string {
 	switch key {
 	case "write_file", "edit_file":
 		return "path"
-	case "terminal", "term_action:send", "term_action:run":
+	case "terminal", "term_action:send":
 		return "command"
 	case "mcp.*":
 		return "mcpTool"
@@ -184,9 +181,7 @@ var ruleDescs = map[string]string{
 	"edit_file":                 "对既有文件做查找替换",
 	"terminal":                  "执行一条很快出结果的命令",
 	"term_tab":                  "新建 / 关闭共享终端",
-	"term_action:send":          "向共享终端发命令并等输出（短命令）",
-	"term_action:run":           "向共享终端发长任务（不阻塞，发出即返回）",
-	"term_action:result":        "查询长任务的状态与结果（只读）",
+	"term_action:send":          "向共享终端发命令并等它跑完（最多 10 秒）",
 	"term_action:read":          "读取共享终端的屏幕内容（只读）",
 	"browser_tab":               "新建 / 切换 / 关闭浏览器标签",
 	"browser_action:navigate":   "打开网址",

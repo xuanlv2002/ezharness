@@ -205,8 +205,11 @@ func (s *AppsService) Uninstall(ctx context.Context, name string) error {
 		return err
 	}
 	if s.Term != nil {
-		if id := liveTerm(s.Term.List(), AppOrigin(name)); id != "" {
-			s.Term.Close(id)
+		// 卸载要把该应用的后端终端全收掉（含已退出的残留标签）
+		for _, id := range append(staleTerms(s.Term.List(), AppOrigin(name)), liveTerm(s.Term.List(), AppOrigin(name))) {
+			if id != "" {
+				s.Term.Close(id)
+			}
 		}
 	}
 	if err := os.RemoveAll(filepath.Join(AppsDir, name)); err != nil {
@@ -280,6 +283,11 @@ func (s *AppsService) Launch(ctx context.Context, name string) (AppView, error) 
 		view.TermID = id
 		return view, nil
 	}
+	if s.Term != nil {
+		for _, id := range staleTerms(s.Term.List(), origin) {
+			s.Term.Close(id) // 后端已随 shell 退出的旧标签：清掉再拉新的
+		}
+	}
 	dir, aerr := filepath.Abs(filepath.FromSlash(AppsDir + "/" + a.Name))
 	if aerr != nil {
 		dir = AppsDir + "/" + a.Name
@@ -295,7 +303,12 @@ func (s *AppsService) Launch(ctx context.Context, name string) (AppView, error) 
 /* AppOrigin 是快应用后端终端的来源标记（会话身份与侧边栏显示名共用它）。 */
 func AppOrigin(name string) string { return "快应用·" + name }
 
-/* liveTerm 在会话清单里找该来源且未退出的终端 id（没有则空串）。 */
+/*
+	liveTerm 在会话清单里找该来源**还活着**的终端 id（没有则空串）。
+
+已退出的终端仍有标签（历史可读），但它不再提供服务：快应用后端必须当成
+「没在跑」重新拉起，否则界面会指向一个死 shell。
+*/
 func liveTerm(list []TermInfo, origin string) string {
 	for _, t := range list {
 		if t.Origin == origin && !t.Exited {
@@ -303,6 +316,17 @@ func liveTerm(list []TermInfo, origin string) string {
 		}
 	}
 	return ""
+}
+
+/* staleTerms 返回该来源下已退出的终端 id（拉起新后端前清掉，免得标签堆积）。 */
+func staleTerms(list []TermInfo, origin string) []string {
+	var ids []string
+	for _, t := range list {
+		if t.Origin == origin && t.Exited {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
 }
 
 /*

@@ -7,10 +7,10 @@ export type TermInfo = {
   name: string
   desc?: string
   origin: string
-  exited: boolean
   aiBusy?: boolean // AI 有在途命令（标签显示「AI 操作中」）
-  takenOver?: boolean // 用户已接管：AI 的 send/run 被拒，直到交还
+  takenOver?: boolean // 用户已接管：AI 的 send/run 被拒，直到用户释放
   owner?: string // 占用终端的会话（别的会话调用时据此拒绝）
+  exited?: boolean // shell 已退出：标签保留、历史可读，下一次 send 自动重启
 }
 
 type HelloSession = TermInfo & { snapshot: string }
@@ -135,7 +135,7 @@ class TerminalManager {
     })
   }
 
-  /* 交还 AI：解除接管 */
+  /* 释放锁：解除接管 */
   async release(id: string): Promise<void> {
     await fetch('/api/terminal/release', {
       method: 'POST',
