@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"os"
 	"path/filepath"
 	"unicode/utf8"
 
@@ -51,10 +52,27 @@ dataDir 是数据目录绝对路径——卸载落在它的 .ezloop/offload/ 下
 在“按这个路径回放”时直接报文件不存在。
 */
 func NewGuard(fsys fs.FileSystem, window int, dataDir string) *Guard {
-	return &Guard{fsys: fsys, window: window, dir: filepath.ToSlash(filepath.Join(dataDir, guardDir))}
+	return &Guard{fsys: fsys, window: window, dir: filepath.Join(dataDir, filepath.FromSlash(guardDir))}
 }
 
 func (g *Guard) Name() string { return "guard" }
+
+/*
+writeOffload 把要卸载的内容写到绝对路径。
+
+不走 fsys：fsys 按 Root 解析、只接相对路径，喂给它绝对路径在两个方向上都错——
+macOS/Linux 上 filepath.Join(Root, "/abs/x") 会变成 Root/abs/x（写到别处，提示里的
+路径打不开），Windows 上路径里的盘符直接让写入失败，提示退化成「卸载写入失败」
+（实测）。这里既然已经有绝对路径，就直接写盘。
+*/
+func writeOffload(path string, data []byte) error {
+	if dir := filepath.Dir(path); dir != "" {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return err
+		}
+	}
+	return os.WriteFile(path, data, 0o644)
+}
 
 func (g *Guard) OnToolEnd(ctx context.Context, state *types.LoopState, result *types.ToolResult) error {
 	if result.Err != nil || result.Content == "" || g.window <= 0 {
@@ -70,11 +88,11 @@ func (g *Guard) OnToolEnd(ctx context.Context, state *types.LoopState, result *t
 	sum := sha256.Sum256(append([]byte(result.Name+"\x00"), result.Content...))
 	/* 写到数据目录下的绝对路径（fsys 按工作目录解析相对路径，而提示里的路径要能被
 	   read_file 直接打开，两者基准不同——统一用绝对路径避开这类歧义） */
-	path := filepath.ToSlash(filepath.Join(g.dir, result.Name+"-"+hex.EncodeToString(sum[:6])+".txt"))
+	path := filepath.Join(g.dir, result.Name+"-"+hex.EncodeToString(sum[:6])+".txt")
 	note := fmt.Sprintf("[输出共 %d 字符，当前上下文约 %d/%d tokens，余量放不下完整结果，已卸载到 %s；"+
 		"查内容不必整篇回读：先 grep 搜关键词，或终端里 grep -n 关键词 拿行号，再 read_file 按 offset/limit 只读命中段]\npath: %s",
 		runes, used, g.window, path, path)
-	if werr := g.fsys.Write(ctx, path, []byte(result.Content)); werr != nil {
+	if werr := writeOffload(path, []byte(result.Content)); werr != nil {
 		result.Content = head + "\n" + note + "（卸载写入失败，超出部分已丢弃）"
 		return nil
 	}

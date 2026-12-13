@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -15,6 +16,9 @@ const (
 	sendKeepMax  = 260 // 超过这么多行就整形（send 的结果不给人翻页，只给模型看要点）
 	sendKeepHead = 40  // 整形后保留的头部行数（命令回显/开头上下文）
 	sendKeepTail = 200 // 整形后保留的尾部行数（错误通常收在末尾）
+
+	/* shell 退出后等最后一段输出排完的上限（不是等静默，是等管道排空） */
+	termExitDrainMax = 400 * time.Millisecond
 )
 
 /*
@@ -98,10 +102,17 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 	p := sess.pty
 	sess.mu.Unlock()
 	if p != nil {
-		_, _ = p.Write([]byte(payload))
+		/* 多行拆行、^C 的 Ctrl+C 兜底都在 writeInput 里（用户键盘走同一个入口） */
+		s.writeInput(sess, []byte(payload))
 	}
 
 	quiet := waitQuiet(ctx, sess, writeAt, time.Duration(waitMs)*time.Millisecond)
+	/* shell 退出时最后一段输出可能还在读管道：给它一小会儿把尾巴收完，
+	   否则「call exit1.bat」这类命令的脚本输出会整段丢掉（只看到 exited + 空输出）。
+	   退出了就不存在「未结束」了，当作安静处理。 */
+	if exitDrained(sess, writeAt) {
+		quiet = true
+	}
 
 	/* 取这次新增的行（绝对行号区间，行号与窗口宽度无关） */
 	sess.mu.Lock()
@@ -174,7 +185,7 @@ func (sess *TermSession) restart(svc *TerminalService) error {
 		p := sess.pty
 		sess.mu.Unlock()
 		if p != nil {
-			_, _ = p.Write([]byte("cd " + shQuote(from) + "\r"))
+			_, _ = p.Write([]byte(cdCommand(from) + "\r"))
 		}
 		sess.mu.Lock()
 		sess.log.write([]byte("（已回到 " + from + "；环境变量需重新 export）\n"))
@@ -229,6 +240,34 @@ func waitQuiet(ctx context.Context, sess *TermSession, start time.Time, wait tim
 	}
 }
 
+/*
+exitDrained 在 shell 刚退出时等一下最后那段输出。
+
+waitPump 一看到进程退出就把 send 族醒（不等静默），而 readPump 可能还在把
+管道里剩的字节写进日志。子进程退出的最后一屏（脚本输出、报错尾巴）就这样被
+丢掉，对“call 一个带 exit 的 .bat”这种命令尤其明显：拿到 exited=true 却一个字
+没输出。这里最多等 400ms，直到输出真正安静下来。
+返回 true 表示确实发生了等待（当前未退出则立即返回 false）。
+*/
+func exitDrained(sess *TermSession, start time.Time) bool {
+	deadline := time.Now().Add(termExitDrainMax)
+	waited := false
+	for time.Now().Before(deadline) {
+		sess.mu.Lock()
+		exited, last := sess.exited, sess.lastOut
+		sess.mu.Unlock()
+		if !exited {
+			return waited
+		}
+		waited = true
+		if last.After(start) && time.Since(last) >= termSendQuiet {
+			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return waited
+}
+
 /* sendNote 拼一句简短注记：只在有值得说的状态时出现。 */
 func sendNote(quiet, restarted, exited bool) string {
 	var parts []string
@@ -276,8 +315,9 @@ func shapeSendOutput(lines []string) (string, string) {
 cdTarget 从命令里取出 cd 的目标目录（没有 cd 就返回空）。
 
 只认「单行、段首是 cd」这种最常见形态：`cd /tmp`、`cd ~`、`cd ..`、
-`export A=1 && cd /x` 里的最后一段。~ 与相对路径原样返回——重启后补的那条
-cd 由 shell 自己解析，和用户手敲一致。
+`cd /d D:\x`（Windows 跨盘）、`export A=1 && cd /x` 里的最后一段。
+带引号的路径（含空格）保留原样——重启后补的那条 cd 由 shell 自己解析，
+和用户手敲一致。
 
 存在的意义：shell 被 source 掉的 exit 弄死、重启后 cwd 回到初始目录，模型
 若没察觉就会在错的目录里继续干活（实测踩过：从 /tmp 被打回 workspace）。
@@ -291,7 +331,19 @@ func cdTarget(cmd string) string {
 			continue
 		}
 		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(seg, "cd"), "\t"))
-		arg = strings.Trim(arg, `"'`)
+		/* Windows 的 `cd /d 路径`：/d 是开关，不是目录 */
+		for _, flag := range []string{"/d ", "/D ", "/d\t", "/D\t"} {
+			if strings.HasPrefix(arg, flag) {
+				arg = strings.TrimSpace(arg[len(flag):])
+				break
+			}
+		}
+		if len(arg) >= 2 && (arg[0] == '"' || arg[0] == '\'') && arg[len(arg)-1] == arg[0] {
+			if inner := arg[1 : len(arg)-1]; inner != "" {
+				return inner
+			}
+			continue
+		}
 		if arg != "" && !strings.ContainsAny(arg, " \t") {
 			return arg
 		}
@@ -349,6 +401,10 @@ exitHint 命中「这条命令会让 shell 自己退出」时返回一句提醒�
 source/sh/. 一个带 exit 的脚本是典型：exit 作用在当前 shell 上（不像 bash x.sh
 开子进程），标签不会消失但会话状态全丢。实测这是最常见的"终端怎么突然变了"
 的来源，所以当场说清，而不是等模型下次 send 才发现环境不对。
+
+Windows 的 cmd 没有 source，但 `call 脚本.bat` 与直接跑 `x.bat` 同样在当前
+shell 里执行，脚本里的 exit 会把 cmd 一起退掉（实测 call build.bat → shell 退出），
+所以两边都认，只是给的替代写法不同。
 */
 func exitHint(cmd string) string {
 	c := strings.TrimSpace(cmd)
@@ -356,8 +412,16 @@ func exitHint(cmd string) string {
 		return ""
 	}
 	first := strings.FieldsFunc(c, func(r rune) bool { return r == ' ' || r == '\t' })[0]
-	if first != "source" && first != "." {
+	sourced := first == "source" || first == "."
+	if runtime.GOOS == "windows" {
+		lower := strings.ToLower(first)
+		sourced = sourced || lower == "call" || strings.HasSuffix(lower, ".bat") || strings.HasSuffix(lower, ".cmd")
+	}
+	if !sourced {
 		return ""
 	}
-	return "⚠ 这条 source 让 shell 自己退出了：exit 在 source 里作用于**当前 shell**（不像 `bash x.sh` 开子进程）。标签和历史都还在，但环境变量、别名、函数全丢了；下次 send 会自动重启。要跑带 exit 的脚本请用 `bash 脚本名`。"
+	if runtime.GOOS == "windows" {
+		return "⚠ 这条命令让 shell 自己退出了：cmd 里的 call/直接执行 .bat 与 source 一样作用于**当前 shell**，脚本里的 exit 把 cmd 一起退掉。标签和历史都还在，但环境变量、别名、函数全丢了；下次 send 会自动重启。要在子进程里跑带 exit 的脚本，用 `cmd /c 脚本.bat`。"
+	}
+	return "⚠ 这条 source 让 shell 自己退出了：exit 在 source 里作用于**当前 shell**（不像 `bash 脚本名` 开子进程）。标签和历史都还在，但环境变量、别名、函数全丢了；下次 send 会自动重启。要跑带 exit 的脚本请用 `bash 脚本名`。"
 }

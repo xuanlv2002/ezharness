@@ -685,7 +685,7 @@ func isRawControl(cmd string) bool {
 writeAI 是 AI 侧写入（锁外写 PTY，避免与 readPump 互等）。
 */
 func (s *TerminalService) writeAI(sess *TermSession, b []byte) {
-	sess.pty.Write(b) //nolint:errcheck
+	s.writeInput(sess, b)
 }
 
 /*
@@ -859,7 +859,7 @@ func (s *TerminalService) UserInput(id string, b []byte) error {
 	p := sess.pty
 	sess.mu.Unlock()
 	if p != nil {
-		_, _ = p.Write(b)
+		s.writeInput(sess, b)
 	}
 	return nil
 }

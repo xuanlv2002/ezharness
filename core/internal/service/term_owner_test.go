@@ -76,9 +76,21 @@ func TestTermSendRejectsConcurrent(t *testing.T) {
 	ctx := sessionctx.WithIdentity(context.Background(), "sess-C", "会话 C")
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	// 持续输出（yes）才会一直占着采集期；无输出命令 150ms 就安静返回了
-	go func() { _, _ = s.SendTerm(ctx, info.ID, "yes ez", 3000) }()
-	time.Sleep(200 * time.Millisecond)
+	// 持续高频输出才会一直占着采集期；无输出命令 150ms 就安静返回了。
+	// 不能固定 sleep：慢启动的解释器（Windows 上是 powershell）那段窗口里第一条
+	// send 可能已经返回。改成盯日志行数——确认它真的在刷输出以后再发第二条。
+	go func() { _, _ = s.SendTerm(ctx, info.ID, loopEchoCmd(), 3000) }()
+	sess := mustSess(t, s, info.ID)
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		sess.mu.Lock()
+		lines, sending := sess.log.lastNo(), sess.sending
+		sess.mu.Unlock()
+		if lines > 0 && sending {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
 	if _, err := s.SendTerm(ctx, info.ID, "echo second", 500); err == nil || !strings.Contains(err.Error(), "在采集输出") {
 		t.Fatalf("并发 send 应被拒: %v", err)
 	}

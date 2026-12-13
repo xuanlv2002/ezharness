@@ -19,7 +19,9 @@ Support），拼出来的相对路径也打不开。
 模型眼前**的路径：system 段、各 guide、工具结果。
 */
 func TestWorkspaceSectionPathsAreAbsolute(t *testing.T) {
-	base := workspaceSection("/abs/data", "/abs/data/workspace")
+	/* 不能硬写 /abs/data：Windows 上那不是绝对路径（没盘符），
+	   拿它当基准只会把测试本身测挂。用平台自己的临时目录作基准。 */
+	base := workspaceSection(t.TempDir(), t.TempDir())
 	for _, line := range strings.Split(base, "\n") {
 		if !strings.HasPrefix(line, "# - ") {
 			continue

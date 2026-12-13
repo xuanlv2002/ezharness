@@ -242,7 +242,8 @@ func TestSendLongRunningReturnsAtDeadline(t *testing.T) {
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
 	start := time.Now()
-	out, err := s.SendTerm(context.Background(), info.ID, "echo STARTED; sleep 5; echo DONE", 800)
+	out, err := s.SendTerm(context.Background(), info.ID,
+		chainCmd("echo STARTED", sleepCmd(5), "echo DONE"), 800)
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
@@ -280,7 +281,7 @@ func TestSendCtrlCKeepsShell(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	if _, err := s.SendTerm(context.Background(), info.ID, "sleep 30", 300); err != nil {
+	if _, err := s.SendTerm(context.Background(), info.ID, sleepCmd(30), 300); err != nil {
 		t.Fatalf("sleep: %v", err)
 	}
 	if _, err := s.SendTerm(context.Background(), info.ID, `\u0003`, 300); err != nil {
@@ -304,10 +305,7 @@ func TestShellExitKeepsTerminal(t *testing.T) {
 		t.Skip("spawns a real shell")
 	}
 	dir := t.TempDir()
-	script := filepath.Join(dir, "build.sh")
-	if err := os.WriteFile(script, []byte("echo building\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	scriptCmd := exitScript(t, dir)
 	s := NewTerminalService(t.TempDir())
 	defer s.Shutdown(time.Second)
 	info, err := s.Create("t-exit", "", "AI", 120, 30)
@@ -316,8 +314,8 @@ func TestShellExitKeepsTerminal(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	if _, err := s.SendTerm(context.Background(), info.ID, "source "+script, 1500); err != nil {
-		t.Fatalf("source: %v", err)
+	if _, err := s.SendTerm(context.Background(), info.ID, scriptCmd, 1500); err != nil {
+		t.Fatalf("source/call: %v", err)
 	}
 	/* 会话还在 */
 	if _, err := s.Get(info.ID); err != nil {
@@ -433,7 +431,7 @@ func TestTermTakeOverReturnsImmediately(t *testing.T) {
 	ret := make(chan error, 1)
 	go func() {
 		// 持续输出 + 长 waitMs：正常情况下会一直占着，接管必须立刻打断
-		_, e := s.SendTerm(ctxA, nr.ID, "yes ez", 10000)
+		_, e := s.SendTerm(ctxA, nr.ID, loopEchoCmd(), 10000)
 		ret <- e
 	}()
 	time.Sleep(400 * time.Millisecond)
@@ -477,7 +475,7 @@ func TestTermRunningJobNotLock(t *testing.T) {
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
-	go func() { _, _ = s.SendTerm(ctxA, info.ID, "sleep 5", 400) }()
+	go func() { _, _ = s.SendTerm(ctxA, info.ID, sleepCmd(5), 400) }()
 	time.Sleep(100 * time.Millisecond)
 	if list := s.List(); !list[0].AIbusy {
 		t.Fatalf("轮内应算持有: %+v", list)
@@ -544,23 +542,30 @@ func TestSendKeepsSessionState(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	if _, err := s.SendTerm(context.Background(), info.ID, "cd /tmp", 500); err != nil {
+	tmpDir := os.TempDir()
+	if _, err := s.SendTerm(context.Background(), info.ID, "cd "+tmpDir, 500); err != nil {
 		t.Fatalf("cd: %v", err)
 	}
-	out, err := s.SendTerm(context.Background(), info.ID, "pwd", 800)
+	out, err := s.SendTerm(context.Background(), info.ID, pwdCmd(), 800)
 	if err != nil {
 		t.Fatalf("pwd: %v", err)
 	}
 	var r termResult
 	_ = json.Unmarshal([]byte(out), &r)
-	if !strings.Contains(r.Output, "/tmp") {
-		t.Fatalf("cd 应跨命令有效，pwd 得 %q", r.Output)
+	if !strings.Contains(strings.ToLower(r.Output), strings.ToLower(tmpDir)) {
+		t.Fatalf("cd 应跨命令有效，pwd 得 %q（期望 %q）", r.Output, tmpDir)
 	}
 
-	if _, err := s.SendTerm(context.Background(), info.ID, "export EZ_T=hello", 500); err != nil {
-		t.Fatalf("export: %v", err)
+	setCmd := `export EZ_T=hello`
+	readCmd := `echo "T=$EZ_T"`
+	if isWin() {
+		setCmd = `set EZ_T=hello`
+		readCmd = `echo T=%EZ_T%`
 	}
-	out, err = s.SendTerm(context.Background(), info.ID, `echo "T=$EZ_T"`, 800)
+	if _, err := s.SendTerm(context.Background(), info.ID, setCmd, 500); err != nil {
+		t.Fatalf("export/set: %v", err)
+	}
+	out, err = s.SendTerm(context.Background(), info.ID, readCmd, 800)
 	if err != nil {
 		t.Fatalf("echo env: %v", err)
 	}
@@ -570,7 +575,7 @@ func TestSendKeepsSessionState(t *testing.T) {
 	}
 }
 
-/* 多行粘贴（heredoc）也要能用：send 原样写入，\r 才是提交。 */
+/* 多行粘贴（heredoc）也要能用：send 按行补 \r，每行都真的提交。 */
 func TestSendMultilinePaste(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a real shell")
@@ -583,7 +588,7 @@ func TestSendMultilinePaste(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	out, err := s.SendTerm(context.Background(), info.ID, "echo a\nfor i in 1 2; do echo n=$i; done", 1500)
+	out, err := s.SendTerm(context.Background(), info.ID, "echo a\n"+forLoopCmd(), 1500)
 	if err != nil {
 		t.Fatalf("多行: %v", err)
 	}
