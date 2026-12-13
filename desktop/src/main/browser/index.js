@@ -105,12 +105,15 @@ function flushTabs() {
 const BUSY_LINGER = 2500
 
 /*
-admit 是页面准入（同一页面同一时刻只有一个持有者）。放行返回 null，拒绝
-返回给模型的说明。owner 是调用方会话标识（core 经桥请求带过来）。
+admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调用谁持有**。
 
-- 用户已接管：AI 的调用一律拒绝——用户明确收回了控制权
-- 被别的会话占用：拒绝并告知是谁，避免两个会话同时改一张页面互相覆盖
-- 放行：本会话成为持有者，并续上占用（整轮内连续调用保持占有）
+- 用户已接管：AI 的调用一律拒绝，直到用户交还
+- 被别的会话占用：拒绝并告知是谁
+- 放行：本会话成为持有者；无人持有时任何会话都能拿到
+
+持有的边界是"一轮"：core 在该会话的一轮结束时通知释放（见 release executor）。
+不靠定时器猜"AI 是不是停了"——轮结束是明确的事实。释放后页面无主，谁先调用
+谁锁定，不记旧账。
 */
 function admit(tab, owner) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
@@ -120,49 +123,38 @@ function admit(tab, owner) {
   if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
     return `页面 ${tab.name || tab.id} 正由「${tab.holder.label}」操作，同一页面同一时刻只能有一个会话操作`
   }
-  if (owner) claimTab(tab, owner)
+  if (owner && !(tab.holder && tab.holder.kind === 'ai' && tab.holder.label === owner)) {
+    tab.holder = { kind: 'ai', label: owner }
+    broadcastTabs(true)
+  }
   return null
 }
 
-/* claimTab 让会话 owner 成为页面持有者，并刷新占用续期。
-   占用跨整轮保持：AI 连续调用之间有间隔，按单次调用释放会让用户在间隙里
-   的点击与 AI 的下一步互相打架。HOLD_LINGER 内没有新调用才自动解除。 */
-const HOLD_LINGER = 20 * 1000
-function claimTab(tab, owner) {
-  if (tab.holdTimer) clearTimeout(tab.holdTimer)
-  tab.holder = { kind: 'ai', label: owner }
-  tab.holdTimer = setTimeout(() => {
-    tab.holdTimer = null
-    if (tab.holder && tab.holder.kind === 'ai') {
-      tab.holder = null
-      broadcastTabs(true)
-    }
-  }, HOLD_LINGER)
-  broadcastTabs(true)
-}
-
-/*
-takeOverTab 用户接管：立刻收回控制权，输入解锁，AI 的在途与后续调用被拒。
-不新开会话、不中断正在跑的页面脚本——只收回"谁能操作这张页面"。AI 会从
-工具返回里看到「用户已接管」并停下来告知用户。
-*/
+/* takeOverTab 用户接管：立刻收回控制权，输入解锁，AI 的在途与后续调用被拒。
+   不新开会话、不中断页面里正在跑的脚本——只收回"谁能操作这张页面"。 */
 function takeOverTab(id) {
   const tab = tabs.get(id)
   if (!tab) return
-  if (tab.holdTimer) {
-    clearTimeout(tab.holdTimer)
-    tab.holdTimer = null
-  }
   tab.agentBusy = false
   tab.holder = { kind: 'user' }
   broadcastTabs(true)
 }
 
-/* releaseTab 用户把页面交还 AI。 */
+/* releaseTab 用户交还：页面回到无主状态，之后谁先调用谁锁定。 */
 function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
   tab.holder = null
+  broadcastTabs(true)
+}
+
+/* releaseOwner 某会话的一轮结束：释放它占用的全部页面。用户已接管的保持接管。 */
+function releaseOwner(owner) {
+  for (const tab of tabs.values()) {
+    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
+      tab.holder = null
+    }
+  }
   broadcastTabs(true)
 }
 
@@ -1004,18 +996,9 @@ const executors = {
     return { result: JSON.stringify(tabList()) }
   },
 
-  /* 一轮结束：core 通知释放某会话占用的全部页面（比等 linger 更及时） */
+  /* 一轮结束：core 通知释放某会话占用的全部页面 */
   async release({ owner }) {
-    for (const tab of tabs.values()) {
-      if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
-        if (tab.holdTimer) {
-          clearTimeout(tab.holdTimer)
-          tab.holdTimer = null
-        }
-        tab.holder = null
-      }
-    }
-    broadcastTabs(true)
+    releaseOwner(typeof owner === 'string' ? owner : '')
     return { result: '{}' }
   },
 
@@ -1096,10 +1079,6 @@ function connectBridge() {
   const drop = () => {
     /* 桥断了说明 core 不在了：解除全部 AI 占用，别让页面卡在"AI 操作中" */
     for (const tab of tabs.values()) {
-      if (tab.holdTimer) {
-        clearTimeout(tab.holdTimer)
-        tab.holdTimer = null
-      }
       if (tab.holder && tab.holder.kind === 'ai') tab.holder = null
     }
     broadcastTabs(true)

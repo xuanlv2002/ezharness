@@ -7,38 +7,52 @@ import (
 )
 
 /*
-	OwnerReleaser 是「通知桌面释放某会话占用的浏览器页面」的能力面
-
-（service.BrowserService 实现；hooks 不能反向依赖 service，走接口解耦）。
+PageReleaser 是「轮结束时释放本会话占用的共享资源」的能力面。终端与浏览器
+各实现一个（hooks 不能反向依赖 service，走接口解耦）。
 */
-type OwnerReleaser interface {
+type PageReleaser interface {
 	ReleaseOwner(ctx context.Context, owner string)
 }
 
 /*
-ReleaseOwner 是轮结束的收尾 hook：AI 对页面的占用跨整轮保持，轮结束即释放。
+ReleaseOwner 是轮结束的收尾 hook：本会话这一轮锁定的终端与浏览器页面全部释放。
 
-桌面侧另有 linger 兜底（桥断开、会话异常退出时不会永久卡在"AI 操作中"），
-这里让它在一轮正常结束时立刻释放，用户不用等 linger 到期。
+占用只在"一轮进行中"有意义——这一轮做完了，会话就不再操作这些资源，继续
+锁着只会让别人（用户、别的会话）莫名其妙地被拒。释放后资源回到无主状态：
+用户交还也好、轮结束也好，之后都是**谁先调用谁锁定**，不记旧账。
 */
 type ReleaseOwner struct {
-	Browser OwnerReleaser
+	Term    PageReleaser
+	Browser PageReleaser
 	Owner   func() string
 }
 
 func (h *ReleaseOwner) Name() string { return "release-owner" }
 
 func (h *ReleaseOwner) OnEnd(ctx context.Context, _ *types.LoopState) error {
-	if h.Browser == nil || h.Owner == nil {
+	if h.Owner == nil {
 		return nil
 	}
-	if owner := h.Owner(); owner != "" {
+	owner := h.Owner()
+	if owner == "" {
+		return nil
+	}
+	/* ctx 可能已随轮结束被取消：释放要送到，用独立超时的上下文 */
+	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+	defer cancel()
+	if h.Term != nil {
+		h.Term.ReleaseOwner(ctx, owner)
+	}
+	if h.Browser != nil {
 		h.Browser.ReleaseOwner(ctx, owner)
 	}
 	return nil
 }
 
-/* NewReleaseOwner 构造轮结束释放 hook（browser 为 nil 时是空操作）。 */
-func NewReleaseOwner(browser OwnerReleaser, owner func() string) *ReleaseOwner {
-	return &ReleaseOwner{Browser: browser, Owner: owner}
+/* releaseTimeout 是轮结束释放的等待上限：通知不到也无妨（资源侧另有兜底）。 */
+const releaseTimeout = 3e9 // 3s
+
+/* NewReleaseOwner 构造轮结束释放 hook（任一 releaser 为 nil 即跳过该项）。 */
+func NewReleaseOwner(term, browser PageReleaser, owner func() string) *ReleaseOwner {
+	return &ReleaseOwner{Term: term, Browser: browser, Owner: owner}
 }

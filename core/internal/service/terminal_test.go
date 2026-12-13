@@ -382,3 +382,41 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 		t.Fatalf("交还后应可用: %v", err)
 	}
 }
+
+/*
+轮结束释放：会话这一轮占用的终端全部回到无主；用户已接管的保持接管
+（轮结束不能替用户交还）。
+*/
+func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+	a, _ := s.Create("t-a", "", "AI", 120, 30)
+	b, _ := s.Create("t-b", "", "AI", 120, 30)
+	ctxA := sessionctx.WithLabel(context.Background(), "会话 A")
+
+	/* A 在两个终端上各起一个在途任务 → 都被 A 占用 */
+	_, _ = s.RunTerm(ctxA, a.ID, "sleep 5")
+	_, _ = s.RunTerm(ctxA, b.ID, "sleep 5")
+	/* 用户接管第二个：这是用户的决定 */
+	_ = s.TakeOverTerm(b.ID)
+
+	s.ReleaseOwner(context.Background(), "会话 A")
+
+	byID := map[string]TermInfo{}
+	for _, it := range s.List() {
+		byID[it.ID] = it
+	}
+	if byID[a.ID].Owner != "" {
+		t.Fatalf("轮结束后 A 的占用应释放: %+v", byID[a.ID])
+	}
+	if !byID[b.ID].TakenOver {
+		t.Fatalf("用户接管的终端不能被轮结束改掉: %+v", byID[b.ID])
+	}
+	/* 释放后谁都能锁 */
+	if _, err := s.SendTerm(context.Background(), a.ID, "echo free"); err != nil {
+		t.Fatalf("释放后应可被任意会话锁定: %v", err)
+	}
+}

@@ -217,11 +217,9 @@ func (s *BrowserService) call(ctx context.Context, method string, params map[str
 }
 
 /*
-ReleaseOwner 一轮结束时通知桌面：该会话占用的页面全部释放。
+ReleaseOwner 一轮结束：通知桌面释放该会话占用的浏览器页面。
 
-占用跨整轮保持（AI 连续调用之间有间隔，按单次调用释放会让用户在间隙里的
-点击与 AI 的下一步互相打架），所以必须有一个明确的"这轮做完了"信号——轮
-结束就是它。桥没连上或通知失败都无妨：桌面侧另有 linger 兜底。
+桥没连上或通知失败都无妨：桌面侧在桥断开时统一解除全部 AI 占用。
 */
 func (s *BrowserService) ReleaseOwner(ctx context.Context, owner string) {
 	if owner == "" {

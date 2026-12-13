@@ -430,8 +430,8 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 				})), // load_skill 返回的指令集是后续行动依据,卸载再回读纯浪费
 			hooks.NewGuard(s.Fsys, window), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
 			trimHook,                       // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
-			/* 轮结束：释放本会话占用的浏览器页面（占用跨整轮保持，见 ReleaseOwner） */
-			hooks.NewReleaseOwner(a.Browser, sessionLabelOf(s)),
+			/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */
+			hooks.NewReleaseOwner(a.Term, a.Browser, sessionLabelOf(s)),
 			s.Sess, // 最后落盘
 		),
 		core.WithLoopParams(core.LoopParams{MaxIterations: maxIters}),

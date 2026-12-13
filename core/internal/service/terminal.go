@@ -480,6 +480,36 @@ func (s *TerminalService) ReleaseTerm(id string) error {
 	return nil
 }
 
+/*
+ReleaseOwner 一轮结束：该会话占用的终端全部释放（谁先调用谁锁定，不记旧账）。
+
+用户已接管的终端不动——接管是用户的决定，轮结束不能替他交还。
+在途的 run 任务照常跑完（那是用户终端里在跑的命令），只是不再算"AI 在操作"。
+*/
+func (s *TerminalService) ReleaseOwner(ctx context.Context, owner string) {
+	if owner == "" {
+		return
+	}
+	changed := false
+	s.mu.Lock()
+	sessions := make([]*TermSession, 0, len(s.sessions))
+	for _, sess := range s.sessions {
+		sessions = append(sessions, sess)
+	}
+	s.mu.Unlock()
+	for _, sess := range sessions {
+		sess.mu.Lock()
+		if !sess.takenOver && sess.owner == owner {
+			sess.owner = ""
+			changed = true
+		}
+		sess.mu.Unlock()
+	}
+	if changed {
+		s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	}
+}
+
 /* List 返回全部终端清单(创建顺序;WS/REST 全局视角)。 */
 func (s *TerminalService) List() []TermInfo {
 	s.mu.Lock()
