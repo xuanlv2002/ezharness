@@ -425,17 +425,43 @@ function closeTab(id) {
 }
 
 /* loadSettled 导航并等加载收尾（did-finish/did-fail 或超时），返回尽力而为
-的标题。必须走 loadURL 返回的 promise（页面收尾时落定）：旧实现先 fire
-loadLoad 再查 isLoading()，而 loadURL 尚未把 loading 置位——竞态下
+的标题与加载结果。必须走 loadURL 返回的 promise（页面收尾时落定）：旧实现先
+fire loadLoad 再查 isLoading()，而 loadURL 尚未把 loading 置位——竞态下
 "!isLoading" 立即成立，返回「已加载」时页面根本没开始加载，紧接着的
-截图就撞在首帧未合成上。超时/失败都照常返回（不 throw）：标签状态里
-url/title/loading 自明，调用方语义是"尽力等到稳定"。 */
+截图就撞在首帧未合成上。
+
+失败必须带回来说（旧实现 .catch(()=>{}) 把错误吞了）：打不开的站点返回的是
+**上一次的 title/url + loading:false**，模型会当成页面已打开，接着 read 只
+拿到「(空页面)」，得自己去翻 network 才知道是 ERR_TIMED_OUT。 */
 async function loadSettled(wc, url, timeoutMs) {
-  await Promise.race([
-    wc.loadURL(url).catch(() => {}), /* 加载失败（DNS/拒绝）不算调用失败 */
-    delay(timeoutMs || 20000),
-  ])
-  return wc.getTitle()
+  let fail = ''
+  let timedOut = false
+  /* did-fail-load 只认主帧：子帧（广告、埋点）失败不代表页面打不开；
+     -3 是 ERR_ABORTED（导航被新请求/用户操作顶掉），不算失败 */
+  const onFail = (_e, code, desc, _target, isMainFrame) => {
+    if (isMainFrame !== false && code !== -3) {
+      fail = `${desc || '加载失败'} (${code})`
+    }
+  }
+  wc.on('did-fail-load', onFail)
+  try {
+    await Promise.race([
+      wc.loadURL(url).catch((err) => {
+        /* loadURL 被拒通常也是 did-fail-load 已报到的情况，补上保险 */
+        if (!fail) fail = String((err && err.message) || err)
+      }),
+      delay(timeoutMs || 20000).then(() => (timedOut = true)),
+    ])
+  } finally {
+    wc.removeListener('did-fail-load', onFail)
+  }
+  let title = ''
+  try {
+    title = await wc.getTitle()
+  } catch {
+    /* 视图已销毁 */
+  }
+  return { title, fail, timedOut }
 }
 
 /* waitIdle 等加载收尾（每 150ms 轮询 isLoading，封顶 capMs 后放行）——
@@ -797,9 +823,15 @@ const executors = {
 
   async navigate({ tabId, url, timeoutMs }) {
     const tab = tabOf(tabId)
-    const title = await loadSettled(tab.view.webContents, completeURL(url), timeoutMs || 20000)
+    const target = completeURL(url)
+    const { title, fail, timedOut } = await loadSettled(tab.view.webContents, target, timeoutMs || 20000)
     const state = tabState(tab.id)
     if (title) state.title = title
+    if (fail) {
+      state.note = `加载失败：${fail}；请求的地址是 ${target}，当前页面可能仍是上一个（url/title 是旧页面的）`
+    } else if (timedOut) {
+      state.note = `等待 ${timeoutMs || 20000}ms 仍未收尾：页面可能还在加载或卡住，可再 read 看进度`
+    }
     return { result: JSON.stringify(state) }
   },
 
@@ -929,7 +961,27 @@ const executors = {
         return el ? el.innerText : '(未找到元素 ' + ${JSON.stringify(selector)} + ')'
       `)
     } else {
-      body = await wc.executeJavaScript(`document.body ? document.body.innerText : '(空页面)'`, true)
+      /* 正文也穿透 shadow DOM 与同源 iframe：门户/后台系统常把内容挂在
+         shadow root 或 iframe 里，document.body.innerText 只给外层壳（常常是
+         一片空白），模型据此会误判“页面没内容”。按 document 的深度遍历顺序
+         拼接各 root 的 innerText（短 root 在前、避免重复输出同一子树）。 */
+      body = await runDeep(wc, `
+        const parts = []
+        for (const root of __ezRoots(document)) {
+          let text = ''
+          if (root.nodeType === 11) {
+            /* shadow root：innerText 不可用（不在渲染树里），textContent 会把
+               style/script 的源码也算进来——克隆一份剔掉再取文本 */
+            const c = root.cloneNode(true)
+            if (c.querySelectorAll) c.querySelectorAll('script,style,noscript,template').forEach((n) => n.remove())
+            text = c.textContent || ''
+          } else if (root.body) text = root.body.innerText || '' // document / 同源 iframe
+          else if (root.documentElement) text = root.documentElement.innerText || ''
+          text = text.replace(/[ \t]+/g, ' ').replace(/\n{3,}/g, '\n\n').trim()
+          if (text) parts.push(text)
+        }
+        return parts.length ? parts.join('\n\n') : '(空页面)'
+      `)
     }
     if (mode === 'elements') {
       const extra = await frameReport(tab)

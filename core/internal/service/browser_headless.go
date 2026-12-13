@@ -417,8 +417,12 @@ func (h *headlessBrowser) StartBrowser(ctx context.Context, name, desc, rawURL s
 	if rawURL == "" {
 		return h.stateJSON(ctx, t, note), nil
 	}
-	if err := h.navigate(ctx, t, rawURL, timeoutMs); err != nil {
+	failNote, err := h.navigate(ctx, t, rawURL, timeoutMs)
+	if err != nil {
 		return "", err
+	}
+	if failNote != "" {
+		return h.stateJSON(ctx, t, note+";"+failNote), nil
 	}
 	return h.stateJSON(ctx, t, note+";页面已加载"), nil
 }
@@ -428,14 +432,21 @@ func (h *headlessBrowser) initTab(t *headlessTab) error {
 	return h.run(context.Background(), t, 15*time.Second, cdpruntime.Enable(), network.Enable(), cdplog.Enable(), page.Enable())
 }
 
-/* navigate 等加载完成（失败不算错：DNS/拒绝照常返回状态）。 */
-func (h *headlessBrowser) navigate(ctx context.Context, t *headlessTab, rawURL string, timeoutMs int) error {
+/*
+	navigate 等加载完成。返回的 note 非空表示**加载失败**（DNS/拒绝/超时）：
+
+失败不算调用错误（页面仍有可操作的状态），但必须告诉模型，否则它会拿上一次
+的 title/url 当成“页面已打开”，后续 read 得到空页也不知道原因。
+*/
+func (h *headlessBrowser) navigate(ctx context.Context, t *headlessTab, rawURL string, timeoutMs int) (string, error) {
 	timeout := time.Duration(timeoutMs) * time.Millisecond
 	if timeout <= 0 {
 		timeout = 20 * time.Second
 	}
-	_ = h.run(ctx, t, timeout, chromedp.Navigate(completeURL(rawURL)))
-	return nil
+	if err := h.run(ctx, t, timeout, chromedp.Navigate(completeURL(rawURL))); err != nil {
+		return fmt.Sprintf("加载失败：%s；请求的地址是 %s，当前页面可能仍是上一个", firstLine(err.Error()), rawURL), nil
+	}
+	return "", nil
 }
 
 /* NavigateBrowser 跳转并回状态。 */
@@ -444,10 +455,11 @@ func (h *headlessBrowser) NavigateBrowser(ctx context.Context, tabID, rawURL str
 	if err != nil {
 		return "", err
 	}
-	if err := h.navigate(ctx, t, rawURL, timeoutMs); err != nil {
+	note, err := h.navigate(ctx, t, rawURL, timeoutMs)
+	if err != nil {
 		return "", err
 	}
-	return h.stateJSON(ctx, t, ""), nil
+	return h.stateJSON(ctx, t, note), nil
 }
 
 /* UploadBrowser DOM.setFileInputFiles 塞文件（页面 JS 改不了 input.files）。 */

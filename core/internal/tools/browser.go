@@ -158,5 +158,7 @@ func BrowserGuide() string {
 		"- 页面被 AI 锁住期间用户输入被屏蔽（人只能点「接管」）；锁保持到本轮结束或用户接管。\n" +
 		"- 界面操作走 DOM/选择器/键盘语义（如 __ezOne(sel).click()），不按截图估算的像素坐标点击——" +
 		"DPI、缩放、多显示器都会让坐标漂移。截图只用于确认状态与观感。\n" +
+		"- __ezOne 未命中返回 **null**：拿它取属性前先判空（`const el = __ezOne(sel); if (!el) ...`），" +
+		"否则 getComputedStyle(null) 报的是难懂的 \"parameter 1 is not of type 'Element'\"。\n" +
 		"</tool-guide>"
 }
