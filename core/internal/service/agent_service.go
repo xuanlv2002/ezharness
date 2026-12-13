@@ -438,8 +438,8 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 					}
 					return p
 				})), // load_skill 返回的指令集是后续行动依据,卸载再回读纯浪费
-			hooks.NewGuard(s.Fsys, window), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
-			trimHook,                       // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
+			hooks.NewGuard(s.Fsys, window, dataDirAbs()), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
+			trimHook, // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
 			/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */
 			hooks.NewReleaseOwner(a.Term, a.Browser, sessionIDOf(s)),
 			s.Sess, // 最后落盘
@@ -712,6 +712,22 @@ func matchMcp(list []string, white bool, key string) bool {
 
 /* isSpaceByte 命令词边界字符（空白）。 */
 func isSpaceByte(b byte) bool { return b == ' ' || b == '\t' }
+
+/*
+dataDirAbs 返回数据目录的绝对路径（进程 cwd 即数据目录，启动时 chdir 过去）。
+
+给路径提示用：模型拿到的必须是能直接喂给 read_file / file:// 的绝对路径。
+*/
+func dataDirAbs() string {
+	wd, err := os.Getwd()
+	if err != nil {
+		return "."
+	}
+	if abs, err := filepath.Abs(wd); err == nil {
+		return abs
+	}
+	return wd
+}
 
 /*
 ResolveWorkDir 把工作目录配置解析为绝对路径：空 = 数据目录下 workspace/

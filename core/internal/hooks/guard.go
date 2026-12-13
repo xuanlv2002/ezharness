@@ -23,6 +23,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"path/filepath"
 	"unicode/utf8"
 
 	"github.com/xuanlv2002/ezloop/ext/fs"
@@ -39,11 +40,18 @@ const (
 type Guard struct {
 	fsys   fs.FileSystem
 	window int
+	dir    string // 数据目录的绝对路径（提示里给可直接用的路径）
 }
 
-/* NewGuard window 为模型上下文窗口（tokens），非正值时 hook 不动作。 */
-func NewGuard(fsys fs.FileSystem, window int) *Guard {
-	return &Guard{fsys: fsys, window: window}
+/*
+NewGuard window 为模型上下文窗口（tokens），非正值时 hook 不动作；
+dataDir 是数据目录绝对路径——卸载落在它的 .ezloop/offload/ 下。
+
+必须给绝对路径：read_file 与 file:// 入口都按绝对路径解析，相对路径会让模型
+在“按这个路径回放”时直接报文件不存在。
+*/
+func NewGuard(fsys fs.FileSystem, window int, dataDir string) *Guard {
+	return &Guard{fsys: fsys, window: window, dir: filepath.ToSlash(filepath.Join(dataDir, guardDir))}
 }
 
 func (g *Guard) Name() string { return "guard" }
@@ -60,9 +68,12 @@ func (g *Guard) OnToolEnd(ctx context.Context, state *types.LoopState, result *t
 
 	head := string([]rune(result.Content)[:min(guardHead, runes)])
 	sum := sha256.Sum256(append([]byte(result.Name+"\x00"), result.Content...))
-	path := guardDir + "/" + result.Name + "-" + hex.EncodeToString(sum[:6]) + ".txt"
-	note := fmt.Sprintf("[输出共 %d 字符，当前上下文约 %d/%d tokens，余量放不下完整结果，已卸载到 %s；如需查看请用 read_file 按行分段读取（offset/limit），勿整文件回放]",
-		runes, used, g.window, path)
+	/* 写到数据目录下的绝对路径（fsys 按工作目录解析相对路径，而提示里的路径要能被
+	   read_file 直接打开，两者基准不同——统一用绝对路径避开这类歧义） */
+	path := filepath.ToSlash(filepath.Join(g.dir, result.Name+"-"+hex.EncodeToString(sum[:6])+".txt"))
+	note := fmt.Sprintf("[输出共 %d 字符，当前上下文约 %d/%d tokens，余量放不下完整结果，已卸载到 %s；"+
+		"如需查看用 read_file 按行分段读它（offset/limit 翻页），不要整文件回放]\npath: %s",
+		runes, used, g.window, path, path)
 	if werr := g.fsys.Write(ctx, path, []byte(result.Content)); werr != nil {
 		result.Content = head + "\n" + note + "（卸载写入失败，超出部分已丢弃）"
 		return nil
