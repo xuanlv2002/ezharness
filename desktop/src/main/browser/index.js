@@ -294,6 +294,12 @@ function detachViewsFromWindow(win) {
 function selectTab(id) {
   if (!tabs.has(id)) return
   activeTab = id
+  const t = tabs.get(id)
+  /* 切到前台时以 webContents 的真实 URL 为准：个别导航路径不经过上面的事件 */
+  if (t && !t.view.webContents.isDestroyed()) {
+    const live = t.view.webContents.getURL()
+    if (live && live !== t.url) t.url = live
+  }
   syncHost()
   broadcastTabs()
 }
@@ -352,6 +358,11 @@ function createTab(name, desc, origin, startURL) {
   wc.on('did-start-loading', () => { tab.loading = true; broadcastTabs() })
   wc.on('did-stop-loading', () => { tab.loading = false; broadcastTabs() })
   wc.on('did-navigate', (_e, target) => { tab.url = target; broadcastTabs() })
+  /* SPA 的站内跳转（pushState/replaceState）不触发 did-navigate：不补这一条，
+     标签标题与地址栏会停在进入站点时的那一页 */
+  wc.on('did-navigate-in-page', (_e, target, isMainFrame) => {
+    if (isMainFrame) { tab.url = target; broadcastTabs() }
+  })
   wc.on('page-title-updated', (_e, title) => { tab.title = title })
   wc.on('page-title-set', () => { broadcastTabs() })
 
@@ -521,8 +532,8 @@ async function withSurface(tab, fn) {
    captureBeyondViewport 那条扩展视口路径——它在 Electron 上会把没合成到的区域回成
    黑色。CDP 在 target 换代（导航提交/渲染进程重建的瞬间）会报 target closed 类
    错误——重挂**当前** target 重试一次再定论；仍不行则退 capturePage 保底。 */
-async function screenshot(wc, fullPage, selector) {
-  const shoot = () => (selector ? cdpElementShot(wc, selector) : fullPage ? cdpShot(wc) : cdpViewportShot(wc))
+async function screenshot(wc, fullPage, selector, zoom) {
+  const shoot = () => (selector ? cdpElementShot(wc, selector, zoom) : fullPage ? cdpShot(wc) : cdpViewportShot(wc))
   try {
     return await shoot()
   } catch (err) {
@@ -621,7 +632,17 @@ async function cdpViewportShot(wc) {
 }
 
 /* cdpElementShot 截某个元素（矩形→页面坐标）：验证图表/组件这类局部时只截它。 */
-async function cdpElementShot(wc, selector) {
+/*
+cdpElementShot 截某个元素（矩形→页面坐标），并放大到看得清。
+
+为什么要放大：截图原样送多模态模型，图越大分给每个字的像素越少——一个按钮
+原尺寸只有几十像素，模型根本看不清它的边框、圆角和小字，于是"截图→改样式
+→再截图"来回好几轮也没改对。放大后像素集中在要看的那一块，细节才可辨。
+
+倍数选择：显式给 zoom 就用它；否则按「输出短边至少 320px、长边不超过
+1600px」自动算——太小看不清，太大反而会被模型整体压缩回去。
+*/
+async function cdpElementShot(wc, selector, zoom) {
   return withShotEnv(wc, async (cdp) => {
     const r = await runDeep(wc, `
       const el = __ezOne(${JSON.stringify(selector)})
@@ -633,13 +654,30 @@ async function cdpElementShot(wc, selector) {
     if (!r) throw new Error(`元素 ${selector} 未找到`)
     const width = Math.max(1, Math.ceil(r.w))
     const height = Math.max(1, Math.ceil(r.h))
+    const scale = pickShotScale(width, height, zoom)
     const data = await shotCapture(cdp, {
       format: 'png',
       captureBeyondViewport: true,
-      clip: { x: Math.round(r.x), y: Math.round(r.y), width, height, scale: 1 },
+      clip: { x: Math.round(r.x), y: Math.round(r.y), width, height, scale },
     })
-    return { images: [data], note: `元素 ${selector}，${width}×${height}` }
+    const outW = Math.round(width * scale)
+    const outH = Math.round(height * scale)
+    return {
+      images: [data],
+      note: `元素 ${selector}，原尺寸 ${width}×${height}，输出 ${outW}×${outH}（放大 ${scale}×）`,
+    }
   })
+}
+
+/* pickShotScale 选输出倍数：显式 zoom（1–4）优先；否则算出让短边 ≥ 320 的最小
+   倍数，并保证长边不超过 1600。 */
+function pickShotScale(width, height, zoom) {
+  if (zoom > 0) return Math.min(4, Math.max(1, zoom))
+  const short = Math.min(width, height)
+  const long = Math.max(width, height)
+  let scale = short > 0 ? 320 / short : 1
+  if (long * scale > 1600) scale = 1600 / long
+  return Math.min(4, Math.max(1, Math.round(scale * 10) / 10))
 }
 
 /* cdpShot 整页分段截图：逐段滚动到视口、抓真实画面，完了还原滚动位置。
@@ -944,14 +982,14 @@ const executors = {
     return { result: JSON.stringify({ ...tabState(tab.id), output: out }) }
   },
 
-  async screenshot({ tabId, fullPage, selector, timeoutMs }) {
+  async screenshot({ tabId, fullPage, selector, zoom, timeoutMs }) {
     const tab = tabOf(tabId)
     const wc = tab.view.webContents
     /* 先挂上屏再等加载：等待期间视图就在合成首帧，避免等完才挂、挂上
        立刻截又撞上"未合成"（首截必超时、重试秒过的根因）。 */
     const shot = await withSurface(tab, async () => {
       await waitIdle(wc, timeoutMs || 10000)
-      return screenshot(wc, !!fullPage, selector || '')
+      return screenshot(wc, !!fullPage, selector || '', Number(zoom) || 0)
     })
     return { result: JSON.stringify(tabState(tab.id)), images: shot.images, note: shot.note || '' }
   },
@@ -1137,6 +1175,8 @@ function registerIpc() {
   /* Ctrl+滚轮：preload 在页面里捕获后转发（sender 就是该标签的 webContents） */
   ipcMain.on('ez-browser:wheel-zoom', (e, dir) => zoomTab(e.sender, dir))
 
+  /* 顶栏下拉（通知、便签）开合：开着的期间藏起视图，否则下拉被页面盖住 */
+  ipcMain.on('ez-browser:overlay', (_e, reason, on) => overlayBrowser(String(reason || ''), !!on))
   /* 用户接管/交还页面（浏览器页标签条上的按钮） */
   ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
   ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
@@ -1157,23 +1197,29 @@ function startBrowserModule({ getBase: baseGetter, getToken: tokenGetter, getPar
   connectBridge()
 }
 
-/* overlayBrowser(hide)：主窗页面弹 modal（关闭确认框等）时临时藏起
-激活标签的视图——WebContentsView 是 OS 层子视图，永远浮在页面 DOM
-之上，页内 z-index 盖不住它（"弹框不在最上层"的根因）。恢复时无脑
-setVisible(true)（视图只可能因这里被藏）。 */
-let hiddenForOverlay = false
-function overlayBrowser(hide) {
+/* overlayBrowser(reason, on)：临时藏起激活标签的视图——WebContentsView 是 OS 层
+子视图，永远浮在页面 DOM 之上，页内 z-index 盖不住它（"弹框/下拉不在最上层"
+的根因）。
+
+按**原因**登记而不是单一开关：关闭确认框与顶栏下拉（通知、便签）都会藏视图，
+各自独立开合，用布尔量会互相覆盖（一个关了把另一个需要的也恢复了）。
+没有任何原因时才恢复；恢复时无脑 setVisible(true)（视图只可能因这里被藏）。 */
+const overlayReasons = new Set()
+function overlayBrowser(reason, on) {
+  if (on) {
+    overlayReasons.add(reason)
+  } else {
+    overlayReasons.delete(reason)
+  }
   const t = tabs.get(activeTab)
   if (!t) return
-  if (hide) {
+  if (overlayReasons.size > 0) {
     const parent = getParentWindow()
     if (hostWindow && parent && hostWindow === parent && !parent.isDestroyed()) {
-      hiddenForOverlay = true
       t.view.setVisible(false)
     }
-  } else if (hiddenForOverlay) {
-    hiddenForOverlay = false
-    if (!t.view.webContents.isDestroyed()) t.view.setVisible(true)
+  } else if (!t.view.webContents.isDestroyed()) {
+    t.view.setVisible(true)
   }
 }
 

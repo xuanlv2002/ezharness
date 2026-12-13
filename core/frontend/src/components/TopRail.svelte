@@ -26,6 +26,16 @@
     if (pinsSelected) noticeOpen = false
   })
 
+  /* 任一下拉开着期间藏起原生页面视图（浏览器/预览）：WebContentsView 永远浮在
+     DOM 之上，不藏的话下拉被页面盖住、点不到 */
+  $effect(() => {
+    const open = noticeOpen || !!pinsSelected
+    ;(window as any).ez?.browser?.overlay?.('dropdown', open)
+    return () => {
+      if (open) (window as any).ez?.browser?.overlay?.('dropdown', false)
+    }
+  })
+
   function toggleNotice(): void {
     noticeOpen = !noticeOpen
     if (noticeOpen) pinsSelected = ''

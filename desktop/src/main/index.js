@@ -645,8 +645,8 @@ async function handleCloseRequest() {
      共享浏览器视图是 OS 层子视图（永远在页面 DOM 之上），一并临时
      藏起，否则浏览器内容会盖住确认框 */
   if (mainWindow && !mainWindow.isDestroyed()) showMain()
-  overlayBrowser(true)
-  overlayPreview(true)
+  overlayBrowser('confirm', true)
+  overlayPreview('confirm', true)
   mainWindow.webContents.send('ez:close-prompt')
   return { prompt: true }
 }
@@ -740,8 +740,8 @@ function registerIpc() {
   ipcMain.handle('ez:is-maximized', () => mainWindow?.isMaximized() ?? false)
   ipcMain.handle('ez:close-request', () => handleCloseRequest())
   ipcMain.on('ez:close-decision', (_e, tray, remember) => {
-    overlayBrowser(false) /* 恢复被确认框临时藏起的浏览器视图 */
-    overlayPreview(false)
+    overlayBrowser('confirm', false) /* 恢复被确认框临时藏起的浏览器视图 */
+    overlayPreview('confirm', false)
     if (tray) {
       hideMainToTray()
       if (remember) void saveSetting({ closeToTray: true })
@@ -751,9 +751,11 @@ function registerIpc() {
   })
   /* 取消关闭：同样恢复浏览器视图（关闭确认框把它临时藏起了） */
   ipcMain.on('ez:close-cancel', () => {
-    overlayBrowser(false)
-    overlayPreview(false)
+    overlayBrowser('confirm', false)
+    overlayPreview('confirm', false)
   })
+  /* 顶栏下拉开合：浏览器视图由 browser 模块自己处理，这里同步预览视图 */
+  ipcMain.on('ez-browser:overlay', (_e, reason, on) => overlayPreview(String(reason || ''), !!on))
   ipcMain.on('ez:open-url', (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//.test(url)) shell.openExternal(url)
   })
