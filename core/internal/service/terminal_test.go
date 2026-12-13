@@ -387,7 +387,7 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 		t.Fatalf("接管后用户输入应可用: %v", err)
 	}
 
-	/* 交还 AI：回到无主，会话 A 可以重新锁上 */
+	/* 用户释放：回到无主，会话 A 可以重新锁上 */
 	if err := s.ReleaseTerm(info.ID); err != nil {
 		t.Fatalf("release: %v", err)
 	}

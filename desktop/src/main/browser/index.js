@@ -110,7 +110,7 @@ const BUSY_LINGER = 2500
 /*
 admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调用谁持有**。
 
-- 用户已接管：AI 的调用一律拒绝，直到用户交还
+- 用户已接管：AI 的调用一律拒绝，直到用户释放
 - 被别的会话占用：拒绝并告知是谁
 - 放行：本会话成为持有者；无人持有时任何会话都能拿到
 
@@ -121,7 +121,7 @@ admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调
 function admit(tab, owner, ownerName) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
   if (tab.holder && tab.holder.kind === 'user') {
-    return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）`
+    return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「释放」后可继续）`
   }
   if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
     const who = tab.holder.name || tab.holder.label
@@ -147,7 +147,7 @@ function takeOverTab(id) {
   broadcastTabs(true)
 }
 
-/* releaseTab 用户交还：页面回到无主状态，之后谁先调用谁锁定。 */
+/* releaseTab 用户释放锁：页面回到无主状态，之后谁先调用谁锁定。 */
 function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
@@ -1105,7 +1105,7 @@ function connectBridge() {
       const owner = typeof req.owner === 'string' ? req.owner : ''
       const ownerName = typeof req.ownerName === 'string' ? req.ownerName : ''
       /* 页面准入：同一页面同一时刻只被一个持有者操作。
-         - 用户已接管 → AI 的调用一律拒绝（直到用户交还）
+         - 用户已接管 → AI 的调用一律拒绝（直到用户释放）
          - 被别的会话占用 → 拒绝并告知是谁
          - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
       const denied = admit(tab, owner, ownerName)
@@ -1214,7 +1214,7 @@ function registerIpc() {
 
   /* 顶栏下拉（通知、便签）开合：开着的期间藏起视图，否则下拉被页面盖住 */
   ipcMain.on('ez-browser:overlay', (_e, reason, on) => overlayBrowser(String(reason || ''), !!on))
-  /* 用户接管/交还页面（浏览器页标签条上的按钮） */
+  /* 用户接管/释放页面（页面浮条上的按钮） */
   ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
   ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
   /* 页面浮条：加载完先问一次当前状态（主进程之前发的消息页面还没接住）；

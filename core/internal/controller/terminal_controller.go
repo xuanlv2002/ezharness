@@ -204,7 +204,7 @@ func (c *TerminalController) TakeOver(g *gin.Context) {
 	g.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-/* Release POST /api/terminal/release:把终端交还 AI(body{id})。 */
+/* Release POST /api/terminal/release:用户释放锁(body{id})。 */
 func (c *TerminalController) Release(g *gin.Context) {
 	var body struct {
 		ID string `json:"id" binding:"required"`

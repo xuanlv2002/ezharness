@@ -39,7 +39,7 @@ type TermInfo struct {
 	Origin string `json:"origin"`         // 创建来源:"AI" / "用户" / "快应用·<应用名>"
 	Exited bool   `json:"exited"`         // shell 已退出(连接保留可看残留输出)
 	/* AI 占用与用户接管（与浏览器标签同款语义）：AI 调用即占用，占用保持到
-	   本轮 loop 结束或用户接管；用户接管后 AI 的写操作一律被拒，直到「交还 AI」。 */
+	   本轮 loop 结束或用户接管；用户接管后 AI 的写操作一律被拒，直到用户点「释放」。 */
 	AIbusy    bool   `json:"aiBusy"`          // AI 持有：某会话锁定中（看板标签显示「AI 操作中」）
 	TakenOver bool   `json:"takenOver"`       // 用户已接管：AI 的 send/run 被拒
 	Owner     string `json:"owner,omitempty"` // 占用的会话**展示名**（"会话 xxxx"）；互斥用内部会话 ID
@@ -474,7 +474,7 @@ func (sess *TermSession) info() *TermInfo {
 */
 func (sess *TermSession) claim(owner, name string) error {
 	if sess.takenOver {
-		return fmt.Errorf("用户已接管终端 %s——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）", sess.ID)
+		return fmt.Errorf("用户已接管终端 %s——暂停对它的操作，告知用户并等待（用户点「释放」后可继续）", sess.ID)
 	}
 	if sess.owner != "" && owner != "" && sess.owner != owner {
 		shown := sess.ownerName
@@ -613,7 +613,7 @@ func randHex(n int) string {
 }
 
 /*
-TakeOverTerm 用户接管终端：AI 的输入与后续 send/run 立即被拒，直到交还。
+TakeOverTerm 用户接管终端：AI 的输入与后续 send/run 立即被拒，直到用户释放。
 
 接管不新开会话、不打断正在跑的命令（那是用户的终端，命令继续跑、输出继续
 出）——只收回"谁能往里写"。AI 正在等的 send 调用会因 ctx 取消或静默正常返回，
@@ -633,7 +633,7 @@ func (s *TerminalService) TakeOverTerm(id string) error {
 	return nil
 }
 
-/* ReleaseTerm 用户把终端交还 AI：接管解除，回到无主（下次 AI 调用可再锁）。 */
+/* ReleaseTerm 用户释放锁：接管解除，回到无主（下次 AI 调用可再锁）。 */
 func (s *TerminalService) ReleaseTerm(id string) error {
 	sess, err := s.Get(id)
 	if err != nil {
@@ -650,7 +650,7 @@ func (s *TerminalService) ReleaseTerm(id string) error {
 /*
 ReleaseOwner 一轮结束：该会话占用的终端全部释放（谁先调用谁锁定，不记旧账）。
 
-用户已接管的终端不动——接管是用户的决定，轮结束不能替他交还。
+用户已接管的终端不动——接管是用户的决定，轮结束不能替他释放。
 在途的 run 任务照常跑完（那是用户终端里在跑的命令），只是不再算"AI 在操作"。
 */
 func (s *TerminalService) ReleaseOwner(ctx context.Context, owner string) {
