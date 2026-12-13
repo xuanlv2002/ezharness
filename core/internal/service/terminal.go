@@ -1232,6 +1232,8 @@ func (s *TerminalService) remove(sess *TermSession) {
 AI 持有期间拒绝：终端锁与浏览器页面同款——AI 操作时用户只能点「接管」拿回
 控制权，不能人机同时写同一个 PTY。轮结束会释放 AI 的持有，但它发起的 run
 还在跑时仍然锁：往在途命令的输入流里插字符只会让输出糊成一团。
+
+无主时用户直接写，不转成用户持有（谁碰一下就锁住会让 AI 频繁吃拒绝）。
 */
 func (s *TerminalService) UserInput(id string, b []byte) error {
 	sess, ok := s.get(id)
