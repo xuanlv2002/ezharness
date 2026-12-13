@@ -340,8 +340,8 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	ctxA := sessionctx.WithLabel(context.Background(), "会话 A")
-	ctxB := sessionctx.WithLabel(context.Background(), "会话 B")
+	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
+	ctxB := sessionctx.WithIdentity(context.Background(), "sess-B", "会话 B")
 	sess, _ := s.Get(info.ID)
 
 	/* 会话 A 起一个在途任务：占用终端，清单里可见 */
@@ -354,7 +354,7 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	sess.mu.Lock()
 	owner, busy := sess.owner, sess.aiBusy
 	sess.mu.Unlock()
-	if owner != "会话 A" || !busy {
+	if owner != "sess-A" || !busy {
 		t.Fatalf("在途任务应占用: owner=%q busy=%v", owner, busy)
 	}
 
@@ -395,7 +395,7 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	defer s.Shutdown(time.Second)
 	a, _ := s.Create("t-a", "", "AI", 120, 30)
 	b, _ := s.Create("t-b", "", "AI", 120, 30)
-	ctxA := sessionctx.WithLabel(context.Background(), "会话 A")
+	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 
 	/* A 在两个终端上各起一个在途任务 → 都被 A 占用 */
 	_, _ = s.RunTerm(ctxA, a.ID, "sleep 5")
@@ -403,7 +403,7 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	/* 用户接管第二个：这是用户的决定 */
 	_ = s.TakeOverTerm(b.ID)
 
-	s.ReleaseOwner(context.Background(), "会话 A")
+	s.ReleaseOwner(context.Background(), "sess-A")
 
 	byID := map[string]TermInfo{}
 	for _, it := range s.List() {

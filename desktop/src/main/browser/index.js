@@ -60,7 +60,7 @@ function tabList() {
   return [...tabs.entries()].map(([id, t]) => ({
     id, name: t.name, desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
     loading: t.loading, active: id === activeTab, ai: t.origin === 'AI', busy: !!t.agentBusy,
-      holder: t.holder ? { kind: t.holder.kind, label: t.holder.label || '' } : null,
+      holder: t.holder ? { kind: t.holder.kind, label: t.holder.label || '', name: t.holder.name || '' } : null,
   }))
 }
 
@@ -118,17 +118,20 @@ admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调
 不靠定时器猜"AI 是不是停了"——轮结束是明确的事实。释放后页面无主，谁先调用
 谁锁定，不记旧账。
 */
-function admit(tab, owner) {
+function admit(tab, owner, ownerName) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
   if (tab.holder && tab.holder.kind === 'user') {
     return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）`
   }
   if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
-    return `页面 ${tab.name || tab.id} 正由「${tab.holder.label}」操作，同一页面同一时刻只能有一个会话操作`
+    const who = tab.holder.name || tab.holder.label
+    return `页面 ${tab.name || tab.id} 正由「${who}」操作，同一页面同一时刻只能有一个会话操作`
   }
   if (owner && !(tab.holder && tab.holder.kind === 'ai' && tab.holder.label === owner)) {
-    tab.holder = { kind: 'ai', label: owner }
+    tab.holder = { kind: 'ai', label: owner, name: ownerName || '' }
     broadcastTabs(true)
+  } else if (owner && ownerName && tab.holder.name !== ownerName) {
+    tab.holder.name = ownerName // 标题可能后补（首条消息取名），跟上展示名
   }
   return null
 }
@@ -1065,11 +1068,12 @@ function connectBridge() {
       const params = req.params || {}
       const tab = params.tabId ? tabs.get(params.tabId) : null
       const owner = typeof req.owner === 'string' ? req.owner : ''
+      const ownerName = typeof req.ownerName === 'string' ? req.ownerName : ''
       /* 页面准入：同一页面同一时刻只被一个持有者操作。
          - 用户已接管 → AI 的调用一律拒绝（直到用户交还）
          - 被别的会话占用 → 拒绝并告知是谁
          - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
-      const denied = admit(tab, owner)
+      const denied = admit(tab, owner, ownerName)
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {

@@ -38,9 +38,11 @@ type bridgeRequest struct {
 	ID     int64          `json:"id"`
 	Method string         `json:"method"`
 	Params map[string]any `json:"params"`
-	/* Owner 是发起调用的会话标识：桌面侧据此实现「同一页面同一时刻只被一个
-	   会话操作」，被别人占用时拒绝并告知是谁。 */
-	Owner string `json:"owner,omitempty"`
+	/* Owner 是发起调用的**会话 ID**（唯一，桌面侧据此实现「同一页面同一时刻
+	   只被一个会话操作」与轮结束释放）；OwnerName 是展示名，只用于给人看的
+	   拒绝信息。以前两者合一用标题，同名会话会互斥失效、释放还会放错对象。 */
+	Owner     string `json:"owner,omitempty"`
+	OwnerName string `json:"ownerName,omitempty"`
 }
 
 /* bridgeReply 是 desktop → core 的回执帧。 */
@@ -179,7 +181,8 @@ func (s *BrowserService) call(ctx context.Context, method string, params map[str
 	s.pending[id] = ch
 	s.mu.Unlock()
 
-	payload, err := json.Marshal(bridgeRequest{ID: id, Method: method, Params: params, Owner: sessionctx.Label(ctx)})
+	payload, err := json.Marshal(bridgeRequest{ID: id, Method: method, Params: params,
+		Owner: sessionctx.ID(ctx), OwnerName: sessionctx.Label(ctx)})
 	if err == nil {
 		s.writeMu.Lock()
 		wctx, wcancel := context.WithTimeout(context.Background(), bridgeWriteTimeout)

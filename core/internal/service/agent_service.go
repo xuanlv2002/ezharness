@@ -397,7 +397,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	agent := core.NewAgent(provider,
 		core.WithModelWarp(modelWarps...),
 		core.WithToolWarp(toolarg.Warp(s.Fsys), limit.Warp(4), safetool.Warp(),
-			sessionctx.Warp(sessionLabelOf(s))), // 会话身份进 ctx：共享终端的占用与互斥据此判断
+			sessionctx.Warp(sessionIDOf(s), sessionNameOf(s))), // 会话身份进 ctx：共享终端的占用与互斥据此判断
 		core.WithTools(agentTools...),
 		core.WithHooks(
 			sys,                          // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
@@ -436,7 +436,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			hooks.NewGuard(s.Fsys, window), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
 			trimHook,                       // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
 			/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */
-			hooks.NewReleaseOwner(a.Term, a.Browser, sessionLabelOf(s)),
+			hooks.NewReleaseOwner(a.Term, a.Browser, sessionIDOf(s)),
 			s.Sess, // 最后落盘
 		),
 		core.WithLoopParams(core.LoopParams{MaxIterations: maxIters}),
@@ -456,11 +456,23 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 }
 
 /*
-	sessionLabelOf 给工具调用标会话身份：优先标题（人看得懂），为空回落 id。
+sessionIDOf 给工具调用提供**唯一**的会话标识（占用互斥与释放的键）。
 
-分身（fork）沿用所属线根的标题并注明，模型据此知道是谁在占用共享资源。
+不能用标题：标题来自本代首条用户消息，不同会话很可能同名（都发“你好”、从
+同一话题分出两个分支），拿标题当键会让互斥失效、轮结束释放还会把别人的锁
+放掉。
 */
-func sessionLabelOf(s *domain.Session) func() string {
+func sessionIDOf(s *domain.Session) func() string {
+	return func() string { return s.ID }
+}
+
+/*
+sessionNameOf 给工具调用提供人可读的展示名（只用于拒绝提示）。
+
+优先标题（人看得懂），为空回落 id；分身（fork）沿用所属线根的标题并注明，
+模型据此知道是谁在占用共享资源。
+*/
+func sessionNameOf(s *domain.Session) func() string {
 	return func() string {
 		label := strings.TrimSpace(s.Sess.Title())
 		if label == "" {

@@ -14,6 +14,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -40,7 +42,7 @@ type TermInfo struct {
 	   后 AI 的写操作被拒，直到「交还 AI」或关终端。 */
 	AIbusy    bool   `json:"aiBusy"`          // AI 有在途命令（看板标签显示「AI 操作中」）
 	TakenOver bool   `json:"takenOver"`       // 用户已接管：AI 的 send/run 被拒
-	Owner     string `json:"owner,omitempty"` // 占用的会话（"会话 xxxx"），别的会话调用时告知
+	Owner     string `json:"owner,omitempty"` // 占用的会话**展示名**（"会话 xxxx"）；互斥用内部会话 ID
 }
 
 /* termResult 是 term_* 工具的操作返回:身份/状态 + 输出 + 注记。 */
@@ -167,10 +169,14 @@ type TermSession struct {
 	exited       bool
 	jobs         map[string]*termJob // run 动作的异步任务(id → 状态)
 	jobSeq       int
-	aiBusy       bool   // AI 有在途命令
-	takenOver    bool   // 用户已接管
-	needListSync bool   // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
-	owner        string // 占用终端的会话标识（"" = 未占用）
+	aiBusy       bool // AI 有在途命令
+	takenOver    bool // 用户已接管
+	needListSync bool // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
+	/* owner 是占用者的**会话 ID**（唯一，互斥与释放的键）；ownerName 是它的
+	   展示名（只给人看：拒绝提示与看板标注）。以前拿标题当键，两条同名会话
+	   会同时写同一个终端，轮结束还会释放掉别人的占用。 */
+	owner     string
+	ownerName string
 }
 
 /* ── 服务 ── */
@@ -307,16 +313,21 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	}
 	/* run 的完成哨兵到达：记退出码与时刻，唤住在等的 result。
 	   screen.write 在 readPump 持有 sess.mu 时调用，这里**不能再加锁**。
-	   没有其他在途任务时解除 AI 占用（在锁外广播清单）。 */
+	   没有其他在途任务时解除 AI 占用——但只解除**发起该任务的会话**的占用：
+	   任务发完之后这一轮结束了（资源被释放），别的会话又 claim 上同一个终端时，
+	   旧任务完成不能把别人的锁清掉。 */
 	sess.screen.onJobDone = func(jobID string, code int) {
-		if j := sess.jobs[jobID]; j != nil && !j.done {
-			j.done, j.exitCode, j.doneAt = true, code, time.Now()
-			close(sess.condCh)
-			sess.condCh = make(chan struct{})
+		j := sess.jobs[jobID]
+		if j == nil || j.done {
+			return // 不属于我们的 job（仿造的哨兵/已完成的重复回调）
 		}
-		if !sess.runningJobs() {
-			sess.aiBusy, sess.owner = false, "" // 没有在途任务了：解除 AI 占用
-			sess.needListSync = true            // 清单变了：由 readPump 在锁外广播
+		j.done, j.exitCode, j.doneAt = true, code, time.Now()
+		close(sess.condCh)
+		sess.condCh = make(chan struct{})
+		if !sess.runningJobs() && sess.owner == j.owner {
+			sess.aiBusy = false
+			sess.owner, sess.ownerName = "", ""
+			sess.needListSync = true // 清单变了：由 readPump 在锁外广播
 		}
 	}
 	s.sessions[id] = sess
@@ -347,12 +358,14 @@ mark 是发出时输出环形缓冲的字节偏移，result 取这之后的**原
 type termJob struct {
 	id       string
 	command  string
+	owner    string    // 发起该任务的会话 ID（完成时只解除它的占用）
 	info     *TermInfo // 发出时的终端身份（返回里带上，模型不必再查）
 	mark     int64     // 发出时环形缓冲的字节偏移：result 取这之后的原始输出
 	started  time.Time
 	done     bool
 	exitCode int
 	doneAt   time.Time
+	failed   string // 未拿到哨兵就结束的原因（如 shell 退出），非空即视为失败
 }
 
 const termJobKeep = 30 // 每终端保留的已完成任务数(旧的丢弃)
@@ -421,6 +434,10 @@ func (j *termJob) stateWithProblems(output string, total, from, to int, problems
 		code := j.exitCode
 		res.State, res.ExitCode = "done", &code
 		res.Note = fmt.Sprintf("任务 %s 已完成，退出码 %d，用时 %ds", j.id, j.exitCode, int(j.doneAt.Sub(j.started).Seconds()))
+		if j.failed != "" {
+			res.State = "failed"
+			res.Note = fmt.Sprintf("任务 %s 未正常结束：%s（用时 %ds）", j.id, j.failed, int(j.doneAt.Sub(j.started).Seconds()))
+		}
 	} else {
 		res.Note = fmt.Sprintf("任务 %s 仍在运行（已 %ds）。不要空转等待：先做别的或告知用户，稍后用 action=result 查；进度可用 action=read 看", j.id, int(time.Since(j.started).Seconds()))
 	}
@@ -451,22 +468,28 @@ func (sess *TermSession) info() *TermInfo {
 	return &TermInfo{ID: sess.ID, Name: sess.Name, Desc: sess.Desc, Origin: sess.Origin,
 		/* 接管后不算"AI 在操作"：控制权已回到用户，还在跑的只是接管前起的命令 */
 		Exited: sess.exited, AIbusy: !sess.takenOver && (sess.aiBusy || sess.runningJobs()),
-		TakenOver: sess.takenOver, Owner: sess.owner}
+		TakenOver: sess.takenOver, Owner: sess.ownerName}
 }
 
 /*
 	claim 是 AI 写操作（send/run）的准入：用户已接管则拒绝；被别的会话占用也拒绝。
 
-owner 是调用方会话标识（为空 = 不区分会话，只看接管）。必须在持有 sess.mu 时调用。
+owner 是调用方的**会话 ID**（为空 = 不区分会话，只看接管），name 是展示名只
+用于拒绝文案。必须在持有 sess.mu 时调用。
 */
-func (sess *TermSession) claim(owner string) error {
+func (sess *TermSession) claim(owner, name string) error {
 	if sess.takenOver {
 		return fmt.Errorf("用户已接管终端 %s——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）", sess.ID)
 	}
 	if sess.owner != "" && owner != "" && sess.owner != owner {
-		return fmt.Errorf("终端 %s 正由「%s」操作，不能同时操作同一个终端", sess.ID, sess.owner)
+		shown := sess.ownerName
+		if shown == "" {
+			shown = "另一个会话"
+		}
+		return fmt.Errorf("终端 %s 正由「%s」操作，不能同时操作同一个终端", sess.ID, shown)
 	}
 	sess.owner = owner
+	sess.ownerName = name
 	sess.aiBusy = true
 	return nil
 }
@@ -475,7 +498,7 @@ func (sess *TermSession) claim(owner string) error {
 func (sess *TermSession) release() {
 	if !sess.runningJobs() {
 		sess.aiBusy = false
-		sess.owner = ""
+		sess.owner, sess.ownerName = "", ""
 	}
 }
 
@@ -512,11 +535,28 @@ func (sess *TermSession) readPump(s *TerminalService) {
 	}
 }
 
-/* waitPump 等 shell 退出:标记 exited 并广播清单(前端显示状态点)。 */
+/*
+	waitPump 等 shell 退出:标记 exited，把在途任务判失败，并广播清单。
+
+没有这段兜底的话，shell 一崩（被 kill、PTY 断开）完成哨兵永远不会来，
+在途 job 会永远停在 running——模型不停地 result 轮询一个已经死掉的任务。
+*/
 func (sess *TermSession) waitPump(s *TerminalService) {
 	_ = sess.cmd.Wait()
 	sess.mu.Lock()
 	sess.exited = true
+	for _, j := range sess.jobs {
+		if !j.done {
+			j.done = true
+			j.exitCode = -1
+			j.doneAt = time.Now()
+			j.failed = "终端 shell 已退出，无法获取命令结果"
+		}
+	}
+	close(sess.condCh)
+	sess.condCh = make(chan struct{})
+	sess.aiBusy = false
+	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 }
@@ -557,6 +597,25 @@ func (sess *TermSession) runningJobs() bool {
 	return false
 }
 
+/* firstRunningJob 返回任一在途任务的 id（无则空串；调用方需持有 sess.mu）。 */
+func (sess *TermSession) firstRunningJob() string {
+	for id, j := range sess.jobs {
+		if !j.done {
+			return id
+		}
+	}
+	return ""
+}
+
+/* randHex 返回 n 字节随机数的十六进制串（job id 用，降低被输出伪造的可能）。 */
+func randHex(n int) string {
+	b := make([]byte, n)
+	if _, err := rand.Read(b); err != nil {
+		return strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
+	return hex.EncodeToString(b)
+}
+
 /*
 TakeOverTerm 用户接管终端：AI 的输入与后续 send/run 立即被拒，直到交还。
 
@@ -572,7 +631,7 @@ func (s *TerminalService) TakeOverTerm(id string) error {
 	sess.mu.Lock()
 	sess.takenOver = true
 	sess.aiBusy = false
-	sess.owner = ""
+	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 	return nil
@@ -611,7 +670,7 @@ func (s *TerminalService) ReleaseOwner(ctx context.Context, owner string) {
 	for _, sess := range sessions {
 		sess.mu.Lock()
 		if !sess.takenOver && sess.owner == owner {
-			sess.owner = ""
+			sess.owner, sess.ownerName = "", ""
 			changed = true
 		}
 		sess.mu.Unlock()
@@ -774,7 +833,7 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 		return "", err
 	}
 	sess.mu.Lock()
-	if err := sess.claim(sessionctx.Label(ctx)); err != nil {
+	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
 		sess.mu.Unlock()
 		return "", err
 	}
@@ -921,13 +980,22 @@ func (s *TerminalService) RunTerm(ctx context.Context, id, cmd string) (string, 
 		sess.mu.Unlock()
 		return "", fmt.Errorf("终端 %q 的 shell 已退出", id)
 	}
-	if err := sess.claim(sessionctx.Label(ctx)); err != nil {
+	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
 		sess.mu.Unlock()
 		return "", err
 	}
+	/* 同一终端同时在跑的只能有一条：两条命令的输出交织在同一个屏上，
+	   result 的 mark 分段就不可靠了（后一条会把前一条的尾巴算成自己的）。 */
+	if running := sess.firstRunningJob(); running != "" {
+		sess.mu.Unlock()
+		return "", fmt.Errorf("终端 %s 上已有任务 %s 在跑，等它结束（action=result job=%s）再发下一条", id, running, running)
+	}
 	sess.jobSeq++
-	jobID := fmt.Sprintf("j%d", sess.jobSeq)
-	j := &termJob{id: jobID, command: cmd, info: sess.info(), mark: sess.ring.written, started: time.Now()}
+	/* job id 带随机后缀：不能用可预测的 j1/j2——命令输出里恰好打出
+	   "7777;j1;0"（比如 cat 一份含哨兵的日志）会被当成本任务的完成哨兵，
+	   任务被提前判成功、退出码也是错的。 */
+	jobID := fmt.Sprintf("j%d-%s", sess.jobSeq, randHex(4))
+	j := &termJob{id: jobID, command: cmd, owner: sessionctx.ID(ctx), info: sess.info(), mark: sess.ring.written, started: time.Now()}
 	sess.jobs[jobID] = j
 	// 只保留最近若干条已完成任务，旧的丢掉（输出可能已滚出屏幕，留着也取不到）
 	done := make([]string, 0, len(sess.jobs))
