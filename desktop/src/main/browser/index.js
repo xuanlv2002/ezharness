@@ -143,7 +143,7 @@ function takeOverTab(id) {
   if (!tab) return
   tab.agentBusy = false
   tab.holder = { kind: 'user' }
-  setInputLock(tab, false)
+  syncHold(tab)
   broadcastTabs(true)
 }
 
@@ -152,7 +152,7 @@ function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
   tab.holder = null
-  setInputLock(tab, false)
+  syncHold(tab)
   broadcastTabs(true)
 }
 
@@ -161,30 +161,25 @@ function releaseOwner(owner) {
   for (const tab of tabs.values()) {
     if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
       tab.holder = null
-      setInputLock(tab, false)
+      syncHold(tab)
     }
   }
   broadcastTabs(true)
 }
 
 /*
-setInputLock 页面输入锁：AI 持有期间屏蔽用户在页面里的鼠标/键盘，用户只能
-点抽屉上的「接管」拿回控制权——不能一边 AI 在点一边用户也在点。
+syncHold 把持有状态推给页面：页面自己画浮条、并据此拦用户输入。
 
-锁的是**页面本体**（WebContentsView），不锁抽屉 UI：接管钮始终可点。
-CDP 的 Input.setIgnoreInputEvents 在 renderer 入口拦掉全部输入；键盘再叠一层
-before-input-event，devtools 占着调试器（CDP 不可用）时仍能拦住按键。
+锁必须在页面里做（见 preload/browser.js）：CDP 的 Input.setIgnoreInputEvents 是
+renderer 入口的全量拦截，连浮条上的「接管」钮也点不了，用户就永远无法拿回控制权。
 */
-function setInputLock(tab, on) {
-  if (!tab || tab.inputLocked === on) return
-  tab.inputLocked = on
+function syncHold(tab) {
+  if (!tab) return
+  const kind = tab.holder ? tab.holder.kind : ''
+  tab.inputLocked = kind === 'ai'
   const wc = tab.view.webContents
   if (wc.isDestroyed()) return
-  try {
-    wc.debugger.sendCommand('Input.setIgnoreInputEvents', { ignore: on }).catch(() => {})
-  } catch {
-    /* 调试器被 devtools 占用：键盘仍由 before-input-event 拦，鼠标拦不住 */
-  }
+  wc.send('ez-browser:hold', kind)
 }
 
 /* markAgentBusy 给标签打/解 AI 忙碌标记。上锁立即广播，解锁延迟
@@ -350,10 +345,9 @@ function createTab(name, desc, origin, startURL) {
     return { action: 'deny' }
   })
   attachInspectMenu(wc, true) // 用户在看的网页：不出调试入口
-  /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发） */
-  /* AI 持有期间页面输入已锁：任何按键一律拦下（含普通字符与快捷键）。
-     CDP Input.setIgnoreInputEvents 正常情况下已经拦在 renderer 入口，这一层是
-devtools 占走调试器（CDP 不可用）时的兑底 */
+  /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发）
+     AI 持有期间键盘一律拦下：页面里 preload 也拦了，这一层挡在合成器入口，
+     页面脚本的监听照样收不到 */
   wc.on('before-input-event', (event, input) => {
     if (tab.inputLocked) {
       event.preventDefault()
@@ -1118,8 +1112,8 @@ function connectBridge() {
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {
-      /* 放行即上锁：AI 持有期间用户在页面里的鼠标/键盘全部被屏蔽 */
-      setInputLock(tab, true)
+      /* 放行即上锁：页面浮条显示「AI 操作中 · 输入已锁定」，用户输入在页面里被拦 */
+      syncHold(tab)
       markAgentBusy(tab, true)
       try {
         const out = await exec(params)
@@ -1140,10 +1134,10 @@ function connectBridge() {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply))
   }
   const drop = () => {
-    /* 桥断了说明 core 不在了：解除全部 AI 占用与输入锁，别让页面卡在"AI 操作中" */
+    /* 桥断了说明 core 不在了：解除全部 AI 占用，别让页面卡在"AI 操作中" */
     for (const tab of tabs.values()) {
       if (tab.holder && tab.holder.kind === 'ai') tab.holder = null
-      setInputLock(tab, false)
+      syncHold(tab)
     }
     broadcastTabs(true)
     if (bridge === ws) bridge = null
@@ -1223,6 +1217,24 @@ function registerIpc() {
   /* 用户接管/交还页面（浏览器页标签条上的按钮） */
   ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
   ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
+  /* 页面浮条：加载完先问一次当前状态（主进程之前发的消息页面还没接住）；
+     点浮条上的钮就是接管/释放——用户唯一的入口，AI 锁不会把它拦掉 */
+  ipcMain.on('ez-browser:hold-sync', (e) => {
+    for (const tab of tabs.values()) {
+      if (tab.view.webContents === e.sender) {
+        syncHold(tab)
+        return
+      }
+    }
+  })
+  ipcMain.on('ez-browser:hold-action', (e, kind) => {
+    for (const tab of tabs.values()) {
+      if (tab.view.webContents !== e.sender) continue
+      if (kind === 'ai') takeOverTab(tab.id)
+      else if (kind === 'user') releaseTab(tab.id)
+      return
+    }
+  })
   /* browser:// chip 定位标签（前端同时展开抽屉页） */
   ipcMain.on('ez-browser:focus-tab', (_e, tabId) => {
     if (tabs.has(tabId)) selectTab(tabId)
