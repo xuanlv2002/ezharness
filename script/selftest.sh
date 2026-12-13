@@ -93,14 +93,8 @@ FAKE_PORT=$(pick_port "$FAKE_PORT")
 CDP_PORT=$(pick_port "$CDP_PORT")
 
 mkdir -p "$DEV_DIR/data"
-cat > "$DEV_DIR/ezharness.json" <<EOF
-{
-  "port": $CORE_PORT,
-  "dataDir": "$DEV_DIR/data"
-}
-EOF
-
-echo "[selftest] core 端口 $CORE_PORT，假模型 $FAKE_PORT，CDP $CDP_PORT，数据 $DEV_DIR/data"
+printf '{\n  "port": %s,\n  "dataDir": "%s"\n}\n' "$CORE_PORT" "$DEV_DIR/data" > "$DEV_DIR/ezharness.json"
+echo "[selftest] core 端口 ${CORE_PORT}，假模型 ${FAKE_PORT}，CDP ${CDP_PORT}，数据 ${DEV_DIR}/data"
 
 : > "$DEV_DIR/pids"
 cleanup() {
