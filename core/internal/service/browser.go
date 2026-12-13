@@ -372,10 +372,10 @@ browser/<tabID>-<时间戳>-<序号>.png(每张一个新文件——图片按路
 image_loaded 标记(filetools 的 OnLoop 会把批内全部标记合并成一条多图 user
 消息),无视觉返回路径文字引导。
 */
-func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector, note string, timeoutMs int) (string, error) {
+func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error) {
 	images, shotNote := []string(nil), ""
 	if h := s.hd(); h != nil {
-		imgs, n, err := h.ScreenshotRaw(ctx, tabID, fullPage, selector, timeoutMs)
+		imgs, n, err := h.ScreenshotRaw(ctx, tabID, fullPage, selector, zoom, timeoutMs)
 		if err != nil {
 			return "", err
 		}
@@ -391,7 +391,7 @@ func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fu
 		}
 		timeout := time.Duration(waitMs+30000) * time.Millisecond
 		reply, err := s.call(ctx, "screenshot", map[string]any{
-			"tabId": tabID, "fullPage": fullPage, "selector": selector, "timeoutMs": timeoutMs,
+			"tabId": tabID, "fullPage": fullPage, "selector": selector, "zoom": zoom, "timeoutMs": timeoutMs,
 		}, timeout)
 		if err != nil {
 			return "", err

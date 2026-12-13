@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -810,14 +811,14 @@ ScreenshotRaw 截图（回 base64 分屏 + note；落盘与 image_loaded 标记�
 BrowserService 门面统一做）：viewport 当前视口；fullPage 逐屏滚动（上限
 5 段，与桥一致——大图会被视觉模型压到看不清）；selector 元素级截图。
 */
-func (h *headlessBrowser) ScreenshotRaw(ctx context.Context, tabID string, fullPage bool, selector string, timeoutMs int) ([]string, string, error) {
+func (h *headlessBrowser) ScreenshotRaw(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, timeoutMs int) ([]string, string, error) {
 	t, err := h.tab(tabID)
 	if err != nil {
 		return nil, "", err
 	}
 	h.waitIdle(ctx, t, timeoutMs)
 	if selector != "" {
-		return h.elementShot(ctx, t, selector)
+		return h.elementShot(ctx, t, selector, zoom)
 	}
 	if !fullPage {
 		var buf []byte
@@ -830,7 +831,7 @@ func (h *headlessBrowser) ScreenshotRaw(ctx context.Context, tabID string, fullP
 }
 
 /* elementShot 元素级截图（滚动到可见后按页面坐标裁剪）。 */
-func (h *headlessBrowser) elementShot(ctx context.Context, t *headlessTab, selector string) ([]string, string, error) {
+func (h *headlessBrowser) elementShot(ctx context.Context, t *headlessTab, selector string, zoom int) ([]string, string, error) {
 	var rect string
 	if err := h.evalRaw(ctx, t, `(()=>{const el=__ezOne(`+jsonString(selector)+`);if(!el)return null;el.scrollIntoView({block:'center',inline:'center'});const b=__ezAbsRect(el);return JSON.stringify({x:b.left+window.scrollX,y:b.top+window.scrollY,w:b.width,h:b.height})})()`, &rect, true); err != nil {
 		return nil, "", err
@@ -846,11 +847,13 @@ func (h *headlessBrowser) elementShot(ctx context.Context, t *headlessTab, selec
 	if ht < 1 {
 		ht = 1
 	}
+	/* 与桌面桥同一套放大规则：小元素放大到看得清（短边 ≥ 320），长边不超 1600 */
+	scale := shotScale(w, ht, zoom)
 	var data []byte
 	err := h.run(ctx, t, 30*time.Second, chromedp.ActionFunc(func(ctx context.Context) error {
 		d, err2 := page.CaptureScreenshot().
 			WithCaptureBeyondViewport(true).
-			WithClip(&page.Viewport{X: r.X, Y: r.Y, Width: float64(w), Height: float64(ht), Scale: 1}).
+			WithClip(&page.Viewport{X: r.X, Y: r.Y, Width: float64(w), Height: float64(ht), Scale: scale}).
 			Do(ctx)
 		data = d
 		return err2
@@ -858,7 +861,30 @@ func (h *headlessBrowser) elementShot(ctx context.Context, t *headlessTab, selec
 	if err != nil {
 		return nil, "", err
 	}
-	return []string{base64Encode(data)}, fmt.Sprintf("元素 %s，%d×%d", selector, w, ht), nil
+	return []string{base64Encode(data)},
+		fmt.Sprintf("元素 %s，原尺寸 %d×%d，输出 %d×%d（放大 %.1f×）", selector, w, ht,
+			int(float64(w)*scale+0.5), int(float64(ht)*scale+0.5), scale), nil
+}
+
+/*
+	shotScale 选输出倍数：显式 zoom（1–4）优先；否则让短边 ≥ 320，且长边 ≤ 1600。
+
+截图原样送多模态模型时，图越大分给每个字的像素越少——小元素不放大必然糊。
+*/
+func shotScale(w, ht, zoom int) float64 {
+	if zoom > 0 {
+		return math.Min(4, float64(zoom))
+	}
+	short := math.Min(float64(w), float64(ht))
+	long := math.Max(float64(w), float64(ht))
+	scale := 1.0
+	if short > 0 {
+		scale = 320 / short
+	}
+	if long*scale > 1600 {
+		scale = 1600 / long
+	}
+	return math.Min(4, math.Max(1, math.Round(scale*10)/10))
 }
 
 /* fullShot 整页逐屏滚动截图（≤5 段，截完还原滚动位置）。 */

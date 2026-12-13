@@ -35,7 +35,7 @@ type BrowserIO interface {
 	/* ReadBrowser 读页面(modes 见工具说明;selector 供 html/element 定位) */
 	ReadBrowser(ctx context.Context, tabID, mode, selector string, chars, timeoutMs int) (string, error)
 	/* ScreenshotBrowser 截图(默认视口,fullPage=true 截整页;落盘+image_loaded 标记;note=看图目的;timeoutMs=等首帧上限) */
-	ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector, note string, timeoutMs int) (string, error)
+	ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error)
 	/* EvalBrowser 页面内执行 JS(改 DOM / 读状态;返回求值结果) */
 	EvalBrowser(ctx context.Context, tabID, js string) (string, error)
 	/* ConsoleBrowser 读/清控制台(errorsOnly 只留 error;mode=read|clear) */
@@ -76,6 +76,7 @@ type browserActionArgs struct {
 	TimeoutMs  int    `json:"timeoutMs,omitempty" desc:"navigate/screenshot/read:等待上限毫秒(navigate 默认 20000,截图 10000,读取 8000;慢页可调大)"`
 	Selector   string `json:"selector,omitempty" desc:"CSS 选择器(upload/screenshot/read;read 的 text/html/element 用它只读该元素,选择器穿透 shadow DOM 与同源 iframe)"`
 	FullPage   bool   `json:"fullPage,omitempty" desc:"screenshot:截整页(默认只截当前视口;整页按视口高分段,段数超上限只截前几段并带说明)"`
+	Zoom       int    `json:"zoom,omitempty" desc:"screenshot 配 selector:输出放大倍数(1-4)。不给则自动——小元素会放大到看得清;核对样式细节时用"`
 	Mode       string `json:"mode,omitempty" desc:"read:text=正文(默认);html=DOM;elements=可交互元素清单(含选择器);links=链接;element=单元素详情;frames=子帧清单。console:read(默认)/clear"`
 	Index      int    `json:"index,omitempty" desc:"network:清单里的序号 #n,给了就返回该条详情(请求/响应头 + 响应体)"`
 	ErrorsOnly bool   `json:"errorsOnly,omitempty" desc:"console:只看 error;network:只看失败/4xx/5xx"`
@@ -118,6 +119,8 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				"read 读页面内容(mode=text 正文/elements 可交互元素清单含选择器/html/links/element 单元素/frames 子帧清单;选择器穿透 shadow DOM 与同源 iframe,跨域 iframe 只给帧地址;动态内容 read 拿不到时,先 eval 里 await 一下或轮询再 read);"+
 				"screenshot 截图(默认当前视口——浏览器真实渲染的那一块,尺寸与用户所见一致;fullPage=true 截整页看整体结构,按视口高分段;给 selector 只截该元素。不做设备仿真,截的就是真实大小。经 image_loaded 转图片消息,多模态模型直接看图);"+
 				"截图是昂贵操作:每次必须在 note 写明这次要确认什么(验证哪个假设/看哪个区域),目的会随图片写进上下文;一次只改一个变量,改完再截;同一画面不要重复截——先复用已有截图,能用 read/eval 拿到数值判断的就不截图;"+
+				"**看不清细节时别反复截同一张全屏**:图越大,模型分给每个字的像素越少,小元素(按钮、图标、1px 边框)在全屏截图里必然糊。核对样式一律给 selector 只截那个元素——会自动放大到看得清(需要更大给 zoom);"+
+				"**样式问题优先用 eval 取数值**(getComputedStyle 的颜色/尺寸/圆角、getBoundingClientRect 的位置与是否溢出都是精确值),截图只用来看整体观感;改了样式没变化时先 eval 读计算样式确认是否真的生效,别靠眼睛反复猜;"+
 				"eval 页面内执行 JS——**页面里的 DOM 操作都走这里**:找元素/点击/填值/滚动/断言都行(已注入 __ezOne/__ezAll 深查询辅助)。脚本自动按 async 函数包裹:顶层可直接 await,末尾表达式自动作为返回值(同浏览器 console),也可显式 return;执行异常带堆栈原样回传。点击用 __ezOne(选择器).click();填值设 value 后派发 input/change(React 受控组件用原生 value setter);滚动用 window.scrollTo 或容器的 scrollTop。改了 html/body 的 zoom/transform/filter 会持续污染后续截图与坐标,会当场警告。"+
 				"console 读控制台(含未捕获异常与 CSP/混合内容日志,errorsOnly 只看 error,mode=clear 清空);"+
 				"network 读网络请求(index 省略=清单,index=n 取该条详情:请求/响应头+响应体;filter 过滤 URL;errorsOnly 只看失败);"+
@@ -140,7 +143,7 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				case "network":
 					return b.NetworkBrowser(ctx, in.TabID, in.Index, in.Filter, in.ErrorsOnly)
 				case "screenshot":
-					return b.ScreenshotBrowser(ctx, in.TabID, in.FullPage, in.Selector, in.Note, in.TimeoutMs)
+					return b.ScreenshotBrowser(ctx, in.TabID, in.FullPage, in.Selector, in.Zoom, in.Note, in.TimeoutMs)
 				case "upload":
 					return b.UploadBrowser(ctx, in.TabID, in.Selector, in.Files)
 				}

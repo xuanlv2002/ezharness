@@ -93,11 +93,11 @@ func TestHeadlessBrowserFlow(t *testing.T) {
 	}
 
 	// 截图（视口 + 元素级）
-	imgs, _, err := h.ScreenshotRaw(ctx, st.ID, false, "", 5000)
+	imgs, _, err := h.ScreenshotRaw(ctx, st.ID, false, "", 0, 5000)
 	if err != nil || len(imgs) != 1 || len(imgs[0]) < 100 {
 		t.Fatalf("视口截图异常: err=%v n=%d", err, len(imgs))
 	}
-	imgs, note, err := h.ScreenshotRaw(ctx, st.ID, false, "#t", 5000)
+	imgs, note, err := h.ScreenshotRaw(ctx, st.ID, false, "#t", 0, 5000)
 	if err != nil || len(imgs) != 1 || !strings.Contains(note, "元素") {
 		t.Fatalf("元素截图异常: err=%v note=%q", err, note)
 	}
@@ -167,5 +167,27 @@ func TestHeadlessBrowserFlow(t *testing.T) {
 	}
 	if _, err := h.ReadBrowser(ctx, st.ID, "text", "", 100, 1000); err == nil {
 		t.Fatal("关闭后的标签仍可读")
+	}
+}
+
+/* 截图放大倍数：小元素放大到看得清，大元素不超上限，显式 zoom 优先。 */
+func TestShotScale(t *testing.T) {
+	cases := []struct {
+		w, h, zoom int
+		lo, hi     float64
+	}{
+		{24, 18, 0, 3.9, 4.1},      // 小图标：顶到上限 4×
+		{120, 40, 0, 3.9, 4.1},     // 按钮：短边 40 → 需要 8× 才到 320，被 4× 封顶
+		{200, 200, 0, 1.5, 1.7},    // 中等：1.6× 到 320
+		{1600, 900, 0, 0.99, 1.01}, // 已够大：不放大
+		{3000, 200, 0, 0.99, 1.01}, // 很宽：长边已超 1600，不再放大
+		{500, 400, 2, 1.99, 2.01},  // 显式 zoom
+		{100, 100, 9, 3.99, 4.01},  // zoom 超上限被钳到 4
+	}
+	for _, c := range cases {
+		got := shotScale(c.w, c.h, c.zoom)
+		if got < c.lo || got > c.hi {
+			t.Errorf("shotScale(%d,%d,zoom=%d) = %v，应在 [%.2f,%.2f]", c.w, c.h, c.zoom, got, c.lo, c.hi)
+		}
 	}
 }
