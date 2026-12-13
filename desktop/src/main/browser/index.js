@@ -816,6 +816,11 @@ async function cdpShot(wc) {
     const segs = Math.max(1, steps)
     const n = Math.min(segs, SHOT_TILES)
     const pos = await scrollPos(cdp)
+    /* 分段期间把固定/粘性元素（吸顶导航、登录浮层）隐藏掉：它们在每一屏都会
+       重复出现，拼起来就是同一条导航重复 N 次（实测 B11 的噪音来源）。
+       首段保留——那是页面真实的首屏。 */
+    const HIDE_STICKY = `(()=>{window.__ezSticky=[];const st=getComputedStyle(document.documentElement);const scan=(root)=>{let all;try{all=root.querySelectorAll('*')}catch{return}for(const el of all){const cs=getComputedStyle(el);if(cs.position==='fixed'||cs.position==='sticky'){const r=el.getBoundingClientRect();if(r.width>2&&r.height>2){window.__ezSticky.push([el,el.style.visibility]);el.style.visibility='hidden'}}}};scan(document);return window.__ezSticky.length})()`
+    const SHOW_STICKY = `(()=>{for(const [el,v] of (window.__ezSticky||[])){try{el.style.visibility=v}catch{}}window.__ezSticky=[];return 1})()`
     const images = []
     try {
       for (let i = 0; i < n; i++) {
@@ -824,15 +829,39 @@ async function cdpShot(wc) {
         await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${y})` })
         await delay(120) // 等这一屏落帧再抓
         images.push(await shotCapture(cdp, { format: 'png' }))
+        /* 首段截完再隐藏：第一屏要保持用户真实所见 */
+        if (i === 0 && n > 1) await cdp('Runtime.evaluate', { expression: HIDE_STICKY })
       }
     } finally {
+      try {
+        await cdp('Runtime.evaluate', { expression: SHOW_STICKY })
+      } catch { /* 页面可能已跳走 */ }
       try {
         await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${pos.y})` })
       } catch { /* 页面可能已跳走 */ }
     }
     const notes = []
     if (segs > n) notes.push(`页面共 ${segs} 段，已截前 ${n} 段；其余滚动后逐屏看或 viewport 截图`)
-    if (Math.ceil(cs.width || 0) > vw + 1) notes.push(`页面有横向溢出（宽 ${Math.ceil(cs.width || 0)}，视口 ${vw}），横向部分用 scroll left/right 看`)
+    /* 横向溢出：宽度方向也切几刀，每列各自截一遍（否则右半边内容永远看不到） */
+    const pageW = Math.ceil(cs.width || 0)
+    if (pageW > vw + 1) {
+      const cols = Math.min(SHOT_TILES, Math.ceil(pageW / vw))
+      const wide = []
+      try {
+        for (let c = 0; c < cols; c++) {
+          const x = c === cols - 1 && cols > 1 ? Math.max(0, pageW - vw) : c * vw
+          await cdp('Runtime.evaluate', { expression: `window.scrollTo(${x}, 0)` })
+          await delay(120)
+          wide.push(await shotCapture(cdp, { format: 'png' }))
+        }
+      } finally {
+        try {
+          await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${pos.y})` })
+        } catch { /* 页面可能已跳走 */ }
+      }
+      images.push(...wide)
+      notes.push(`页面有横向溢出（宽 ${pageW}，视口 ${vw}）：上面是纵向分段，末尾 ${cols} 张是每列顶部的横向切片`)
+    }
     return { images, note: notes.join('；') }
   })
 }

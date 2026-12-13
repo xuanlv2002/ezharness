@@ -120,6 +120,15 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 		return "", errTakenOver(id)
 	}
 
+	/* 命令自己把 shell 弄退了（source 带 exit、exec 之类）：这是用户的命令导致
+	   的，不是工具问题，但后果要说清——env 没了，下次 send 才会重启 */
+	if exited {
+		hint := exitHint(cmd)
+		if hint != "" {
+			return termResultPagedProblems(info, strings.Join(lines, "\n"), hint, 0, 0, 0, nil, 0), nil
+		}
+	}
+
 	text, shapeNote := shapeSendOutput(lines)
 	note := sendNote(quiet, restarted, exited)
 	if shapeNote != "" {
@@ -224,7 +233,7 @@ func waitQuiet(ctx context.Context, sess *TermSession, start time.Time, wait tim
 func sendNote(quiet, restarted, exited bool) string {
 	var parts []string
 	if restarted {
-		parts = append(parts, "shell 之前已退出，已重启")
+		parts = append(parts, "shell 之前已退出，已重启：cwd 已回到原目录，但**环境变量、别名、函数全部丢失**（需要就重新 export）")
 	}
 	if exited {
 		parts = append(parts, "shell 已退出（标签保留，历史仍可读；下一次 send 会自动重启）")
@@ -332,4 +341,23 @@ func stripContinuation(l string) string {
 		}
 	}
 	return l
+}
+
+/*
+exitHint 命中「这条命令会让 shell 自己退出」时返回一句提醒，否则空。
+
+source/sh/. 一个带 exit 的脚本是典型：exit 作用在当前 shell 上（不像 bash x.sh
+开子进程），标签不会消失但会话状态全丢。实测这是最常见的"终端怎么突然变了"
+的来源，所以当场说清，而不是等模型下次 send 才发现环境不对。
+*/
+func exitHint(cmd string) string {
+	c := strings.TrimSpace(cmd)
+	if c == "" {
+		return ""
+	}
+	first := strings.FieldsFunc(c, func(r rune) bool { return r == ' ' || r == '\t' })[0]
+	if first != "source" && first != "." {
+		return ""
+	}
+	return "⚠ 这条 source 让 shell 自己退出了：exit 在 source 里作用于**当前 shell**（不像 `bash x.sh` 开子进程）。标签和历史都还在，但环境变量、别名、函数全丢了；下次 send 会自动重启。要跑带 exit 的脚本请用 `bash 脚本名`。"
 }

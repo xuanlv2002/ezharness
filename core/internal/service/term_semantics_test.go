@@ -200,3 +200,42 @@ func TestTermResultJSONShape(t *testing.T) {
 		}
 	}
 }
+
+/*
+T12 实测回归：heredoc 里的注释带 error 字样，不能进 problems。
+
+关键在于首行回显带提示符（`user@host dir % python3 - <<'PY'`）、续行带 PS2
+前缀（`heredoc> # 注释`），用相等比对永远对不上，回显剥不掉 → 误报。
+*/
+func TestClassifySkipsEchoWithPromptAndPS2(t *testing.T) {
+	cmd := "python3 - <<'PY'\n# 这里只是注释，不是 error\nprint('result: 42')\nPY"
+	echo := echoOf(cmd)
+	lines := []string{
+		"xuanlv@host dir % python3 - <<'PY'",
+		"heredoc> # 这里只是注释，不是 error",
+		"heredoc> print('result: 42')",
+		"heredoc> PY",
+		"result: 42",
+	}
+	probs, warns := classifySkipping(lines, 60, echo)
+	if len(probs) != 0 {
+		t.Fatalf("注释里的 error 不该进 problems: %+v", probs)
+	}
+	if warns != 0 {
+		t.Fatalf("也不该计入 warnings: %d", warns)
+	}
+}
+
+/* 真错误仍要报出来：回显剥除不能误伤输出。 */
+func TestClassifyKeepsRealError(t *testing.T) {
+	echo := echoOf("make build")
+	lines := []string{
+		"host % make build",
+		"make: *** No rule to make target `x'.  Stop.",
+		"error: something failed",
+	}
+	probs, _ := classifySkipping(lines, 1, echo)
+	if len(probs) == 0 {
+		t.Fatal("真错误行不能被回显剥除吃掉")
+	}
+}
