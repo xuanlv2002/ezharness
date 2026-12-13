@@ -766,13 +766,19 @@ async function cdpShot(wc) {
     const segH = Math.max(200, Math.ceil(lv.clientHeight || 0) || 800)
     const total = Math.ceil(cs.height || 0)
     if (total <= 0) return { images: [await shotCapture(cdp, { format: 'png' })] } // 尺寸拿不到：退单张
-    const segs = Math.max(1, Math.ceil(total / segH))
+    /* 按**可滚动距离**分段，不按页高：页高 763 / 视口 688 算出 2 段，但第二段
+       只能滚 75px，两张图几乎一样（实测）。最后一段对齐页底，不重叠、不遗漏。 */
+    const scrollable = Math.max(0, total - segH)
+    const steps = scrollable > 0 ? Math.ceil(scrollable / segH) + 1 : 1
+    const segs = Math.max(1, steps)
     const n = Math.min(segs, SHOT_TILES)
     const pos = await scrollPos(cdp)
     const images = []
     try {
       for (let i = 0; i < n; i++) {
-        await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${i * segH})` })
+        /* 顶部对齐；最后一段改为贴底（滚到 scrollable），避免末段与上一段重叠 */
+        const y = i === n - 1 && n > 1 ? scrollable : i * segH
+        await cdp('Runtime.evaluate', { expression: `window.scrollTo(${pos.x}, ${y})` })
         await delay(120) // 等这一屏落帧再抓
         images.push(await shotCapture(cdp, { format: 'png' }))
       }

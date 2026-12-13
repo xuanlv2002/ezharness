@@ -42,7 +42,24 @@ classify 在 lines（起始绝对行号为 start）里挑问题行并统计 warn
 problems 最多 20 条：够定位病因，又不至于把上下文又灌满。
 */
 func classify(lines []string, start int) (problems []problemHit, warns int) {
+	return classifySkipping(lines, start, nil)
+}
+
+/*
+classifySkipping 在 lines 里挑问题行，跳过 echoLines（本次 send 的命令回显）。
+
+send 的输出天然包含命令自己那几行回显：多行命令、heredoc、注释里带 error 字样
+都会被当成问题行（实测 `python3 - <<'PY'` 后跟注释就误报）。命令是调用方自己
+写的，不是程序的输出，不该进 problems。
+*/
+func classifySkipping(lines []string, start int, echoLines []string) (problems []problemHit, warns int) {
+	idx := 0
 	for i, l := range lines {
+		/* 命令回显在输出最前面，逐行对上就跳过 */
+		if idx < len(echoLines) && strings.TrimSpace(l) == strings.TrimSpace(echoLines[idx]) {
+			idx++
+			continue
+		}
 		t := strings.ToLower(l)
 		if strings.TrimSpace(t) == "" {
 			continue

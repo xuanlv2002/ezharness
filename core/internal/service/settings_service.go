@@ -281,6 +281,7 @@ func (s *SettingsService) SecurityRules() SecurityView {
 返回被跳过的未知键（前端拿去提示用户），而不是报错也不静默丢：
   - 报错的话，一个失效键会卡住整单保存（升级后旧页面还开着就中招）
   - 静默丢的话，用户以为改了却没有任何反馈
+
 非法档位仍报错——那是真错误，不是版本不一致。
 */
 func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) (skipped []string, err error) {

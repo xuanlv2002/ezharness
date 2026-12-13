@@ -170,6 +170,7 @@ type TermSession struct {
 	exited       bool
 	sending      bool // 有一条 send 在采集期内（同终端同时只允许一条，避免输出交织）
 	workDir      string
+	lastDir      string // 最近一次 cd 过去的目录（shell 重启后回到这里）
 	takenOver    bool
 	needListSync bool // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
 	/* owner 是占用者的**会话 ID**（唯一，互斥与释放的键）；ownerName 是它的

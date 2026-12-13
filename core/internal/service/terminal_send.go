@@ -83,6 +83,10 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 	sess.mu.Lock()
 	startLine := sess.log.lastNo() + 1
 	sess.lastOut = writeAt
+	/* 记住 cd 过的目录：shell 意外退出后重启要回到这里（环境变量没法自动恢复） */
+	if d := cdTarget(cmd); d != "" {
+		sess.lastDir = d
+	}
 	sess.mu.Unlock()
 
 	// 写入：原样，只补回车
@@ -121,7 +125,10 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 	if shapeNote != "" {
 		note = joinNote(note, shapeNote)
 	}
-	probs, warns := classify(lines, startLine)
+	/* 命令回显不是程序输出：从 problems 判定里排除（否则多行命令/heredoc/注释里的
+	   error 字样会被误报） */
+	echoLines := echoOf(decodeEscapes(cmd))
+	probs, warns := classifySkipping(lines, startLine, echoLines)
 	if warns > 0 {
 		note = joinNote(note, fmt.Sprintf("另 %d 行 warning", warns))
 	}
@@ -136,8 +143,35 @@ func (sess *TermSession) restart(svc *TerminalService) error {
 		return nil
 	}
 	sess.log.write([]byte("\n── shell 已重启 ──\n"))
+	/* 重启后 cwd/env 回到初始值：把这个图出来，模型才不会在错误的目录里干活 */
+	from := sess.lastDir
 	sess.mu.Unlock()
-	return sess.spawn(svc, 120, 30)
+	if err := sess.spawn(svc, 120, 30); err != nil {
+		return err
+	}
+	if from != "" {
+		/* 等提示符就绪再补 cd：紧跟着写会留在提示符上一行 */
+		deadline := time.Now().Add(1500 * time.Millisecond)
+		for time.Now().Before(deadline) {
+			sess.mu.Lock()
+			got, last := sess.gotOutput, sess.lastOut
+			sess.mu.Unlock()
+			if got && time.Since(last) > 50*time.Millisecond {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		sess.mu.Lock()
+		p := sess.pty
+		sess.mu.Unlock()
+		if p != nil {
+			_, _ = p.Write([]byte("cd " + shQuote(from) + "\r"))
+		}
+		sess.mu.Lock()
+		sess.log.write([]byte("（已回到 " + from + "；环境变量需重新 export）\n"))
+		sess.mu.Unlock()
+	}
+	return nil
 }
 
 /*
@@ -227,4 +261,55 @@ func shapeSendOutput(lines []string) (string, string) {
 	out = append(out, lines[len(lines)-sendKeepTail:]...)
 	return strings.Join(out, "\n"),
 		fmt.Sprintf("共 %d 行，只回了头 %d + 尾 %d", len(lines), sendKeepHead, sendKeepTail)
+}
+
+/*
+cdTarget 从命令里取出 cd 的目标目录（没有 cd 就返回空）。
+
+只认「单行、段首是 cd」这种最常见形态：`cd /tmp`、`cd ~`、`cd ..`、
+`export A=1 && cd /x` 里的最后一段。~ 与相对路径原样返回——重启后补的那条
+cd 由 shell 自己解析，和用户手敲一致。
+
+存在的意义：shell 被 source 掉的 exit 弄死、重启后 cwd 回到初始目录，模型
+若没察觉就会在错的目录里继续干活（实测踩过：从 /tmp 被打回 workspace）。
+*/
+func cdTarget(cmd string) string {
+	for _, seg := range strings.FieldsFunc(cmd, func(r rune) bool {
+		return r == '\n' || r == ';' || r == '&' || r == '|'
+	}) {
+		seg = strings.TrimSpace(seg)
+		if !strings.HasPrefix(seg, "cd ") && !strings.HasPrefix(seg, "cd\t") {
+			continue
+		}
+		arg := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(seg, "cd"), "\t"))
+		arg = strings.Trim(arg, `"'`)
+		if arg != "" && !strings.ContainsAny(arg, " \t") {
+			return arg
+		}
+	}
+	return ""
+}
+
+/* shQuote 用单引号包住路径（可能含空格）。 */
+func shQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+/*
+echoOf 返回这条命令在屏幕上会回显成哪几行（去掉首尾空白）。
+
+zsh 的续行提示符会把多行命令显示成 `cmdand subsh`、`heredoc>` 这类前缀，
+所以只拿**每行去掉前缀后的主体**做匹配基准；匹配不上就不排除（宁可多报一条
+问题行，也不要漏掉真错误）。
+*/
+func echoOf(cmd string) []string {
+	raw := strings.Split(strings.TrimRight(cmd, "\n"), "\n")
+	out := make([]string, 0, len(raw))
+	for _, l := range raw {
+		l = strings.TrimSpace(l)
+		if l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
 }
