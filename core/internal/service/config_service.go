@@ -29,12 +29,7 @@ func BootstrapHub(h *domain.Hub) {
 	} else {
 		h.Settings = LoadSettings(ctx, h.Fsys)
 	}
-	if _, err := h.Fsys.Read(ctx, "toolRules.json"); err != nil {
-		h.ToolRules = domain.DefaultToolRules()
-		_ = SaveToolRules(ctx, h.Fsys, h.ToolRules)
-	} else {
-		h.ToolRules = LoadToolRules(ctx, h.Fsys)
-	}
+	h.ToolRules = LoadToolRules(ctx, h.Fsys)
 	h.Stats = domain.NewStats(h.Fsys)
 	h.Topics = hooks.NewTopics(h.Fsys)
 	h.SetActive(h.BootstrapActive())
@@ -169,22 +164,32 @@ func SaveSettings(ctx context.Context, fsys osfs.OS, s domain.Settings) error {
 	return fsys.Write(ctx, "settings.json", data)
 }
 
-/* LoadToolRules 读 toolRules.json；缺失或空档回落内置默认。 */
+/*
+LoadToolRules 返回运行时用的完整审批策略：代码里的默认 ← toolRules.json 里的值。
+
+toolRules.json 是**纯值表**：{"工具名[:动作]": {"level": "...", "list": [...]}}，
+只含用户改过的项。配置项的全集与默认值在代码里（domain.DefaultToolRuleDefs），
+所以新增工具/动作所有人升级后自动出现，删掉的其旧值在合并时被忽略——
+见 domain.MergeToolRules。
+*/
 func LoadToolRules(ctx context.Context, fsys osfs.OS) []domain.ToolRule {
-	data, err := fsys.Read(ctx, "toolRules.json")
-	if err != nil {
-		return domain.DefaultToolRules()
+	var values map[string]domain.ToolRuleValue
+	if data, err := fsys.Read(ctx, "toolRules.json"); err == nil {
+		values = domain.LoadToolRuleValues(data)
 	}
-	var rules []domain.ToolRule
-	if json.Unmarshal(data, &rules) != nil || len(rules) == 0 {
-		return domain.DefaultToolRules()
-	}
-	return rules
+	return domain.MergeToolRules(values)
 }
 
-/* SaveToolRules 落盘审批策略。 */
+/*
+SaveToolRuleValues 落盘**值表**：只写与默认不同的项。传入完整策略表，这里算差异。
+全默认时写空对象（文件存在、含义是"没有改过任何项"）。
+*/
 func SaveToolRules(ctx context.Context, fsys osfs.OS, rules []domain.ToolRule) error {
-	data, err := json.MarshalIndent(rules, "", "  ")
+	values := domain.DiffToolRules(rules)
+	if values == nil {
+		values = map[string]domain.ToolRuleValue{}
+	}
+	data, err := json.MarshalIndent(values, "", "  ")
 	if err != nil {
 		return err
 	}

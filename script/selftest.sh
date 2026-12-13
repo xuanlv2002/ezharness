@@ -124,6 +124,18 @@ done
 curl -fsS "http://127.0.0.1:$CORE_PORT/api/app/health" >/dev/null || { echo "[selftest] core 未就绪" >&2; exit 1; }
 echo "[selftest] core 就绪"
 
+# 安全配置用例要从"老用户的旧文件"起测：旧格式（完整表数组）、缺后来新增的项、
+# 含一个已删工具的键。文件在 core 启动时读取，所以必须在起 core 之前放好——
+# 这里在 selftest 的数据目录里放一份；用例跑完后会把它收敛成纯值表。
+cat > "$DEV_DIR/data/toolRules.json" <<'LEGACY'
+[
+  {"key":"read_file","level":"auto","list":[]},
+  {"key":"write_file","level":"ask","list":[]},
+  {"key":"terminal","level":"ask","list":[]},
+  {"key":"old_removed_tool","level":"auto","list":[]}
+]
+LEGACY
+
 # 把假模型配成主模型（OpenAI 兼容端点），用例才能端到端跑 agent 轮
 python3 - "$DEV_DIR/data" "$FAKE_PORT" <<'PY'
 import json, sys, pathlib

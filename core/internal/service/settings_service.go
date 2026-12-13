@@ -256,57 +256,50 @@ func (s *SettingsService) UpdateMedia(ctx context.Context, m domain.MediaConfig)
 }
 
 /*
-	SecurityRules 返回当前审批策略：用户档为准，DefaultToolRules 补缺。
+	SecurityView 是安全页的数据：配置项与配置值**分开给**。
 
-DefaultToolRules 同时是「合法键全集」——落盘档里的键对不上它的，一律不展示：
-工具/动作已经删了，它的策略也就没有了（安全页只呈现真实存在的工具面）。
-旧键留在文件里不碍事，用户下次保存时自然写掉。
+Items 是配置项定义（有哪些工具/动作、默认档位、名单类型）——来自代码，随版本
+发布，前端据此渲染，不自己维护一份清单。Values 是用户设的值——只含改过的项。
+一项的生效值 = Values[key] ?? Item.default。
 */
-func (s *SettingsService) SecurityRules() []domain.ToolRule {
+type SecurityView struct {
+	Items  []domain.ToolRuleDef            `json:"items"`
+	Values map[string]domain.ToolRuleValue `json:"values"`
+}
+
+/* SecurityRules 给出安全页数据（配置项定义 + 用户值）。 */
+func (s *SettingsService) SecurityRules() SecurityView {
+	return SecurityView{
+		Items:  domain.DefaultToolRuleDefs(),
+		Values: domain.DiffToolRules(s.Hub.ToolRulesSnapshot()),
+	}
+}
+
+/*
+	UpdateSecurity 保存用户值：只落改过的项，运行时用"默认 ← 值"合并后的完整表。
+
+不认识的键（前端缓存了旧清单、或该工具已被删）报错而不静默丢弃——否则
+用户改了个不存在的项却显示保存成功。
+*/
+func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) error {
 	defaults := domain.DefaultToolRules()
 	known := make(map[string]bool, len(defaults))
 	for _, r := range defaults {
 		known[r.Key] = true
 	}
-	seen := map[string]bool{}
-	out := make([]domain.ToolRule, 0, len(defaults))
-	for _, r := range s.Hub.ToolRulesSnapshot() {
-		if r.Key == "" || !known[r.Key] {
-			continue // 无 key 的旧格式残档 / 已删掉的工具与动作，都由内置默认补位
+	for key, v := range values {
+		if !known[key] {
+			return fmt.Errorf("未知的工具策略项 %q", key)
 		}
-		out = append(out, r)
-		seen[r.Key] = true
-	}
-	for _, r := range defaults {
-		if !seen[r.Key] {
-			out = append(out, r)
+		if !domain.ValidLevel(key, v.Level) {
+			return fmt.Errorf("非法档位 %q（%s）", v.Level, key)
 		}
 	}
-	return out
-}
-
-/* UpdateSecurity 保存审批策略。needsApprove 运行时读设置快照，即时生效。
-保存按当前合法键全集过滤：工具/动作已经删了的旧键不落盘——留着只会在下次
-改动时被当成「还在用」而没人敢删。 */
-func (s *SettingsService) UpdateSecurity(ctx context.Context, rules []domain.ToolRule) error {
-	known := map[string]bool{}
-	for _, r := range domain.DefaultToolRules() {
-		known[r.Key] = true
-	}
-	kept := make([]domain.ToolRule, 0, len(rules))
-	for _, r := range rules {
-		if r.Key == "" || !known[r.Key] {
-			continue
-		}
-		if !domain.ValidLevel(r.Key, r.Level) {
-			return fmt.Errorf("非法档位 %q（%s）", r.Level, r.Key)
-		}
-		kept = append(kept, r)
-	}
-	if err := SaveToolRules(ctx, s.Hub.Fsys, kept); err != nil {
+	full := domain.MergeToolRules(values)
+	if err := SaveToolRules(ctx, s.Hub.Fsys, full); err != nil {
 		return err
 	}
-	s.Hub.ApplyToolRules(kept)
+	s.Hub.ApplyToolRules(full)
 	return nil
 }
 

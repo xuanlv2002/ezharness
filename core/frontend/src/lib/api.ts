@@ -537,10 +537,28 @@ export interface TraceSpan {
 }
 
 export type ApproveLevel = 'ask' | 'black' | 'white' | 'auto'
-export interface ToolRule {
+/* ToolRuleDef 是一条安全配置项的**定义**（来自代码，随版本发布）：这个工具/动作
+   可以怎么配、默认是什么。ToolRuleValue 是用户设的**值**。两者分开：项不落盘，
+   文件里只有值（没改过的项不在里面）。生效值 = values[key] ?? 定义里的默认。 */
+export interface ToolRuleDef {
   key: string
+  tool: string
+  action?: string
+  defaultLevel: ApproveLevel
+  defaultList?: string[]
+  listKind: '' | 'path' | 'command' | 'mcpTool'
+  desc: string
+  order: number
+}
+
+export interface ToolRuleValue {
   level: ApproveLevel
-  list: string[]
+  list?: string[]
+}
+
+export interface SecurityView {
+  items: ToolRuleDef[]
+  values: Record<string, ToolRuleValue>
 }
 
 /* 生成类模型产物（任务 done 时填充；磁盘是唯一真身） */
@@ -749,7 +767,7 @@ export const api = {
 
   saveSettings: (s: Settings) => post<{ ok: boolean }>('/api/settings', s),
 
-  getSecurity: () => fetch('/api/security').then(json<{ rules: ToolRule[] }>),
+  getSecurity: () => fetch('/api/security').then(json<SecurityView>),
 
   getApps: () => fetch('/api/apps').then(json<{ apps: AppEntry[] }>),
 
@@ -935,7 +953,7 @@ export const api = {
     return fetch(`/api/memory/tree${qs ? `?${qs}` : ''}`).then(json<SessionTreePage>)
   },
 
-  saveSecurity: (rules: ToolRule[]) => post<{ ok: boolean }>('/api/security', { rules }),
+  saveSecurity: (values: Record<string, ToolRuleValue>) => post<{ ok: boolean }>('/api/security', { values }),
 
   /* 长期记忆（条目式，与 memory 工具同层）：全量 / 条目整组保存 / 项目详情与增删 */
   getLongterm: () => fetch('/api/memory/longterm').then(json<LongtermMemory>),

@@ -20,70 +20,20 @@
     mcpTool: { label: 'server 或 server.tool', ph: 'github.create_issue' },
   }
 
-  /* 档位可用集：路径只有白名单（无黑名单），命令/mcp 四档齐全，其余两档 */
-  function levelsOf(key: string): Level[] {
-    const base = baseOf(key)
-    if (base === 'write_file' || base === 'edit_file') return ['ask', 'white', 'auto']
-    if (base === 'terminal' || base === 'mcp.*' || key === 'term_action:send') return ['ask', 'black', 'white', 'auto']
+  /* 档位可用集与名单类型都来自接口给的配置项定义（listKind），不在前端按 key
+     硬编码——否则新增工具/动作时这里漏一个，它在安全页上就配不了对应档位。 */
+  function levelsOf(kind: ListKind | undefined): Level[] {
+    if (kind === 'path') return ['ask', 'white', 'auto']
+    if (kind === 'command' || kind === 'mcpTool') return ['ask', 'black', 'white', 'auto']
     return ['ask', 'auto']
-  }
-  function kindOf(key: string): ListKind | undefined {
-    const base = baseOf(key)
-    if (base === 'write_file' || base === 'edit_file') return 'path'
-    if (base === 'terminal' || key === 'term_action:send') return 'command'
-    if (base === 'mcp.*') return 'mcpTool'
-    return undefined
   }
   const baseOf = (key: string) => key.split(':')[0]
 
-  /* 说明文案（按完整 key） */
-  const descs: Record<string, string> = {
-    read_file: '读取任意文件',
-    grep: '递归搜索文件内容（只读）',
-    write_file: '写入 / 创建文件',
-    edit_file: '精确替换文件内容',
-    terminal: '执行命令（独立进程一次性，阻塞到结束/超时）',
-    term_tab: '共享终端标签管理（new 新建 / close 关闭；list 只读恒免审）',
-    'term_action:send': '向共享终端发送命令（立即返回，不等输出）',
-    'term_action:read': '读取共享终端新输出（只读）',
-    browser_tab: '共享浏览器标签管理（open 新建 / select 切前台 / close 关闭；list 只读恒免审）',
-    'browser_action:navigate': '打开网址',
-    'browser_action:read': '读正文 / DOM / 元素 / 链接 / 子帧（只读）',
-    'browser_action:eval': '页面内执行 JS（点击 / 填值 / 滚动 / 断言都走这里，可改 DOM）',
-    'browser_action:console': '读 / 清控制台（只读，clear 除外）',
-    'browser_action:network': '读网络请求（只读）',
-    'browser_action:screenshot': '页面截图（只读）',
-    'browser_action:upload': '给文件输入框传本机文件',
-    task: 'fork 分身执行子任务（分身继承主 agent 策略）',
-    'plan:new': '提交任务方案（需用户批准后落盘）',
-    'plan:update': '同步任务进度',
-    'plan:clear': '清除当前计划',
-    save_app: '保存快应用清单与前端',
-    load_app: '读取快应用调用文档（只读）',
-    create_openapi_token: '生成 agent 自用的 OpenAPI 令牌（脚本/快应用调 /api/open/* 用）',
-    memory: '提交长期记忆 / 项目记忆变更（提案在记忆页审阅）',
-    model_call: '一次性调用指定模型（识别 / 翻译 / 改写）',
-    'media:image': '文生图（贵价：默认每次审批 + 每日配额；异步任务）',
-    'media:audio': '文本转语音（贵价：默认每次审批 + 每日配额；异步任务）',
-    'media:video': '文生视频（最贵：默认每次审批 + 每日配额最低；异步任务）',
-    'media:status': '查询多媒体生成任务状态（只读）',
-    'callback:list': '查看定时回调清单（只读）',
-    'callback:create': '创建定时回调',
-    'callback:update': '修改定时回调配置',
-    'callback:delete': '删除定时回调与全部触发记录',
-    'callback:enable': '启用定时回调并重算下次运行',
-    'callback:disable': '停用定时回调',
-    'callback:run': '立即执行一次（不改变计划，可能有副作用）',
-    sleep: '定时阻塞等待（等后端就绪/轮询间隔；用户停止即中断）',
-    ask_user: '向用户提问收集信息（交互工具）',
-    trim_context: '模型整理压缩上下文（内部整理）',
-    load_skill: '加载技能指令集（内部读取）',
-    'mcp.*': 'MCP 工具调用（名单填 server 或 server.tool；发现类恒免审）',
-  }
-
+  /* 一行 = 一条配置项定义 + 它当前的值（用户改过用用户的，没改过用默认） */
   interface RuleRow {
     key: string
     desc: string
+    listKind: ListKind | undefined
     level: Level
     list: string[]
   }
@@ -108,22 +58,6 @@
     return 'system'
   }
 
-  /* 稳定排序：先按工具、再按 action，避免后端返回顺序抖动导致行乱跳 */
-  const BASE_ORDER = ['read_file', 'grep', 'write_file', 'edit_file', 'terminal', 'term_tab', 'term_action', 'browser_tab', 'browser_action', 'media', 'task', 'plan', 'save_app', 'load_app', 'create_openapi_token', 'memory', 'model_call', 'callback', 'sleep', 'ask_user', 'trim_context', 'load_skill', 'mcp.*']
-  const ACTION_ORDER: Record<string, string[]> = {
-    term_action: ['send', 'read'],
-    browser_action: ['navigate', 'read', 'eval', 'console', 'network', 'screenshot', 'upload'],
-    media: ['image', 'audio', 'video', 'status'],
-    plan: ['new', 'update', 'clear'],
-    callback: ['list', 'create', 'update', 'delete', 'enable', 'disable', 'run'],
-  }
-  function orderOf(key: string): number {
-    const base = baseOf(key)
-    const bi = BASE_ORDER.indexOf(base) * 100
-    const ai = key.includes(':') ? (ACTION_ORDER[base]?.indexOf(key.slice(key.indexOf(':') + 1)) ?? 0) + 1 : 0
-    return bi + ai
-  }
-
   let rules = $state<RuleRow[]>([])
   let loaded = $state(false)
   let saving = $state(false)
@@ -133,10 +67,21 @@
 
   onMount(async () => {
     try {
-      const { rules: rs } = await api.getSecurity()
-      rules = rs
-        .map((r) => ({ key: r.key, level: r.level, list: r.list ?? [], desc: descs[r.key] ?? '' }))
-        .sort((a, b) => orderOf(a.key) - orderOf(b.key))
+      /* 配置项来自代码（接口给全集 + 默认值 + 顺序），值来自文件（只有改过的项）。
+         老用户的文件里没有某个新项 → 它照样在这里出现，值是代码默认。 */
+      const { items, values } = await api.getSecurity()
+      rules = [...items]
+        .sort((a, b) => a.order - b.order)
+        .map((it) => {
+          const v = values[it.key]
+          return {
+            key: it.key,
+            desc: it.desc,
+            listKind: it.listKind || undefined,
+            level: v?.level ?? it.defaultLevel,
+            list: v?.list ?? it.defaultList ?? [],
+          }
+        })
     } catch {
       store.showToast('策略加载失败（后端不可达）', 'err')
     }
@@ -227,7 +172,10 @@
     if (!rules.length) return
     saving = true
     try {
-      await api.saveSecurity(rules.map(({ key, level, list }) => ({ key, level, list })))
+      /* 只提交值：{"工具名[:动作]": {level, list}}。后端算出与默认的差异落盘 */
+      const values: Record<string, { level: Level; list?: string[] }> = {}
+      for (const { key, level, list } of rules) values[key] = list.length ? { level, list } : { level }
+      await api.saveSecurity(values)
       store.showToast('已保存，即时生效')
     } catch (e) {
       store.showToast(`保存失败：${(e as Error).message}`, 'err')
@@ -249,7 +197,7 @@
   }
   /* 工具级一键：把该工具所有 action 设成同一档（只改允许该档的项） */
   function setAll(rows: RuleRow[], lv: Level) {
-    for (const r of rows) if (levelsOf(r.key).includes(lv)) r.level = lv
+    for (const r of rows) if (levelsOf(r.listKind).includes(lv)) r.level = lv
     void save()
   }
   /* 全部 action 同档时返回该档，否则空（工具行两个按钮都不点亮） */
@@ -295,7 +243,7 @@
 
 <!-- 名单编辑框（终端命令 / 文件路径 / mcp 共用） -->
 {#snippet listEditor(r: RuleRow)}
-  {@const kind = kindOf(r.key) ?? 'command'}
+  {@const kind = r.listKind ?? 'command'}
   <div
     class="list-edit"
     title={`${r.level === 'black' ? '黑名单' : '白名单'}（${listMeta[kind].label}）——${r.level === 'black' ? '命中才审批' : '命中即放行'}`}
@@ -340,12 +288,12 @@
         {/if}
       </div>
       <div class="seg" role="radiogroup" aria-label={r.key}>
-        {#each levelsOf(r.key) as lv (lv)}
+        {#each levelsOf(r.listKind) as lv (lv)}
           <button class="seg-btn" class:active={r.level === lv} onclick={() => setRule(r, lv)} title={FULL[lv]}>{LABELS[lv]}</button>
         {/each}
       </div>
     </div>
-    {#if kindOf(r.key) && hasList(r.level)}
+    {#if r.listKind && hasList(r.level)}
       {@render listEditor(r)}
     {/if}
   </div>
