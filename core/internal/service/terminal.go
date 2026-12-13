@@ -466,6 +466,11 @@ func (sess *TermSession) info() *TermInfo {
 		TakenOver: sess.takenOver, Owner: sess.ownerName}
 }
 
+/* errTakenOver 是 AI 侧统一的「用户接管了」错误：任何 term_* 调用都立刻返回它。 */
+func errTakenOver(id string) error {
+	return fmt.Errorf("用户已接管终端 %s——暂停对它的操作，告知用户并等待（用户点「释放」后可继续）", id)
+}
+
 /*
 	claim 是 AI 写操作（send/run）的准入：用户已接管则拒绝；被别的会话占用也拒绝。
 
@@ -688,14 +693,27 @@ func (s *TerminalService) ListTermsJSON() string {
 /*
 	NewTerm 新建终端(name 简短标识,desc 用途描述)并立即返回终端状态。
 
-返回 termResult JSON。
+建即锁：AI 要在这个终端里干活，从创建那一刻就归它持有（轮结束释放），
+否则用户看到终端后随手敲字，AI 下一条命令就会和人的输入挖在一起。
 */
-func (s *TerminalService) NewTerm(name, desc string) (string, error) {
+func (s *TerminalService) NewTerm(ctx context.Context, name, desc string) (string, error) {
 	info, err := s.Create(name, desc, "AI", 0, 0)
 	if err != nil {
 		return "", err
 	}
-	return termResultJSON(*info, "", "已创建(用户可在看板查看接管),后续用 term_action action=send 发送命令"), nil
+	sess, ok := s.get(info.ID)
+	if !ok {
+		return "", fmt.Errorf("终端 %q 创建后即失效", info.ID)
+	}
+	sess.mu.Lock()
+	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
+		sess.mu.Unlock()
+		return "", err
+	}
+	locked := *sess.info()
+	sess.mu.Unlock()
+	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	return termResultJSON(locked, "", "已创建并锁定(轮结束或用户接管后释放),后续用 term_action action=send 发送命令"), nil
 }
 
 /*
@@ -826,19 +844,17 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 
 	s.writeAI(sess, termPayload(cmd))
-	exited, timedOut := waitQuiet(ctx, sess, termSendQuiet, termSendWait)
+	exited, timedOut, err := waitQuiet(ctx, sess, termSendQuiet, termSendWait)
+	if err != nil {
+		return "", err
+	}
 
 	sess.mu.Lock()
 	text := changedSince(before, sess.screen.visible())
 	idle := sess.screen.looksIdle()
-	taken := sess.takenOver
 	info := *sess.info()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
-	/* 等待期间被用户接管：这条命令的输出已混入人的操作，不能当它的结果 */
-	if taken {
-		return "", fmt.Errorf("用户已接管终端 %s——本次命令的结果不可信，暂停对它的操作并告知用户", id)
-	}
 	/* send 的输出同样过整理层：先剥命令回显（回显里可能含 error/warning
 	   字样，不剥会被当问题行误报），再去回显/提示符、折叠重复 */
 	cooked, problems := cookSent(strings.Split(text, "\n"), cmd)
@@ -861,24 +877,32 @@ func changedSince(before, after []string) string {
 	return strings.Join(lines, "\n")
 }
 
-/* waitQuiet 等输出静默 / shell 退出 / 到上限。 */
-func waitQuiet(ctx context.Context, sess *TermSession, quiet, wait time.Duration) (exited, timedOut bool) {
+/*
+waitQuiet 等输出静默 / shell 退出 / 到上限；中途被用户接管则返回 errTakenOver。
+
+	所有「等命令跑完」的路径都走它，长等待只有这一处。
+*/
+func waitQuiet(ctx context.Context, sess *TermSession, quiet, wait time.Duration) (exited, timedOut bool, err error) {
 	deadline := time.Now().Add(wait)
 	for {
 		sess.mu.Lock()
 		ch := sess.condCh
 		quieted := time.Since(sess.lastOut) >= quiet
 		exited = sess.exited
+		taken := sess.takenOver
 		sess.mu.Unlock()
+		if taken {
+			return exited, false, errTakenOver(sess.ID)
+		}
 		if exited || quieted {
-			return exited, false
+			return exited, false, nil
 		}
 		if time.Now().After(deadline) {
-			return exited, true
+			return exited, true, nil
 		}
 		select {
 		case <-ctx.Done():
-			return exited, false
+			return exited, false, nil
 		case <-ch:
 		case <-time.After(termPollStep):
 		}
@@ -1065,35 +1089,34 @@ func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, w
 		sess.mu.Unlock()
 		return "", fmt.Errorf("终端 %s 上没有任务 %q（run 的返回里有 job id）", id, jobID)
 	}
-	if wait > 0 && !j.done {
-		ch := sess.condCh
-		sess.mu.Unlock()
-		deadline := time.Now().Add(wait)
-		/* ctx 取消（用户点停止）要立刻放弃等待：任务照旧在终端里跑，
-		   结果下次 result 再来取 */
-		canceled := false
-	wait:
-		for {
-			sess.mu.Lock()
-			done := j.done
-			ch = sess.condCh
-			sess.mu.Unlock()
-			if done || time.Now().After(deadline) {
-				break
-			}
-			select {
-			case <-ctx.Done():
-				canceled = true
-				break wait
-			case <-ch:
-			case <-time.After(termPollStep):
-			}
+	taken := sess.takenOver
+	done := j.done
+	sess.mu.Unlock()
+	if taken {
+		return "", errTakenOver(id)
+	}
+
+	/* 等它变 done：上限 wait，上下文取消或用户接管立刻返回（任务照旧在终端里
+	   跑，结果下次 result 再来取） */
+	deadline := time.Now().Add(wait)
+	for !done && wait > 0 {
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			break
 		}
-		if canceled {
-			wait = 0
-		}
-	} else {
+		sess.mu.Lock()
+		done, taken, ch := j.done, sess.takenOver, sess.condCh
 		sess.mu.Unlock()
+		if taken {
+			return "", errTakenOver(id)
+		}
+		if done {
+			break
+		}
+		select {
+		case <-ch:
+		case <-ctx.Done():
+		case <-time.After(termPollStep):
+		}
 	}
 	sess.mu.Lock()
 	rawLines, lost := replayLines(sess.ring, j.mark, sess.screen.cols, sess.screen.rows)
@@ -1129,7 +1152,7 @@ ReadTerm 读终端的一段（默认末尾 100 行）。
 
 输出已经过整理层：剥掉命令回显与提示符、折叠连续重复行，并附带本页的问题行。
 */
-func (s *TerminalService) ReadTerm(id string, lines, offset, from int) (string, error) {
+func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset, from int) (string, error) {
 	sess, err := s.Get(id)
 	if err != nil {
 		return "", err
@@ -1144,6 +1167,10 @@ func (s *TerminalService) ReadTerm(id string, lines, offset, from int) (string, 
 		offset = 0
 	}
 	sess.mu.Lock()
+	if sess.takenOver {
+		sess.mu.Unlock()
+		return "", errTakenOver(id)
+	}
 	raw := sess.screen.allLines()
 	info := *sess.info()
 	sess.mu.Unlock()

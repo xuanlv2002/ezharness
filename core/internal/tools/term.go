@@ -32,11 +32,11 @@ ctx 透传本轮上下文。返回统一为 termResult JSON:id/name/desc/exited/
 */
 type TermIO interface {
 	/* NewTerm 新建终端(name 简短标识,desc 用途描述),返回终端状态 JSON */
-	NewTerm(name, desc string) (string, error)
+	NewTerm(ctx context.Context, name, desc string) (string, error)
 	/* SendTerm 发送命令/原始键入(id 必填),等输出静默后把这次命令的输出一并返回 */
 	SendTerm(ctx context.Context, id, command string) (string, error)
 	/* ReadTerm 读终端一段（默认末尾 100 行；from=绝对行号 1 基，offset=从末尾往回数行，二选一） */
-	ReadTerm(id string, lines, offset, from int) (string, error)
+	ReadTerm(ctx context.Context, id string, lines, offset, from int) (string, error)
 	/* RunTerm 发出命令并立即返回任务 id(不等跑完;长任务用这个) */
 	RunTerm(ctx context.Context, id, command string) (string, error)
 	/* TermJobResult 取 run 任务的状态:跑完给一页输出+退出码,没跑完给进度尾部;wait>0 时最多等这么久;lines/offset 同 read 分页 */
@@ -84,10 +84,10 @@ func SharedTerm(t TermIO) []types.Tool {
 			"共享终端的标签管理(全局共享,用户在看板里实时看到并可直接接管)。"+
 				"new=新建终端(name 简短标识,desc 用途描述)并返回 id;list=列出全部终端(含用户手开的);close=关闭终端(tabId,结束 shell 进程树)。"+
 				"返回 id/name/desc/origin/exited(list 为数组;close 为 {id,closed})。",
-			func(_ context.Context, in *tabArgs) (string, error) {
+			func(ctx context.Context, in *tabArgs) (string, error) {
 				switch in.Action {
 				case "new":
-					return t.NewTerm(in.Name, in.Desc)
+					return t.NewTerm(ctx, in.Name, in.Desc)
 				case "list":
 					return t.ListTermsJSON(), nil
 				case "close":
@@ -106,7 +106,7 @@ func SharedTerm(t TermIO) []types.Tool {
 				case "send":
 					return t.SendTerm(ctx, in.TabID, in.Command)
 				case "read":
-					return t.ReadTerm(in.TabID, in.Lines, in.Offset, in.From)
+					return t.ReadTerm(ctx, in.TabID, in.Lines, in.Offset, in.From)
 				case "run":
 					return t.RunTerm(ctx, in.TabID, in.Command)
 				case "result":

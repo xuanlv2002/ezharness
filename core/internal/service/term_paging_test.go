@@ -125,7 +125,7 @@ func TestReadTermPaging(t *testing.T) {
 	}
 
 	var page termResult
-	out, err := s.ReadTerm(info.ID, 50, 0, 0)
+	out, err := s.ReadTerm(context.Background(), info.ID, 50, 0, 0)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -141,7 +141,7 @@ func TestReadTermPaging(t *testing.T) {
 	}
 
 	// 用 nextOffset 往前翻，拿到更早的一段
-	prevOut, err := s.ReadTerm(info.ID, 50, page.NextOffset, 0)
+	prevOut, err := s.ReadTerm(context.Background(), info.ID, 50, page.NextOffset, 0)
 	if err != nil {
 		t.Fatalf("read prev: %v", err)
 	}

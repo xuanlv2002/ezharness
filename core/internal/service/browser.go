@@ -31,6 +31,10 @@ const (
 	bridgeOpTimeout    = 30 * time.Second // read/eval/screenshot 默认
 	bridgeQuickTimeout = 15 * time.Second // close/list
 	bridgeBriefTimeout = 2 * time.Second  // 轮首 TabsBrief 快照
+	/* bridgeSlack 导航类调用的回执余量：desktop 内部等待到上限才发回执，
+	   core 若用同一个上限判定就会同时超时——页面明明加载完了却报
+	   「浏览器操作超时」。等待必须比内部等待多留一段。 */
+	bridgeSlack = 5 * time.Second
 )
 
 /* bridgeRequest 是 core → desktop 的调用帧。 */
@@ -251,7 +255,7 @@ func (s *BrowserService) StartBrowser(ctx context.Context, name, desc, rawURL st
 	reply, err := s.call(ctx, "start", map[string]any{
 		"name": name, "desc": desc, "url": rawURL,
 		"timeoutMs": int(bridgeTimeout(timeoutMs, 20000, 600000).Milliseconds()),
-	}, bridgeTimeout(timeoutMs, 25000, 600000))
+	}, bridgeTimeout(timeoutMs, 20000, 600000)+bridgeSlack)
 	if err != nil {
 		return "", err
 	}
@@ -266,7 +270,7 @@ func (s *BrowserService) NavigateBrowser(ctx context.Context, tabID, rawURL stri
 	reply, err := s.call(ctx, "navigate", map[string]any{
 		"tabId": tabID, "url": rawURL,
 		"timeoutMs": int(bridgeTimeout(timeoutMs, 20000, 120000).Milliseconds()),
-	}, bridgeTimeout(timeoutMs, 25000, 120000))
+	}, bridgeTimeout(timeoutMs, 20000, 120000)+bridgeSlack)
 	if err != nil {
 		return "", err
 	}

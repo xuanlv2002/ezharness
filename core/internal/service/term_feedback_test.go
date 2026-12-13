@@ -128,7 +128,7 @@ func TestReadTermFromAbsoluteLine(t *testing.T) {
 	}
 
 	// 从第 10 行开始读 5 行
-	out, err := s.ReadTerm(info.ID, 5, 0, 10)
+	out, err := s.ReadTerm(context.Background(), info.ID, 5, 0, 10)
 	if err != nil {
 		t.Fatalf("read from: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestReadTermFromAbsoluteLine(t *testing.T) {
 	}
 
 	// 末尾页（offset=0）与 from 定位互不干扰
-	tail, _ := s.ReadTerm(info.ID, 5, 0, 0)
+	tail, _ := s.ReadTerm(context.Background(), info.ID, 5, 0, 0)
 	var t2 termResult
 	_ = json.Unmarshal([]byte(tail), &t2)
 	if t2.Range == r.Range {

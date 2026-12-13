@@ -45,7 +45,7 @@ func TestWaitQuiet(t *testing.T) {
 		sess.condCh = make(chan struct{})
 		sess.mu.Unlock()
 	}()
-	exited, timedOut := waitQuiet(context.Background(), sess, 40*time.Millisecond, 2*time.Second)
+	exited, timedOut, _ := waitQuiet(context.Background(), sess, 40*time.Millisecond, 2*time.Second)
 	if exited || timedOut {
 		t.Fatalf("应等到静默返回, got exited=%v timedOut=%v", exited, timedOut)
 	}
@@ -70,7 +70,7 @@ func TestWaitQuiet(t *testing.T) {
 			}
 		}
 	}()
-	if _, timedOut2 := waitQuiet(context.Background(), sess, 60*time.Millisecond, 200*time.Millisecond); !timedOut2 {
+	if _, timedOut2, _ := waitQuiet(context.Background(), sess, 60*time.Millisecond, 200*time.Millisecond); !timedOut2 {
 		t.Fatal("持续输出应到上限返回 timedOut")
 	}
 }
@@ -405,6 +405,62 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	}
 	if err := s.UserInput(info.ID, []byte("echo free\r")); err != nil {
 		t.Fatalf("轮结束后用户输入应可用: %v", err)
+	}
+}
+
+/*
+接管后 AI 的工具必须立刻返回，而不是等到超时：
+result 正在 waitMs 里等、send 正在等静默——用户一点接管，两个都要马上拿到「已接管」。
+建终端也直接锁上，不靠“等下一条命令才 claim”。
+*/
+func TestTermTakeOverReturnsImmediately(t *testing.T) {
+	if testing.Short() {
+		t.Skip("spawns a real shell")
+	}
+	s := NewTerminalService(t.TempDir())
+	defer s.Shutdown(time.Second)
+
+	/* new 即锁（身份由 warp 注入 ctx，这里直接带上） */
+	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
+	out, err := s.NewTerm(ctxA, "t-new", "")
+	if err != nil {
+		t.Fatalf("new: %v", err)
+	}
+	var nr termResult
+	_ = json.Unmarshal([]byte(out), &nr)
+	if list := s.List(); !list[0].AIbusy {
+		t.Fatalf("新建即应持有: %+v", list)
+	}
+
+	/* result 在 waitMs 里等：接管后 500ms 内必须返回 errTakenOver */
+	out, err = s.RunTerm(ctxA, nr.ID, "sleep 20")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	var r termResult
+	_ = json.Unmarshal([]byte(out), &r)
+
+	ret := make(chan error, 1)
+	go func() {
+		_, e := s.TermJobResult(ctxA, nr.ID, r.Job, 30*time.Second, 0, 0)
+		ret <- e
+	}()
+	time.Sleep(300 * time.Millisecond)
+	if err := s.TakeOverTerm(nr.ID); err != nil {
+		t.Fatalf("takeover: %v", err)
+	}
+	select {
+	case e := <-ret:
+		if e == nil || !strings.Contains(e.Error(), "用户已接管") {
+			t.Fatalf("result 应立即返回已接管，得到 %v", e)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("接管后 result 还在等（应立刻返回）")
+	}
+
+	/* read 也直接拒 */
+	if _, err := s.ReadTerm(context.Background(), nr.ID, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "用户已接管") {
+		t.Fatalf("接管后 read 应被拒: %v", err)
 	}
 }
 
