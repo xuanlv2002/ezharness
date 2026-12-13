@@ -41,10 +41,13 @@ ok(!Array.isArray(file) && typeof file === 'object', '文件是值表对象，�
 ok(file['term_action:run']?.level === 'auto', '文件里有改过的那一项')
 ok(Object.keys(file).length === 1, `文件只含改过的项（${Object.keys(file).length} 项）`)
 
-/* 3. 值表里的坏键（工具已删）：报错不静默吞 */
+/* 3. 值表里的坏键（工具已删）：保存成功但上报被跳过的键——不报错卡整单，
+      也不静默丢弃（用户得知道那几项没存上） */
 const bad = await p.eval(`fetch('/api/security', { method: 'POST', headers: { 'Content-Type': 'application/json' },
   body: JSON.stringify({ values: { 'gone_tool:x': { level: 'auto' } } }) }).then(async (r) => ({ status: r.status, body: await r.json() }))`)
-ok(bad.status === 400 && /未知/.test(bad.body?.error || ''), '未知的配置项报错，不静默丢弃')
+ok(bad.status === 200, `未知项不阻断保存（${bad.status}）`)
+ok(Array.isArray(bad.body?.skipped) && bad.body.skipped.includes('gone_tool:x'),
+  `跳过并上报失效项（skipped=${JSON.stringify(bad.body?.skipped)}）`)
 
 /* 4. 安全页按接口渲染 */
 await p.eval(`document.querySelector('[title="设置"]')?.click()`)

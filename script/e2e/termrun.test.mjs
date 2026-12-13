@@ -71,7 +71,9 @@ ok(!!runSpan, '调用链里有 run')
 ok(!!resSpan, '调用链里有 result')
 const runOut = runSpan?.attrs?.content || ''
 const resOut = resSpan?.attrs?.content || ''
-ok(/"state":"running"/.test(runOut) && /"job":"j\d+"/.test(runOut), `run 立即返回 running 与 job id`)
+/* job id 形如 j1-9f3a：序号 + 随机后缀。后缀是必要的——命令输出里恰好写出
+   "7777;j1;0"（cat 一份含哨兵的日志）会被当成本任务的完成哨兵提前判成功。 */
+ok(/"state":"running"/.test(runOut) && /"job":"j\d+-[0-9a-f]+"/.test(runOut), `run 立即返回 running 与 job id（序号+随机后缀）`)
 ok(/"state":"done"/.test(resOut) && /"exitCode":3/.test(resOut), `result 完成，退出码 3`)
 ok(/E2E_RUN_DONE/.test(resOut), '输出包含命令结果')
 ok(!/7777|__ez|printf/.test(resOut), '输出不含包装与哨兵')

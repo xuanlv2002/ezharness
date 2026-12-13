@@ -953,7 +953,8 @@ export const api = {
     return fetch(`/api/memory/tree${qs ? `?${qs}` : ''}`).then(json<SessionTreePage>)
   },
 
-  saveSecurity: (values: Record<string, ToolRuleValue>) => post<{ ok: boolean }>('/api/security', { values }),
+  saveSecurity: (values: Record<string, ToolRuleValue>) =>
+    post<{ ok: boolean; skipped?: string[] }>('/api/security', { values }),
 
   /* 长期记忆（条目式，与 memory 工具同层）：全量 / 条目整组保存 / 项目详情与增删 */
   getLongterm: () => fetch('/api/memory/longterm').then(json<LongtermMemory>),

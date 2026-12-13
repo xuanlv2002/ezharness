@@ -66,6 +66,11 @@
   const hasList = (lv: Level) => lv === 'black' || lv === 'white'
 
   onMount(async () => {
+    await reload()
+  })
+
+  /* reload 重新拉配置项与值——保存时遇到 skipped（旧项）后用它把失效项从界面移除 */
+  async function reload() {
     try {
       /* 配置项来自代码（接口给全集 + 默认值 + 顺序），值来自文件（只有改过的项）。
          老用户的文件里没有某个新项 → 它照样在这里出现，值是代码默认。 */
@@ -87,7 +92,7 @@
     }
     loaded = true
     void loadCreds()
-  })
+  }
 
   /* ---- 凭证管理：OpenAPI 令牌 / 登录会话 / 审计 ---- */
   let oaTokens = $state<OpenapiToken[]>([])
@@ -175,8 +180,18 @@
       /* 只提交值：{"工具名[:动作]": {level, list}}。后端算出与默认的差异落盘 */
       const values: Record<string, { level: Level; list?: string[] }> = {}
       for (const { key, level, list } of rules) values[key] = list.length ? { level, list } : { level }
-      await api.saveSecurity(values)
-      store.showToast('已保存，即时生效')
+      const res = await api.saveSecurity(values)
+      /* skipped 非空 = 提交里有已不存在的项（旧页面/旧缓存）。保存本身已成功，
+         但要告知用户那几项被跳过了，否则他以为改了、实际没存 */
+      if (res.skipped?.length) {
+        store.showToast(
+          `已保存；以下项已失效并被跳过（页面可能已过期）：${res.skipped.join('、')}`,
+          'err',
+        )
+        await reload() // 刷新清单，把失效项从界面移除
+      } else {
+        store.showToast('已保存，即时生效')
+      }
     } catch (e) {
       store.showToast(`保存失败：${(e as Error).message}`, 'err')
     } finally {

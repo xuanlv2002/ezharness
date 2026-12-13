@@ -84,11 +84,14 @@ func (c *SettingsController) UpdateSecurity(g *gin.Context) {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	if err := c.Settings.UpdateSecurity(g.Request.Context(), body.Values); err != nil {
+	skipped, err := c.Settings.UpdateSecurity(g.Request.Context(), body.Values)
+	if err != nil {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	g.JSON(http.StatusOK, gin.H{"ok": true})
+	/* skipped 非空说明前端提交了已不存在的项（旧页面/旧缓存）：保存照旧成功，
+	   把跳过的键交给前端提示——既不卡整单，也不静默丢 */
+	g.JSON(http.StatusOK, gin.H{"ok": true, "skipped": skipped})
 }
 
 /* GetMemoryConfig GET /api/memory/config（记忆页技能清单与会话目录）。 */

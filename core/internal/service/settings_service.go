@@ -278,10 +278,12 @@ func (s *SettingsService) SecurityRules() SecurityView {
 /*
 	UpdateSecurity 保存用户值：只落改过的项，运行时用"默认 ← 值"合并后的完整表。
 
-不认识的键（前端缓存了旧清单、或该工具已被删）直接忽略——报错的话用户只
-看到「保存失败」却不知道该删哪一项；非法档位仍报错（那是真错误）。
+返回被跳过的未知键（前端拿去提示用户），而不是报错也不静默丢：
+  - 报错的话，一个失效键会卡住整单保存（升级后旧页面还开着就中招）
+  - 静默丢的话，用户以为改了却没有任何反馈
+非法档位仍报错——那是真错误，不是版本不一致。
 */
-func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) error {
+func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) (skipped []string, err error) {
 	defaults := domain.DefaultToolRules()
 	known := make(map[string]bool, len(defaults))
 	for _, r := range defaults {
@@ -290,19 +292,21 @@ func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]
 	cleaned := make(map[string]domain.ToolRuleValue, len(values))
 	for key, v := range values {
 		if !known[key] {
-			continue // 已删工具的旧键：丢弃
+			skipped = append(skipped, key) // 已删工具的旧键：跳过并上报
+			continue
 		}
 		if !domain.ValidLevel(key, v.Level) {
-			return fmt.Errorf("非法档位 %q（%s）", v.Level, key)
+			return nil, fmt.Errorf("非法档位 %q（%s）", v.Level, key)
 		}
 		cleaned[key] = v
 	}
+	slices.Sort(skipped)
 	full := domain.MergeToolRules(cleaned)
 	if err := SaveToolRules(ctx, s.Hub.Fsys, full); err != nil {
-		return err
+		return nil, err
 	}
 	s.Hub.ApplyToolRules(full)
-	return nil
+	return skipped, nil
 }
 
 /* MemoryService 记忆用例。 */

@@ -8,16 +8,23 @@ import { connect, ok } from './cdp.mjs'
 const port = Number(process.env.EZ_SELFTEST_CDP || 9333)
 const b = await connect(port)
 const p = await b.page((t) => t.url.includes('127.0.0.1'))
+const readAPI = () => p.eval(`fetch('/api/settings').then((r) => r.json()).then((s) => s.trimPercent)`)
 
 await p.wait(`!!document.querySelector('nav.menu')`, { timeout: 15000 })
 await p.click('[title="设置"]')
 await p.wait(`!!document.querySelector('#set-context input[type=number]')`, { timeout: 8000 })
+/* 等设置接口回填完毕（origPercent 有值），否则下面算出的 target 可能与它相同，
+   按钮一直是 disabled、等不到可点态——全量跑时前一个用例刚写过设置，最容易中招 */
+await p.wait(
+  `fetch('/api/settings').then((r) => r.json()).then((s) => document.querySelector('#set-context input[type=number]').value === String(s.trimPercent))`,
+  { timeout: 10000 },
+)
 
-const readAPI = () => p.eval(`fetch('/api/settings').then((r) => r.json()).then((s) => s.trimPercent)`)
-
-/* 换一个与当前值不同的水位，保证保存按钮可点 */
+/* 换一个与当前值不同的水位，保证保存按钮可点。
+   取「不等于当前值」而不是写死两个值——前一个用例可能已经把它设成 30 或 45 */
 const before = await readAPI()
 const target = before === 30 ? 45 : 30
+if (before === target) throw new Error(`target 与当前值相同（${before}），无法验证保存触发`)
 await p.eval(`(() => {
   const input = document.querySelector('#set-context input[type=number]')
   input.value = '${target}'
