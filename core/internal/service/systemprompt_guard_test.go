@@ -66,6 +66,7 @@ func TestToolGuidesExist(t *testing.T) {
 		"browser":  tools.BrowserGuide(),
 		"plan":     tools.PlanGuide(),
 		"callback": tools.CallbackGuide(),
+		"media":    tools.MediaGuide(),
 	} {
 		if !strings.Contains(g, "<tool-guide>") || !strings.Contains(g, "</tool-guide>") {
 			t.Errorf("%s guide 缺 <tool-guide> 标签", name)
@@ -91,5 +92,12 @@ func TestGuidesAreNotDuplicated(t *testing.T) {
 	// 核样式只属于浏览器
 	if strings.Contains(term, "getComputedStyle") || strings.Contains(term, "截图") {
 		t.Error("term guide 混进了浏览器核样式/截图说明")
+	}
+	// 生成参数只属于 media 技能，guide 里不该有参数表
+	media := tools.MediaGuide()
+	for _, param := range []string{"batch_size", "negative_prompt", "image_size", "seed"} {
+		if strings.Contains(media, param) {
+			t.Errorf("media guide 出现了参数名 %q——那是 media 技能的事", param)
+		}
 	}
 }

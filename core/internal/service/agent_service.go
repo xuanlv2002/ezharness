@@ -405,6 +405,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			hooks.NewGuide("guide-browser", tools.BrowserGuide()),   // 核样式用 eval 取数值、截图给 selector、接管后停下
 			hooks.NewGuide("guide-plan", tools.PlanGuide()),         // 计划的启用条件与收尾时机
 			hooks.NewGuide("guide-callback", tools.CallbackGuide()), // 定时回调的启用时机
+			hooks.NewGuide("guide-media", tools.MediaGuide()),       // 何时该想到生成图片/语音/视频
 			traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
 			hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
 			contextfix.New(),

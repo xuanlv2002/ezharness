@@ -54,11 +54,11 @@ type mediaTool struct{ m MediaJobs }
 func (mediaTool) Name() string { return "media" }
 
 func (mediaTool) Description() string {
-	return "多媒体生成统一入口（图片/语音/视频；贵价：默认每次需用户审批，且有每日配额）。" +
-		"action=image/audio/video 提交异步任务；action=status 查询任务（省略 id 列最近任务）。" +
-		"提交后工具内部短等待约 15 秒，完成直接返回产物路径；未完成返回任务 id——之后隔 1-2 分钟用 action=status 查一次，不要密轮询。" +
-		"先用 system <media> 段确认当前可用的能力：未配置/已关闭的能力调用会返回「当前无…能力」，如实告知用户即可，不要重试或改用别的方式硬凑。" +
-		"各 action 的参数、成本与 OpenAPI 用法先 load_skill media 查看。"
+	return "多媒体生成（图片/语音/视频）。" +
+		"action=image/audio/video 提交异步任务；action=status 查任务（省略 id 列最近任务）。" +
+		"提交后短等待约 15 秒，完成直接返回产物路径与交付入口；未完成返回任务 id，隔 1-2 分钟再 status 查。" +
+		"**贵价**：默认每次需审批，且有每日配额。" +
+		"哪类任务、什么时候该想到用它——见 system 的 <tool-guide>；具体参数与成本、OpenAPI 用法——load_skill media。"
 }
 
 func (mediaTool) ArgsSchema() json.RawMessage {
@@ -295,4 +295,24 @@ func kindName(kind string) string {
 	default:
 		return "视频"
 	}
+}
+
+/*
+MediaGuide 是多媒体生成的启用场景（怎么调参数、成本细则在 media 技能里）。
+
+这一层的价值是让模型在合适的时机**想到**它能用：用户说「画个图」「配个音」
+时不必翻技能；说「做个封面」时知道该配图而不是写字；说「做个视频」时要先
+弄清时长与比例。错过时机比参数写错更常见。
+*/
+func MediaGuide() string {
+	return "<tool-guide>\n" +
+		"# 多媒体 media（图片/语音/视频）\n" +
+		"- 什么时候用：用户要图（插画、封面、示意图、头像、壁纸）、要配音（旁白、朗读、播客片段）、要短视频（演示、宣传、动画）时。\n" +
+		"- **别用文字代替本该生成的东西**：用户说「给我做个封面/海报/logo」时先想图像生成，而不是写一段 CSS 或 SVG；" +
+		"说「念一下这段」时用语音合成，不要让用户自己念。\n" +
+		"- 动手前把关键参数问清楚或替用户定好并说明：尺寸/比例、风格、时长（视频 5-15 秒按秒计费）、要不要水印。含糊的描述会生成含糊的结果。\n" +
+		"- **贵价**：每次生成都要用户审批并占当日配额，不要为了「看看效果」连续试；一次不成先问用户想改哪里，而不是自己再生成三版。\n" +
+		"- 能力未启用时（<media> 段标「未启用」）如实告知用户去哪里配，不要尝试调用、也不要改用别的工具硬凑。\n" +
+		"- 产物路径与交付入口由工具返回，原样照抄给用户；要确认效果自己 read_file 看图。\n" +
+		"</tool-guide>"
 }
