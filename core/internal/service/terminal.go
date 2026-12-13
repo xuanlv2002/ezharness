@@ -58,6 +58,8 @@ type termResult struct {
 	TotalLines int    `json:"totalLines,omitempty"` // 可读总行数（回滚 + 可视屏 / 任务输出）
 	Range      string `json:"range,omitempty"`      // 本页行区间，如 "1201-1300/2000"（1 基、含两端）
 	NextOffset int    `json:"nextOffset,omitempty"` // 继续往前翻时该传的 offset（已到顶部则不输出）
+	/* 把 error/fail/warn/panic 这类行拎出来，带页内行号——“错在哪”不必模型自己通读 */
+	Problems []string `json:"problems,omitempty"`
 }
 
 /* TermFrame 是 service → WS 订阅者的广播帧(controller 负责编码)。 */
@@ -401,6 +403,16 @@ func (j *termJob) state(output string) string {
 
 /* statePaged 同 state，额外带分页视图：共多少行、本页区间、往前翻该传的 offset。 */
 func (j *termJob) statePaged(output string, total, from, to int) string {
+	return j.stateWithProblems(output, total, from, to, nil)
+}
+
+/*
+stateWithProblems 是 result 的完整返回：分页视图 + 本页内拎出的问题行。
+
+problems 的 Line 已经是**页内行号**（从 1 开始），与 output 的排版一致，
+模型看到 “3: npm ERR! ...” 能直接在本页第三行找到。
+*/
+func (j *termJob) stateWithProblems(output string, total, from, to int, problems []problemHit) string {
 	res := termResult{Output: output, Job: j.id, State: "running"}
 	if j.info != nil {
 		res.ID, res.Name, res.Desc, res.Exited = j.info.ID, j.info.Name, j.info.Desc, j.info.Exited
@@ -412,6 +424,11 @@ func (j *termJob) statePaged(output string, total, from, to int) string {
 	} else {
 		res.Note = fmt.Sprintf("任务 %s 仍在运行（已 %ds）。不要空转等待：先做别的或告知用户，稍后用 action=result 查；进度可用 action=read 看", j.id, int(time.Since(j.started).Seconds()))
 	}
+	/* 输出已经过整理：去掉了命令回显与提示符，连续相同行已折叠——
+	   告知一句，避免模型发现行数与原始日志对不上时误判丢失 */
+	if j.done && total > 0 {
+		res.Note += "（输出已整理：已去除命令回显/提示符，连续重复行已折叠）"
+	}
 	if total > 0 && from > 0 && to >= from {
 		res.TotalLines = total
 		res.Range = fmt.Sprintf("%d-%d/%d", from, to, total)
@@ -419,6 +436,9 @@ func (j *termJob) statePaged(output string, total, from, to int) string {
 			res.NextOffset = total - from + 1
 			res.Note += fmt.Sprintf("；上面还有 %d 行，用 offset=%d 往前翻", from-1, res.NextOffset)
 		}
+	}
+	for _, p := range problems {
+		res.Problems = append(res.Problems, fmt.Sprintf("%d: %s", p.Line, truncRunes(p.Text, 200)))
 	}
 	b, err := json.Marshal(res)
 	if err != nil {
@@ -773,7 +793,9 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	info := *sess.info()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
-	return termResultJSON(info, text, sendNote(exited, timedOut, idle)), nil
+	/* send 的输出同样过整理层：短命令的报错也要能一眼看到，别让它埋在一堆提示符里 */
+	cooked, problems := cookOutput(strings.Split(text, "\n"))
+	return termResultPagedProblems(info, strings.Join(cooked, "\n"), sendNote(exited, timedOut, idle), 0, 0, 0, problems), nil
 }
 
 /* changedSince 取"从第一处不同到屏底"的那几行(首尾空白行去掉)。 */
@@ -843,6 +865,11 @@ termResultPaged 在 JSON 里带上分页视图：共多少行、本页区间、�
 offset。total<=0 时不输出分页字段（send 等不分页的场景）。
 */
 func termResultPaged(info TermInfo, text, note string, total, from, to int) string {
+	return termResultPagedProblems(info, text, note, total, from, to, nil)
+}
+
+/* termResultPagedProblems 分页视图 + 问题行摘要（行号为本页行号）。 */
+func termResultPagedProblems(info TermInfo, text, note string, total, from, to int, problems []problemHit) string {
 	text = strings.TrimRight(text, "\n")
 	if r := []rune(text); len(r) > termPageChars {
 		text = "…(本页输出过长,已保留尾部；用 offset 往前翻)\n" + string(r[len(r)-termPageChars:])
@@ -858,6 +885,9 @@ func termResultPaged(info TermInfo, text, note string, total, from, to int) stri
 		if from > 1 { // 上面还有，按这个 offset 继续往前翻（offset 从末尾往回数行）
 			res.NextOffset = total - from + 1
 		}
+	}
+	for _, p := range problems {
+		res.Problems = append(res.Problems, fmt.Sprintf("%d: %s", p.Line, truncRunes(p.Text, 200)))
 	}
 	b, err := json.Marshal(res)
 	if err != nil {
@@ -928,14 +958,16 @@ func (s *TerminalService) RunTerm(ctx context.Context, id, cmd string) (string, 
 }
 
 /*
-replayOutput 把环形缓冲里 mark 之后的原始字节重放进一块临时屏幕，还原成文本。
+replayLines 把环形缓冲里 mark 之后的原始字节重放进一块临时屏幕，还原成行。
 
 不用主屏模型：它是覆写语义（进度条原地改写、旧内容被覆盖），没法回答"哪些
 内容是这条命令写的"。从头重放这段字节则天然只有这条命令的输出；完成哨兵
-（OSC 7777）在重放时被屏模型吞掉，不会出现在文本里。缓冲不够长时头部已丢，
-文本开头补一行说明。
+（OSC 7777）在重放时被屏模型吞掉，不会出现在文本里。
+
+返回行与"头部丢了多少字节"（0 = 完整）。存留 Echo 与提示符的剥除交给
+outputCook——那是"给模型读"的语义，与屏幕还原分开。
 */
-func replayOutput(r *ringBuffer, mark int64, cols, rows int) string {
+func replayLines(r *ringBuffer, mark int64, cols, rows int) ([]string, int64) {
 	raw, from := r.since(mark)
 	sc := newTermScreen(cols, rows)
 	sc.write(raw)
@@ -944,26 +976,17 @@ func replayOutput(r *ringBuffer, mark int64, cols, rows int) string {
 		lines = append(lines, trimRow(row))
 	}
 	lines = append(lines, sc.visible()...)
-	/* 终端会回显输入的命令——连同我们的包装（子 shell、哨兵）。模型只该看到
-	   命令的输出：回显占据从 mark 起到第一个换行的部分，整段去掉。 */
-	for len(lines) > 0 {
-		t := strings.TrimSpace(lines[0])
-		if strings.HasPrefix(t, "( ") || strings.Contains(t, "__ez=$?") || t == "" {
-			lines = lines[1:]
-			continue
-		}
-		break
+	return lines, from - mark
+}
+
+/* replayOutput 是 replayLines + 整理层的组合（旧接口，保留给单测）。 */
+func replayOutput(r *ringBuffer, mark int64, cols, rows int) string {
+	lines, lost := replayLines(r, mark, cols, rows)
+	cooked, _ := cookOutput(lines)
+	if lost > 0 {
+		cooked = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", lost)}, cooked...)
 	}
-	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
-		lines = lines[1:]
-	}
-	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
-		lines = lines[:len(lines)-1]
-	}
-	if from > mark {
-		lines = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", from-mark)}, lines...)
-	}
-	return strings.Join(lines, "\n")
+	return strings.Join(cooked, "\n")
 }
 
 /*
@@ -1005,24 +1028,29 @@ func (s *TerminalService) TermJobResult(ctx context.Context, id, jobID string, w
 		sess.mu.Unlock()
 	}
 	sess.mu.Lock()
-	output := replayOutput(sess.ring, j.mark, sess.screen.cols, sess.screen.rows)
+	rawLines, lost := replayLines(sess.ring, j.mark, sess.screen.cols, sess.screen.rows)
+	cooked, problems := cookOutput(rawLines)
+	if lost > 0 {
+		cooked = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", lost)}, cooked...)
+	}
+	output := strings.Join(cooked, "\n")
 	page, total, from, to := pageOutput(output, lines, offset, j.done)
-	res := j.state(page)
-	/* 完成的任务带上分页视图：日志长了用 offset 往回翻，不是只能看尾巴 */
+	var res string
 	if j.done {
-		res = j.statePaged(page, total, from, to)
+		res = j.stateWithProblems(page, total, from, to, problemsInPage(problems, from, to))
+	} else {
+		res = j.state(page)
 	}
 	sess.mu.Unlock()
 	return res, nil
 }
 
 /*
-ReadTerm 读终端**末尾 N 行**(默认 100)——命令回显与输出都在里面,就是
-肉眼看终端看到的那一块。没有增量游标:读多少次都是同一份快照,不消费、
-不会读空,所以 send 与 read 并发或谁先谁后都不影响结果。
+ReadTerm 读终端末尾一段（默认 100 行）——现在给的是**整理后**的视图：
+已剥命令回显与提示符、连续重复行已折叠，并带本页的问题行摘要。
 
-offset 从末尾往回跳过多少行:往回翻页用（本次页首行号就是返回里的
-nextOffset），单页超过 termReadMax 行会被截为尾段。
+offset 从末尾往回跳过多少行（按整理后的行数算）；返回的 nextOffset
+就是继续往前翻该传的值。没有增量游标，读多少次都是同一份快照。
 */
 func (s *TerminalService) ReadTerm(id string, lines, offset int) (string, error) {
 	sess, err := s.Get(id)
@@ -1039,19 +1067,23 @@ func (s *TerminalService) ReadTerm(id string, lines, offset int) (string, error)
 		offset = 0
 	}
 	sess.mu.Lock()
-	total := sess.screen.lineCount()
-	text := sess.screen.text(lines, offset)
+	raw := sess.screen.allLines()
 	info := *sess.info()
 	sess.mu.Unlock()
+
+	cooked, problems := cookOutput(raw)
+	total := len(cooked)
 	end := total - offset
 	if end < 0 {
 		end = 0
 	}
-	from := end - lines + 1
-	if from < 1 {
-		from = 1
+	start := end - lines
+	if start < 0 {
+		start = 0
 	}
-	return termResultPaged(info, text, "", total, from, end), nil
+	page := strings.Join(cooked[start:end], "\n")
+	note := "输出已整理：已去除命令回显/提示符，连续重复行已折叠"
+	return termResultPagedProblems(info, page, note, total, start+1, end, problemsInPage(problems, start+1, end)), nil
 }
 
 /* CloseTerm 关闭终端(杀进程树防子进程残留);幂等,返回 closed JSON。 */

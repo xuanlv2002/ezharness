@@ -102,13 +102,15 @@ func SharedTerm(t TermIO) []types.Tool {
 				"用户在看板里实时看得到进度,你不用干等,可以先做别的;随后 action=result 取最终结果。"+
 				"action=result 查 run 任务(job 必填):跑完给**该命令的输出 + 退出码**,没跑完给已用时与进度尾部;"+
 				"waitMs 可让它顺手等一会(短任务给 5000 左右,一次调用直接拿到结果,不用轮询)。"+
-				"action=send 发送命令并等输出静默(最多 10 秒)把输出一并返回——只用于几秒内出结果的短命令、交互式输入(\\u0003=Ctrl+C 中断);"+
+				"**输出已经为你整理好,可直接读**:已去除命令回显与结尾提示符,连续相同的行折叠成「⋯ 上一行重复 N 次」(构建/安装刷屏几百行警告时不再淹没真正错误);"+
+				"**先看 problems 字段**:它把 error/fail/warn/panic/fatal/traceback 这类行拗出来、带本页行号,不必通读全量日志就知道错在哪;退出码非 0 而 problems 为空时再翻页看细节。"+
+				"action=send 发送命令并等输出静默(最多 10 秒)把输出一并返回——只用于几秒内出结果的短命令、交互式输入(\\u0003=Ctrl+C 中断);输出同样经过整理并附带 problems;"+
 				"到点没静默会带说明,这种情况说明你该用 run 而不是 send。"+
 				"占用规则:AI 发命令即占用该终端(本轮内保持,轮结束自动释放),同一终端同一时刻只被一个会话操作;用户可随时接管,接管后你的操作返回「用户已接管」——如实告知用户并等待。"+
-				"action=read 读终端末尾一段(lines 默认 100、单页上限 300)——命令回显和输出都在里面,就是肉眼看终端看到的那一块,适合看大段输出与实时进度;"+
+				"action=read 读终端末尾一段(lines 默认 100、单页上限 300)——给的是**整理后**的视图(已去命令回显与提示符、重复行已折叠)并附本页 problems,适合看大段输出与实时进度;"+
 				"**不是增量**:重复读拿到的是同一份内容。返回里 totalLines/range 告诉你共多少行、本页是哪一段;**要更早的输出就用 offset 往前翻**:直接把上次返回的 nextOffset 传回来即可（它就是下一页该传的值）,日志再长也能一路翻到开头,不必反复猜。"+
 				"result 同理完成时给尾部 200 行并带 totalLines/range/nextOffset,可用 offset 往前翻。"+
-				"返回 JSON:{id,name,desc,exited,output,note,totalLines,range,nextOffset;run/result 另有 job,state(running|done),exitCode}。output 是**终端屏幕还原后的多行文本**。",
+				"返回 JSON:{id,name,desc,exited,output,note,totalLines,range,nextOffset,problems;run/result 另有 job,state(running|done),exitCode}。output 是**终端屏还原并整理后的多行文本**。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":

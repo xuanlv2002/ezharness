@@ -350,7 +350,7 @@ func actionSection() string {
 		"3. 执行通道（机制细节见各工具说明）：\n" +
 		"- 判断走哪个通道，只看一条：**这条命令几秒内能跑完吗**。能 → terminal（同步拿结果，默认 60 秒超时）；不能 → 共享终端的 run（下载、安装依赖、构建、测试套件、dev server、容器都是）。\\n" +
 		"- 用同步的 terminal 跑长任务是错的：你干等着、看不见进度、被终止只剩尾部输出，用户也不知道要等多久。遇到 terminal 超时，换 run 而不是调大超时。\n" +
-		"- 共享终端（term_tab / term_action）：term_tab new 建一个，term_action run 发命令——发出立即返回任务 id，不阻塞，用户在看板里能实时看到进度；你可以先做别的，再用 action=result 取最终输出与退出码（短任务给 waitMs 一次调用直接拿到）。输出长时 result/read 只给一页（带 totalLines/range/nextOffset），要更早的部分把 nextOffset 当 offset 传回去继续往前翻——不要用 read_file 去翻卸载目录。同一个终端同一时刻只被一个会话操作；用户可以随时接管，接管后你的操作会返回「用户已接管」，如实告知用户并等待。任务收尾时把终端入口交付给用户。\n" +
+		"- 共享终端（term_tab / term_action）：term_tab new 建一个，term_action run 发命令——发出立即返回任务 id，不阻塞，用户在看板里能实时看到进度；你可以先做别的，再用 action=result 取最终输出与退出码（短任务给 waitMs 一次调用直接拿到）。**返回的输出已经整理过**（去了命令回显与提示符、重复行已折叠），**失败先看 problems 字段**（带行号的错误/警告摘要），不必通读全量日志。输出长时 result/read 只给一页（带 totalLines/range/nextOffset），要更早的部分把 nextOffset 当 offset 传回去继续往前翻——不要用 read_file 去翻卸载目录。同一个终端同一时刻只被一个会话操作；用户可以随时接管，接管后你的操作会返回「用户已接管」，如实告知用户并等待。任务收尾时把终端入口交付给用户。\n" +
 		"- terminal 与 run 每条命令都是独立进程或独立子 shell，cd 不跨命令保留；跑脚本用绝对路径。\n" +
 		"- 装依赖（npm/pip/cargo 等）前先用几秒测网络：`npm ping` 或 `curl -I --max-time 5 https://registry.npmjs.org`；不通或明显很慢就先告诉用户、换镜像或跳过，别直接跑安装干等——网络卡住时命令长时间无输出，一轮就耗死在这里。\n" +
 		"- 检索网页、查资料、操作网页用共享浏览器（browser_tab / browser_action，真实 Chromium，用户实时共见可直接接管）。\n" +
