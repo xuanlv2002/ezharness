@@ -1,6 +1,6 @@
 ---
 name: skill-install
-description: 导入已有技能——口述整理成文、用户拖入的 zip 解压落位、单文件 SKILL.md 放置，进 memory/skills/ 下个新会话生效
+description: 导入已有技能——口述整理成文、用户拖入的 zip 解压落位、单文件 SKILL.md 放置，进技能库后下个新会话生效
 ---
 
 # 技能导入
