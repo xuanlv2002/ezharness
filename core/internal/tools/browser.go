@@ -114,15 +114,12 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(open/list/select/close)", in.Action)
 			}),
 		types.NewTool("browser_action",
-			"操作/观察一个浏览器标签页(tabId 必填,browser_tab list 可查)。"+
-				"navigate=打开网址并等加载。"+
-				"read=读页面:mode=text 正文/elements 可交互元素(含选择器)/html/links/element(需 selector)/frames 子帧清单;selector 只读该子树,穿透 shadow DOM 与同源 iframe(跨域 iframe 只给地址)。动态内容拿不到时先 eval 里 await 或轮询再 read。"+
-				"screenshot=截图:默认视口,fullPage 截整页,给 selector 只截该元素并自动放大到看得清(zoom 1-4 可指定);**note 必填**,写明这次要看什么(它会随图片进入上下文)。截图昂贵且小元素在全屏图里必然糊:一次只改一个变量、不重复截同一画面,能用 read/eval 拿到数值判断的就别截。"+
-				"eval=在页面里执行 JS——**DOM 操作(找元素/点击/填值/滚动/断言)都走这里**:脚本按 async 包裹(顶层可 await,末尾表达式自动返回,异常带堆栈原样回传);已注入 __ezOne/__ezAll(穿透 shadow DOM 与同源 iframe),找元素用 __ezOne(选择器),填值后要派发 input/change 事件。改了 html/body 的 zoom/transform/filter 会持续偏移所有坐标与截图,当场会警告。"+
-				"console=读控制台(errorsOnly 只看 error,mode=clear 清空)。network=读请求(index 省略给清单,index=n 给该条详情;filter 过滤 URL,errorsOnly 只看失败)。"+
-				"upload=给 <input type=file> 传本机文件(selector+files)。"+
-				"占用:你的调用即占用该页面(本轮内保持,轮结束释放),期间用户的鼠标键盘被屏蔽;别的会话操作同一页面会被拒。用户点「接管」后你的调用返回「用户已接管页面」——停下并如实告知,不要抢回。"+
-				"原生 alert/confirm 自动取消,并记进控制台。",
+			"操作/观察一个浏览器标签页(tabId 必填,browser_tab 的 list 可查)。"+
+				"navigate=打开网址并等加载。read=读页面(mode=text 正文/elements 可交互元素/html/links/element/frames;selector 只读该子树,穿透 shadow DOM 与同源 iframe)。"+
+				"screenshot=截图(镜像视口;fullPage 截整页;selector 只截该元素并自动放大,zoom 1-4;note 必填)。"+
+				"eval=在页面里执行 JS(已注入 __ezOne/__ezAll;顶层可 await,末尾表达式自动返回)。"+
+				"console=读控制台(errorsOnly/mode=clear)。network=读请求(index 省略给清单)。upload=给 <input type=file> 传本机文件。"+
+				"什么场景用哪个动作、怎么核样式、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {
 				switch in.Action {
 				case "navigate":
@@ -143,4 +140,20 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(navigate/read/eval/console/network/screenshot/upload)", in.Action)
 			}),
 	}
+}
+
+/* BrowserGuide 是共享浏览器“什么场景走哪个动作”与核样式的正确姿势。 */
+func BrowserGuide() string {
+	return "<tool-guide>\n" +
+		"# 共享浏览器 browser_tab / browser_action（真实 Chromium，用户实时共见）\n" +
+		"- 查资料、操作网页走这里（与 terminal 分工：那个是本机命令，这个是真实浏览器）。\n" +
+		"- 观察用 read（要子区域就给 selector，别读整页导航）；改页面、点按钮、填值用 eval；" +
+		"控制台报错用 console；接口问题用 network。\n" +
+		"- **核样式/坐标/可见性用 eval 读计算样式**（getComputedStyle、getBoundingClientRect）拿精确值，" +
+		"不要靠反复截图猜。截图只用于看整体观感与小元素细节，且必须给 selector 并写 note；" +
+		"同一画面不重复截。\n" +
+		"- 改了 html/body 的 zoom/transform/filter 会持续偏移后续所有坐标与截图，" +
+		"用完 eval 把它们置空。\n" +
+		"- 用户接管后你的调用返回「用户已接管页面」：停下并如实告知，不要重试抢回。\n" +
+		"</tool-guide>"
 }

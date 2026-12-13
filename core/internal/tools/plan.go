@@ -114,6 +114,17 @@ func Plan(fsys osfs.OS, rootID string, onUpdate func(*hooks.SessionPlan)) types.
 		})
 }
 
+/* PlanGuide 是计划的启用条件与收尾时机（工具描述只说五段字段）。 */
+func PlanGuide() string {
+	return "<tool-guide>\n" +
+		"# 任务计划 plan\n" +
+		"- 什么时候用：任务**≥3 个实质步骤**、或需要用户先确认方向时。一两步的小事直接用计划工具反而多一层。\n" +
+		"- 写完人看着就能干：goal 说完成标准，design 写具体设计与涉及文件（不写调用流水账），verify 写跑什么验证。\n" +
+		"- 做完一步就 update（不要攻到最后一次性同步）；**目标达成后立即 clear**，不要留一个全绿的旧计划。\n" +
+		"- 用户改向、当前请求与计划无关时也 clear；新复杂任务直接 new 覆盖。\n" +
+		"</tool-guide>"
+}
+
 type planProgressArgs struct {
 	Title  string `json:"title" desc:"步骤描述"`
 	Status string `json:"status" enum:"pending|running|completed" desc:"pending=待执行;running=执行中;completed=已完成"`

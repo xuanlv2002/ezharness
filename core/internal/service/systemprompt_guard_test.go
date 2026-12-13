@@ -7,35 +7,38 @@ import (
 
 	"ezharness/core/internal/domain"
 	"ezharness/core/internal/osfs"
+	"ezharness/core/internal/tools"
 )
 
 /*
-提示词防漂移护栏：<action> 只放准则，不复制工具机制。
+三层分工的防漂移护栏。三者各管一件事，混在一起必然漂移：
 
-判据很直接：action 段里不该出现参数名、action 枚举、返回字段这类「住在工具
-描述里的事实」。一旦有人图省事把 term_action 的用法再抄进 base，这里就红——
-两处同述一件事，改工具时必然只改一处，模型看到的就是过期指引。
+  1. 工具描述（tools/*.go）：工具**是什么**——动作、参数、返回。
+  2. Guide（tools.XxxGuide()）：**何时用哪个**、坑在哪。
+  3. <action>（本包）：agent 自身的**行为逻辑**——怎么接任务、怎么做决定。
 
-历史教训：term_ 系的用法曾在 <action> 里撑到近千字，与工具描述完全重复，
-后者的参数一改（offset→from、加了 problems），base 就立刻变成错的。
+历史上 term_ 的用法同时在 <action> 与工具描述里写过近千字，工具把 offset
+改成 from 之后，base 立刻变成过期指引，模型看到两份矛盾的说法。
 */
+
+/* <action> 只放准则，不得复制工具机制（参数名、返回字段、动作枚举）。 */
 func TestActionSectionHasNoToolMechanics(t *testing.T) {
 	sec := actionSection()
-	// 这些词只应出现在工具描述里（参数名、返回字段、action 枚举细节）
 	banned := []string{
 		"nextOffset", "totalLines", "problems", // 返回字段
 		"action=result", "action=send", "action=read", "action=run", // 动作清单
-		"tabId", "job 必填", "waitMs", "zoom", // 参数名
-		"__ezOne", "__ezAll", "getComputedStyle", // 内部辅助/写法
+		"tabId", "job 必填", "waitMs", "zoom", "selector", "fullPage", // 参数名
+		"__ezOne", "__ezAll", "getComputedStyle", // 内部辅助
+		"term_action", "browser_action", // 工具机制细节应下沉到各自 Guide
 	}
 	for _, b := range banned {
 		if strings.Contains(sec, b) {
-			t.Errorf("<action> 出现工具机制文本 %q——应只住在工具描述里（改一处，不两处）", b)
+			t.Errorf("<action> 出现工具机制文本 %q——应只住在工具描述或该工具的 Guide 里", b)
 		}
 	}
 }
 
-/* <action> 不能有字面 \n（提示词里会出现反斜杠 n 两个字符，破坏排版）。 */
+/* 提示词里不能出现字面 \n（会印成反斜杠 n 两个字符，破坏排版）。 */
 func TestBaseHasNoLiteralBackslashN(t *testing.T) {
 	base := buildSystemBase(context.Background(), domain.Settings{},
 		osfs.OS{}, domain.ModelsConfig{}, domain.MediaConfig{}, "")
@@ -49,10 +52,44 @@ func TestBaseHasNoLiteralBackslashN(t *testing.T) {
 	}
 }
 
-/* 准则条数收敛：做事规则不该无限膨胀。 */
+/* 准则条数收敛：行为逻辑不该无限膨胀。 */
 func TestActionSectionConcise(t *testing.T) {
-	sec := actionSection()
-	if n := len([]rune(sec)); n > 1600 {
-		t.Errorf("<action> 长 %d 字，超过 1600——准则应短，细则进工具描述或技能", n)
+	if n := len([]rune(actionSection())); n > 1500 {
+		t.Errorf("<action> 长 %d 字，超过 1500——准则应短，工具细节进 Guide", n)
+	}
+}
+
+/* 每个需要场景判断的工具都要有自己的 Guide，且不能是空壳。 */
+func TestToolGuidesExist(t *testing.T) {
+	for name, g := range map[string]string{
+		"term":     tools.TermGuide(),
+		"browser":  tools.BrowserGuide(),
+		"plan":     tools.PlanGuide(),
+		"callback": tools.CallbackGuide(),
+	} {
+		if !strings.Contains(g, "<tool-guide>") || !strings.Contains(g, "</tool-guide>") {
+			t.Errorf("%s guide 缺 <tool-guide> 标签", name)
+		}
+		if n := len([]rune(g)); n < 150 {
+			t.Errorf("%s guide 只有 %d 字，太薄（应含何时用/坑在哪）", name, n)
+		}
+	}
+}
+
+/*
+Guide 之间不许重复：一个场景只在一个 guide 里说。
+
+终端与浏览器的“接管后停下”是同一句话，各自写一次可以（同工具语义），
+但“怎么读日志”“怎么核样式”这类必须唯一归属。
+*/
+func TestGuidesAreNotDuplicated(t *testing.T) {
+	term, browser := tools.TermGuide(), tools.BrowserGuide()
+	// 读日志只属于终端
+	if strings.Contains(browser, "problems") {
+		t.Error("browser guide 混进了终端日志读法（problems）")
+	}
+	// 核样式只属于浏览器
+	if strings.Contains(term, "getComputedStyle") || strings.Contains(term, "截图") {
+		t.Error("term guide 混进了浏览器核样式/截图说明")
 	}
 }

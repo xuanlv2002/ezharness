@@ -96,15 +96,11 @@ func SharedTerm(t TermIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(new/list/close)", in.Action)
 			}),
 		types.NewTool("term_action",
-			"操作一个已存在的共享终端(tabId 必填,term_tab list 可查)。与用户看板是同一会话:输出对用户实时可见,cd/环境变量跨命令有效。"+
-				"**命令走哪个动作,看它几秒内能不能跑完**。"+
-				"run=发出命令**立即返回 job id**,不等它跑完——几秒内跑不完的都用它(下载、装依赖、构建、测试、容器);用户在看板里看得到进度,你可以先做别的。"+
-				"result=取 run 的结果(job 必填):跑完给该命令的输出与退出码,没跑完给已用时与进度尾部;waitMs 让它在本次调用里顺手等一会(短任务给 5000,省一次轮询)。"+
-				"send=发命令并等输出静默(最多 10 秒)后返回——只用于几秒内出结果的短命令与交互输入(\\u0003=Ctrl+C);到点没静默说明你该用 run。**有任务在跑时 send 会被拒**,先 result。"+
-				"read=读终端的一段(lines 默认 100;from=绝对行号最直观,offset=从末尾往回跳多少行,返回的 nextOffset 就是这个值);是快照不是增量,重复读拿到同一份。"+
-				"output 是整理过的文本(已去命令回显与提示符、连续重复行已折叠);**problems 列出 error/fail/panic 这类行并带行号,失败先看它**,不要通读全量日志。"+
-				"占用:你发的命令即占用该终端(本轮内保持,轮结束释放),同一终端同一时刻只被一个会话操作;用户可随时接管,接管后你的调用返回「用户已接管」——如实告知并等待。"+
-				"返回 JSON:id/name/output/problems/totalLines/range/nextOffset;run/result 另有 job/state/exitCode。",
+			"操作一个已有的共享终端(tabId 必填,term_tab 的 list 可查)。输出对用户实时可见,cd/环境变量跨命令有效。"+
+				"run=发命令并立即返回 job id(不等跑完);result=取 run 的结果(job 必填,waitMs 可在本次调用里顺手等一会);"+
+				"send=发命令并等输出静默(最多 10 秒)后返回,\\u0003 可发 Ctrl+C;read=读终端的一段(lines 行数,from 绝对行号或 offset 从末尾往回数)。"+
+				"返回 output(已整理的文本)、problems(带行号的 error/fail 行)、totalLines/range/nextOffset;run/result 另有 job/state/exitCode。"+
+				"何时用 run 何时用 send、怎么读日志、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
@@ -126,4 +122,23 @@ func SharedTerm(t TermIO) []types.Tool {
 				return "", fmt.Errorf("未知 action %q(run/result/send/read)", in.Action)
 			}),
 	}
+}
+
+/*
+TermGuide 是共享终端的使用场景与选型（描述只说“是什么”，这里说“何时用”）。
+
+工具描述列动作与参数，但“该走哪个动作”是一个判断题（几秒能否跑完），
+归这里；以后改超时策略或占用规则，只改这一个函数。
+*/
+func TermGuide() string {
+	return "<tool-guide>\n" +
+		"# 共享终端 term_tab / term_action（用户在看板里实时可见、可随时接管）\n" +
+		"- 选哪个动作只看一条：**这条命令几秒内能跑完吗**。能 → terminal（同步等结果）；" +
+		"不能 → term_action run（下载、装依赖、构建、测试套件、dev server、容器）。terminal 超时说明命令太长，换 run，不要调大超时。\n" +
+		"- run 发出即返回 job id，可以先做别的，再 result 取（短任务给 waitMs 一次拿到）。\n" +
+		"- **终端已有任务在跑时不要 send**：命令会排进它的输入流造成交错，先 result 等它结束。\n" +
+		"- 输出已整理过（去回显与提示符、重复行折叠）：失败先看 problems（带行号），不要通读全量日志；" +
+		"要读某段用 from（绝对行号），不知道行号才用 offset 从末尾往回翻。\n" +
+		"- 用户接管后你的调用返回「用户已接管」：停下并如实告知，不要重试抢回。\n" +
+		"</tool-guide>"
 }
