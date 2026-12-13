@@ -44,9 +44,9 @@ type termScreen struct {
 	/* wrapNext 真实终端的“待换行”语义:写满最后一列后并不立即换行,
 	   而是在下一个字符到来时才换。少了它,恰好写满一行的输出会多出一个空行。 */
 	wrapNext bool
-	// onJobDone 由 TerminalService 注入:run 动作的完成哨兵(OSC 7777)到达时回调,
-	// 参数是 job id 与退出码。屏模型本身不关心 job 的含义。
-	onJobDone func(job string, exitCode int)
+	// onSentinel 由 TerminalService 注入:send 的完成哨兵(OSC 7777)到达时回调,
+	// 参数是本次 send 的 token 与退出码。屏模型本身不关心 token 的含义。
+	onSentinel func(token string, exitCode int)
 }
 
 func newTermScreen(cols, rows int) *termScreen {
@@ -55,12 +55,12 @@ func newTermScreen(cols, rows int) *termScreen {
 	return s
 }
 
-/* noteJobDone 解析哨兵载荷 "<job>;<exit>" 并回调。格式不对就忽略（不是我们的序列）。 */
-func (s *termScreen) noteJobDone(body string) {
-	if s.onJobDone == nil {
+/* noteSentinel 解析哨兵载荷 "<token>;<exit>" 并回调。格式不对就忽略（不是我们的序列）。 */
+func (s *termScreen) noteSentinel(body string) {
+	if s.onSentinel == nil {
 		return
 	}
-	job, code, ok := strings.Cut(body, ";")
+	token, code, ok := strings.Cut(body, ";")
 	if !ok {
 		return
 	}
@@ -68,7 +68,7 @@ func (s *termScreen) noteJobDone(body string) {
 	if err != nil {
 		return
 	}
-	s.onJobDone(job, n)
+	s.onSentinel(token, n)
 }
 
 /* resize 屏尺寸变化:高度差在回滚缓冲与可视屏之间挪,光标夹回屏内。 */
@@ -275,7 +275,7 @@ func (s *termScreen) escape(p []byte) (int, bool) {
 		for i := 2; i < len(p); i++ {
 			if p[i] == 0x07 || (p[i] == 0x1b && i+1 < len(p) && p[i+1] == '\\') {
 				if body := p[2:i]; len(body) > 5 && string(body[:5]) == "7777;" {
-					s.noteJobDone(string(body[5:]))
+					s.noteSentinel(string(body[5:]))
 				}
 				if p[i] == 0x07 {
 					return i + 1, true

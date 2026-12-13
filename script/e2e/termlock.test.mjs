@@ -27,15 +27,12 @@ ok(!!termId, `终端已创建 ${termId}`)
 const idle = await termOf(termId)
 ok(idle && idle.aiBusy === false && idle.takenOver === false, `无主时清单带锁字段 ${JSON.stringify({ aiBusy: idle?.aiBusy, takenOver: idle?.takenOver })}`)
 
-/* 2. 假模型驱动一轮：run 一条 20 秒的长命令 + result 等 6 秒。
-   这一轮里终端被 AI 持有；轮结束后那条命令还在后台跑（这就是关键场景）*/
+/* 2. 假模型驱动一轮：send 一条 3 秒的命令（10 秒上限内会正常跑完）。
+   这一轮里终端被 AI 持有，轮结束后释放 */
 await fs.writeFile(
-  new URL('./scripts/term-run.json', import.meta.url),
+  '/Users/xuanlv/codeProject/ezharness/script/e2e/scripts/term-run.json',
   JSON.stringify({
-    calls: [
-      { name: 'term_action', args: { action: 'run', tabId: termId, command: 'sleep 20; echo LOCK_DONE' } },
-      { name: 'term_action', args: { action: 'result', tabId: termId, job: '$json:job', waitMs: 6000 } },
-    ],
+    calls: [{ name: 'term_action', args: { action: 'send', tabId: termId, command: 'sleep 3; echo LOCK_DONE' } }],
     final: '自测：持有锁',
   }),
 )
@@ -60,7 +57,7 @@ ok(!!held?.aiBusy, `run 在途时 AI 持有 aiBusy=${held?.aiBusy}`)
 /* 3. 轮结束（那条 sleep 20 还在跑）：必须已释放——后台任务不算锁 */
 await p.wait(`fetch('/api/status').then((r) => r.json()).then((s) => s.busy === false)`, { timeout: 30000 })
 const free = await termOf(termId)
-ok(free && free.aiBusy === false && !free.owner, `轮结束即释放（后台命令还在跑）${JSON.stringify({ aiBusy: free?.aiBusy, owner: free?.owner })}`)
+ok(free && free.aiBusy === false && !free.owner, `轮结束即释放 ${JSON.stringify({ aiBusy: free?.aiBusy, owner: free?.owner })}`)
 
 /* 4. 接管 / 释放 */
 await api('POST', '/api/terminal/takeover', { id: termId })

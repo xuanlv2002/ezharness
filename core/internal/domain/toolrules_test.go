@@ -76,7 +76,7 @@ func TestToolRulesDiffInverse(t *testing.T) {
 	values := map[string]ToolRuleValue{
 		"terminal":            {Level: LevelAsk, List: []string{"ls"}},
 		"browser_action:eval": {Level: LevelAuto},
-		"term_action:run":     {Level: LevelAuto, List: []string{"npm", "go"}},
+		"term_action:send":    {Level: LevelAuto, List: []string{"npm", "go"}},
 	}
 	merged := MergeToolRules(values)
 	got := DiffToolRules(merged)
@@ -140,18 +140,18 @@ func TestToolRuleDefsComplete(t *testing.T) {
 		}
 		seen[d.Key] = true
 	}
-	// 新加的 run 动作必须有定义且能配命令白名单——它曾被前端的硬编码漏掉
-	var run *ToolRuleDef
+	// 可执行动作必须有定义且能配命令白名单——它曾被前端的硬编码漏掉
+	var send *ToolRuleDef
 	for i := range defs {
-		if defs[i].Key == "term_action:run" {
-			run = &defs[i]
+		if defs[i].Key == "term_action:send" {
+			send = &defs[i]
 		}
 	}
-	if run == nil {
-		t.Fatal("term_action:run 应有配置项定义")
+	if send == nil {
+		t.Fatal("term_action:send 应有配置项定义")
 	}
-	if run.ListKind != "command" {
-		t.Errorf("term_action:run 应支持命令名单，得 %q", run.ListKind)
+	if send.ListKind != "command" {
+		t.Errorf("term_action:send 应支持命令名单，得 %q", send.ListKind)
 	}
 }
 

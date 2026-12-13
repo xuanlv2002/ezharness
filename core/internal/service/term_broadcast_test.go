@@ -11,7 +11,7 @@ import (
 /*
 run 发出后必须**立刻广播**清单，看板才能显示「AI 操作中」。
 
-以前只有 SendTerm 广播了，RunTerm 漏了这一次：长任务跑着，标签上看不出有人
+send 一开始就要广播占用：长任务跑着，标签上看不出有人
 在控制，要等任务完成（那时占用已释放）才收到一次更新——用户看到的现象就是
 「AI 明明在跑，界面却像没人用」。
 */
@@ -42,9 +42,8 @@ func TestRunTermBroadcastsBusyImmediately(t *testing.T) {
 	}
 
 	ctx := sessionctx.WithIdentity(context.Background(), "sess-busy", "会话 busy")
-	if _, err := s.RunTerm(ctx, info.ID, "sleep 3"); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	go func() { _, _ = s.SendTerm(ctx, info.ID, "sleep 3") }()
+	time.Sleep(200 * time.Millisecond)
 
 	// 应该很快收到一帧 terminals 且该终端 aiBusy=true
 	deadline := time.After(2 * time.Second)
@@ -63,7 +62,7 @@ func TestRunTermBroadcastsBusyImmediately(t *testing.T) {
 				}
 			}
 		case <-deadline:
-			t.Fatal("run 之后没有广播 aiBusy=true 的清单帧——看板不会显示「AI 操作中」")
+			t.Fatal("send 之后没有广播 aiBusy=true 的清单帧——看板不会显示「AI 操作中」")
 		}
 	}
 }

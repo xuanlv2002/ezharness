@@ -97,14 +97,13 @@ func TestSendRejectedWhileRunInFlight(t *testing.T) {
 	waitIdleScreen(t, sess, 3*time.Second)
 	ctx := sessionctx.WithIdentity(context.Background(), "sess-S", "会话 S")
 
-	if _, err := s.RunTerm(ctx, info.ID, "sleep 3"); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	go func() { _, _ = s.SendTerm(ctx, info.ID, "sleep 3") }()
+	time.Sleep(200 * time.Millisecond)
 	_, err := s.SendTerm(ctx, info.ID, "echo interleaved")
 	if err == nil {
-		t.Fatal("run 在途时 send 应被拒")
+		t.Fatal("命令在途时第二条 send 应被拒")
 	}
-	if !strings.Contains(err.Error(), "在跑") {
+	if !strings.Contains(err.Error(), "还有一条命令") {
 		t.Fatalf("拒绝信息应说明原因: %v", err)
 	}
 }
@@ -120,11 +119,8 @@ func TestReadTermFromAbsoluteLine(t *testing.T) {
 	sess, _ := s.Get(info.ID)
 	waitIdleScreen(t, sess, 3*time.Second)
 
-	jobOut, _ := s.RunTerm(context.Background(), info.ID, "seq 1 200")
-	var jr termResult
-	_ = json.Unmarshal([]byte(jobOut), &jr)
-	if _, err := s.TermJobResult(context.Background(), info.ID, jr.Job, 10*time.Second, 0, 0); err != nil {
-		t.Fatalf("result: %v", err)
+	if _, err := s.SendTerm(context.Background(), info.ID, "seq 1 200"); err != nil {
+		t.Fatalf("send: %v", err)
 	}
 
 	// 从第 10 行开始读 5 行

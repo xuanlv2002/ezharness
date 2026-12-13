@@ -41,25 +41,17 @@ func TestTermResultAgentReadable(t *testing.T) {
 	cmd := `for i in 1 2 3 4 5; do echo "warn: deprecated API used"; done; ` +
 		`echo "src/app.ts:42:10 - error TS2304: Cannot find name 'foo'"; ` +
 		`echo "0 errors, 0 warnings"; exit 1`
-	out, err := s.RunTerm(context.Background(), info.ID, cmd)
+	res, err := s.SendTerm(context.Background(), info.ID, cmd)
 	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	var jr termResult
-	if err := json.Unmarshal([]byte(out), &jr); err != nil {
-		t.Fatalf("run json: %v", err)
-	}
-	res, err := s.TermJobResult(context.Background(), info.ID, jr.Job, 10*time.Second, 0, 0)
-	if err != nil {
-		t.Fatalf("result: %v", err)
+		t.Fatalf("send: %v", err)
 	}
 	var r termResult
 	if err := json.Unmarshal([]byte(res), &r); err != nil {
-		t.Fatalf("result json: %v", err)
+		t.Fatalf("send json: %v", err)
 	}
 
-	if r.State != "done" || r.ExitCode == nil || *r.ExitCode != 1 {
-		t.Fatalf("应完成且退出码 1: state=%s exit=%v", r.State, r.ExitCode)
+	if r.ExitCode == nil || *r.ExitCode != 1 {
+		t.Fatalf("应给出退出码 1: exit=%v", r.ExitCode)
 	}
 	// 命令回显与哨兵不能出现在输出里
 	for _, leak := range []string{"__ez", "7777;"} {
@@ -128,15 +120,9 @@ func TestTermResultChineseReadable(t *testing.T) {
 	}
 
 	// 用 printf 输出纯中文，避免命令回显本身带来的 locale 干扰
-	out, err := s.RunTerm(context.Background(), info.ID, `printf '构建失败：找不到模块\n详细原因：依赖缺失\n'`)
+	res, err := s.SendTerm(context.Background(), info.ID, `printf '构建失败：找不到模块\n详细原因：依赖缺失\n'`)
 	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	var jr termResult
-	_ = json.Unmarshal([]byte(out), &jr)
-	res, err := s.TermJobResult(context.Background(), info.ID, jr.Job, 10*time.Second, 0, 0)
-	if err != nil {
-		t.Fatalf("result: %v", err)
+		t.Fatalf("send: %v", err)
 	}
 	var r termResult
 	_ = json.Unmarshal([]byte(res), &r)

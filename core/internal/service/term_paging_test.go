@@ -46,48 +46,6 @@ func TestScreenTextPaging(t *testing.T) {
 	}
 }
 
-/* pageOutput：多行输出切页，返回页区间（1 基、含两端）与总行数。 */
-func TestPageOutput(t *testing.T) {
-	var b strings.Builder
-	for i := 1; i <= 500; i++ {
-		fmt.Fprintf(&b, "l%d\n", i)
-	}
-	out := b.String()
-
-	page, total, from, to := pageOutput(out, 0, 0, true)
-	if total != 500 || from != 500-len(strings.Split(page, "\n"))+1 || to != 500 {
-		t.Fatalf("尾部页区间不对: total=%d from=%d to=%d", total, from, to)
-	}
-	if !strings.HasSuffix(page, "l500") {
-		t.Fatalf("尾部页应以 l500 结尾: %q", page[len(page)-20:])
-	}
-
-	// 往前翻：offset = 本页上面还有多少行（offset 从末尾往回数）
-	prevOffset := total - from + 1
-	prev, _, pfrom, pto := pageOutput(out, 0, prevOffset, true)
-	if pto != from-1 || pfrom <= 0 {
-		t.Fatalf("往前翻区间不对: from=%d to=%d（期望 to=%d）", pfrom, pto, from-1)
-	}
-	if strings.Contains(prev, "l500") {
-		t.Fatal("上一页不该包含本页内容")
-	}
-
-	// 运行中的任务只给尾巴 30 行
-	running, _, rf, rt := pageOutput(out, 0, 0, false)
-	if rt-rf+1 != 30 {
-		t.Fatalf("运行中应给 30 行，得 %d", rt-rf+1)
-	}
-	if strings.Count(running, "\n") != 29 {
-		t.Fatalf("运行中尾巴行数不对: %q", running)
-	}
-
-	// 显式 lines 超过单页上限时被截到上限
-	_, _, cf, ct := pageOutput(out, 9999, 0, true)
-	if ct-cf+1 != termReadMax {
-		t.Fatalf("单页上限应生效，得 %d 行", ct-cf+1)
-	}
-}
-
 /*
 ReadTerm 真实链路：read 默认给末尾一段并带 totalLines/range；offset 往前
 翻能一直翻到第一页。用真 PTY 跑 seq 造确定性行数。
@@ -114,14 +72,8 @@ func TestReadTermPaging(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 
-	jobOut, err := s.RunTerm(context.Background(), info.ID, "seq 1 800")
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	var jr termResult
-	_ = json.Unmarshal([]byte(jobOut), &jr)
-	if _, err := s.TermJobResult(context.Background(), info.ID, jr.Job, 10*time.Second, 0, 0); err != nil {
-		t.Fatalf("result: %v", err)
+	if _, err := s.SendTerm(context.Background(), info.ID, "seq 1 800"); err != nil {
+		t.Fatalf("send: %v", err)
 	}
 
 	var page termResult

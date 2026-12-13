@@ -31,66 +31,6 @@ func TestRingBuffer(t *testing.T) {
 	}
 }
 
-/* send 的静默等待:新输出停了就返回;一直被输出顶着就到上限返回 timedOut。 */
-func TestWaitQuiet(t *testing.T) {
-	sess := &TermSession{screen: newTermScreen(40, 4), condCh: make(chan struct{})}
-	sess.lastOut = time.Now()
-
-	go func() {
-		time.Sleep(30 * time.Millisecond)
-		sess.mu.Lock()
-		sess.screen.write([]byte("hello\r\n"))
-		sess.lastOut = time.Now()
-		close(sess.condCh)
-		sess.condCh = make(chan struct{})
-		sess.mu.Unlock()
-	}()
-	exited, timedOut, _ := waitQuiet(context.Background(), sess, 40*time.Millisecond, 2*time.Second)
-	if exited || timedOut {
-		t.Fatalf("应等到静默返回, got exited=%v timedOut=%v", exited, timedOut)
-	}
-	if got := sess.screen.text(0, 0); !strings.Contains(got, "hello") {
-		t.Fatalf("输出没收进屏幕: %q", got)
-	}
-
-	stop := make(chan struct{})
-	defer close(stop)
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case <-time.After(15 * time.Millisecond):
-				sess.mu.Lock()
-				sess.screen.write([]byte("."))
-				sess.lastOut = time.Now()
-				close(sess.condCh)
-				sess.condCh = make(chan struct{})
-				sess.mu.Unlock()
-			}
-		}
-	}()
-	if _, timedOut2, _ := waitQuiet(context.Background(), sess, 60*time.Millisecond, 200*time.Millisecond); !timedOut2 {
-		t.Fatal("持续输出应到上限返回 timedOut")
-	}
-}
-
-/* send 取"这次命令改动的那几行":追加与原地改写都要落到这一段里。 */
-func TestChangedSince(t *testing.T) {
-	before := []string{"banner", "C:\\>", "", ""}
-	after := []string{"banner", "C:\\>dir", "file-a", "file-b"}
-	got := changedSince(before, after)
-	if !strings.Contains(got, "dir") || !strings.Contains(got, "file-b") {
-		t.Fatalf("漏了新内容: %q", got)
-	}
-	if strings.Contains(got, "banner") {
-		t.Fatalf("把没变的行也算进来了: %q", got)
-	}
-	if got := changedSince(before, before); got != "" {
-		t.Fatalf("无变化应返回空, got %q", got)
-	}
-}
-
 func TestIsRawControl(t *testing.T) {
 	cases := []struct {
 		in   string
@@ -217,93 +157,71 @@ func TestTermZshNoPromptSp(t *testing.T) {
 }
 
 /*
-run/result 真实链路（真 PTY + 真 shell）：run 立即返回 running，result 取到
-完成态、正确的退出码、以及该命令的输出。这是长任务走共享终端的核心。
+send 真实链路（真 PTY + 真 shell）：短命令一次拿到输出与退出码，且哨兵不上屏、
+包装命令不外泄。这是共享终端干活的核心路径。
 */
-func TestTermRunAndResult(t *testing.T) {
+func TestSendRunThrough(t *testing.T) {
 	if testing.Short() {
 		t.Skip("spawns a real shell")
 	}
 	s := NewTerminalService(t.TempDir())
 	defer s.Shutdown(time.Second)
-	info, err := s.Create("t-run", "", "AI", 120, 30)
+	info, err := s.Create("t-send", "", "AI", 120, 30)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	/* 等提示符就绪（zsh/bash 首屏要一点时间） */
-	sess, _ := s.Get(info.ID)
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		sess.mu.Lock()
-		idle := sess.gotOutput && time.Since(sess.lastOut) > 60*time.Millisecond
-		sess.mu.Unlock()
-		if idle {
-			break
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	/* 快任务：run 后 result 一次拿到结果 */
-	out, err := s.RunTerm(context.Background(), info.ID, "echo RUN_OK_$$; exit 7")
+	out, err := s.SendTerm(context.Background(), info.ID, "echo SEND_OK_$$; exit 7")
 	if err != nil {
-		t.Fatalf("run: %v", err)
+		t.Fatalf("send: %v", err)
 	}
 	var r termResult
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
-		t.Fatalf("run result not json: %q", out)
+		t.Fatalf("send result not json: %q", out)
 	}
-	if r.Job == "" || r.State != "running" {
-		t.Fatalf("run 应立即返回 running 与 job id: %q", out)
+	if r.ExitCode == nil || *r.ExitCode != 7 {
+		t.Fatalf("应给出退出码 7: exit=%v note=%s", r.ExitCode, r.Note)
 	}
-	res, err := s.TermJobResult(context.Background(), info.ID, r.Job, 5*time.Second, 0, 0)
+	if !strings.Contains(r.Output, "SEND_OK_") {
+		t.Fatalf("输出应包含命令结果: %q", r.Output)
+	}
+	for _, leak := range []string{"7777", "__ez", "printf"} {
+		if strings.Contains(r.Output, leak) {
+			t.Fatalf("包装与哨兵不得出现在输出里（%q）: %q", leak, r.Output)
+		}
+	}
+
+	/* 后台起的进程：send 到 10 秒上限先返回「还在跑」，不给退出码；read 能看输出 */
+	start := time.Now()
+	out, err = s.SendTerm(context.Background(), info.ID, "sleep 20 & echo STARTED")
 	if err != nil {
-		t.Fatalf("result: %v", err)
+		t.Fatalf("send slow: %v", err)
 	}
-	r = termResult{}
-	_ = json.Unmarshal([]byte(res), &r)
-	if r.State != "done" || r.ExitCode == nil || *r.ExitCode != 7 {
-		t.Fatalf("应完成且退出码 7: state=%s exit=%v note=%s", r.State, r.ExitCode, r.Note)
+	if time.Since(start) > 12*time.Second {
+		t.Fatalf("长命令应在上限附近返回，实际等了 %v", time.Since(start))
 	}
-	if !strings.Contains(r.Output, "RUN_OK_") {
-		t.Fatalf("输出应包含命令结果，不含哨兵: %q", r.Output)
-	}
-	if strings.Contains(r.Output, "7777") || strings.Contains(r.Output, "printf") {
-		t.Fatalf("哨兵与包装命令不得出现在输出里: %q", r.Output)
-	}
-
-	/* 慢任务：先 running（带进度尾部），等够后 done */
-	out, _ = s.RunTerm(context.Background(), info.ID, "sleep 2; echo SLOW_DONE")
 	_ = json.Unmarshal([]byte(out), &r)
-	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 0, 0, 0)
-	mid := termResult{}
-	_ = json.Unmarshal([]byte(res), &mid)
-	if mid.State != "running" {
-		t.Fatalf("慢任务立即查应为 running: %s", mid.State)
+	tail, err := s.ReadTerm(context.Background(), info.ID, 20, 0, 0)
+	if err != nil {
+		t.Fatalf("read: %v", err)
 	}
-	res, _ = s.TermJobResult(context.Background(), info.ID, r.Job, 6*time.Second, 0, 0)
-	fin := termResult{}
-	_ = json.Unmarshal([]byte(res), &fin)
-	if fin.State != "done" || !strings.Contains(fin.Output, "SLOW_DONE") {
-		t.Fatalf("等待后应完成并拿到输出: state=%s out=%q", fin.State, fin.Output)
-	}
-
-	/* 不存在的 job 给明确错误 */
-	if _, err := s.TermJobResult(context.Background(), info.ID, "j999", 0, 0, 0); err == nil {
-		t.Fatal("不存在的 job 应报错")
+	if !strings.Contains(tail, "STARTED") {
+		t.Fatalf("read 应看到命令输出: %q", tail)
 	}
 }
 
-/* 屏模型：run 的完成哨兵（OSC 7777）不上屏，只触发回调。 */
+/* 屏模型：send 的完成哨兵（OSC 7777）不上屏，只触发回调。 */
 func TestScreenJobSentinel(t *testing.T) {
 	sc := newTermScreen(80, 24)
-	var gotJob string
+	var gotToken string
 	var gotCode int
-	sc.onJobDone = func(job string, code int) {
-		gotJob, gotCode = job, code
+	sc.onSentinel = func(token string, code int) {
+		gotToken, gotCode = token, code
 	}
-	sc.write([]byte("before\n\x1b]7777;j3;5\x07after\r\n"))
-	if gotJob != "j3" || gotCode != 5 {
-		t.Fatalf("哨兵应触发回调 j3/5，得 %q/%d", gotJob, gotCode)
+	sc.write([]byte("before\n\x1b]7777;ab12;5\x07after\r\n"))
+	if gotToken != "ab12" || gotCode != 5 {
+		t.Fatalf("哨兵应触发回调 ab12/5，得 %q/%d", gotToken, gotCode)
 	}
 	text := strings.Join(sc.visible(), "\n")
 	if strings.Contains(text, "7777") {
@@ -313,16 +231,16 @@ func TestScreenJobSentinel(t *testing.T) {
 		t.Fatalf("前后正文应保留: %q", text)
 	}
 	/* ST 结尾的变体（ESC \）也要认 */
-	gotJob = ""
-	sc.write([]byte("\x1b]7777;j4;0\x1b\\"))
-	if gotJob != "j4" || gotCode != 0 {
-		t.Fatalf("ST 结尾的哨兵应触发回调 j4/0，得 %q/%d", gotJob, gotCode)
+	gotToken = ""
+	sc.write([]byte("\x1b]7777;cd34;0\x1b\\"))
+	if gotToken != "cd34" || gotCode != 0 {
+		t.Fatalf("ST 结尾的哨兵应触发回调 cd34/0，得 %q/%d", gotToken, gotCode)
 	}
 	/* 别的 OSC（窗口标题）不触发 */
-	gotJob = ""
+	gotToken = ""
 	sc.write([]byte("\x1b]0;my title\x07"))
-	if gotJob != "" {
-		t.Fatalf("普通 OSC 不应触发回调: %q", gotJob)
+	if gotToken != "" {
+		t.Fatalf("普通 OSC 不应触发回调: %q", gotToken)
 	}
 }
 
@@ -344,13 +262,10 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 	ctxB := sessionctx.WithIdentity(context.Background(), "sess-B", "会话 B")
 
-	/* 会话 A 起一个在途任务：占用终端，清单里可见 */
-	out, err := s.RunTerm(ctxA, info.ID, "sleep 1; echo job-done")
-	if err != nil {
-		t.Fatalf("A run: %v", err)
-	}
-	var r termResult
-	_ = json.Unmarshal([]byte(out), &r)
+	/* 会话 A 发一条还要跑一会的命令：占用终端，清单里可见 */
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+	go func() { _, _ = s.SendTerm(ctxA, info.ID, "sleep 1; echo job-done") }()
+	time.Sleep(200 * time.Millisecond)
 	if list := s.List(); list[0].Owner != "会话 A" || !list[0].AIbusy {
 		t.Fatalf("在途任务应占用: %+v", list)
 	}
@@ -364,10 +279,8 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 		t.Fatalf("AI 持有时用户输入应被拒: %v", err)
 	}
 
-	/* 任务跑完后锁仍然在：一次调用结束不等于轮结束 */
-	if _, err := s.TermJobResult(ctxA, info.ID, r.Job, 10*time.Second, 0, 0); err != nil {
-		t.Fatalf("result: %v", err)
-	}
+	/* 命令跑完后锁仍然在：一次调用结束不等于轮结束 */
+	time.Sleep(1200 * time.Millisecond)
 	if list := s.List(); list[0].Owner != "会话 A" || !list[0].AIbusy {
 		t.Fatalf("任务结束后占用应保持到轮结束: %+v", list)
 	}
@@ -379,8 +292,8 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	if list := s.List(); len(list) != 1 || !list[0].TakenOver || list[0].AIbusy {
 		t.Fatalf("接管后清单应反映 takenOver 且不忙: %+v", list)
 	}
-	if _, err := s.RunTerm(context.Background(), info.ID, "echo x"); err == nil || !strings.Contains(err.Error(), "用户已接管") {
-		t.Fatalf("接管后 run 应被拒: %v", err)
+	if _, err := s.SendTerm(context.Background(), info.ID, "echo x"); err == nil || !strings.Contains(err.Error(), "用户已接管") {
+		t.Fatalf("接管后 send 应被拒: %v", err)
 	}
 	/* 接管后用户能敲 */
 	if err := s.UserInput(info.ID, []byte("echo user-ok\r")); err != nil {
@@ -409,9 +322,8 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 }
 
 /*
-接管后 AI 的工具必须立刻返回，而不是等到超时：
-result 正在 waitMs 里等、send 正在等静默——用户一点接管，两个都要马上拿到「已接管」。
-建终端也直接锁上，不靠“等下一条命令才 claim”。
+接管后 AI 的工具必须立刻返回，而不是等到超时：send 正在等命令跑完，
+用户一点接管就要马上拿到「已接管」。建终端也直接锁上，不靠“等下一条命令才 claim”。
 */
 func TestTermTakeOverReturnsImmediately(t *testing.T) {
 	if testing.Short() {
@@ -432,17 +344,11 @@ func TestTermTakeOverReturnsImmediately(t *testing.T) {
 		t.Fatalf("新建即应持有: %+v", list)
 	}
 
-	/* result 在 waitMs 里等：接管后 500ms 内必须返回 errTakenOver */
-	out, err = s.RunTerm(ctxA, nr.ID, "sleep 20")
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	var r termResult
-	_ = json.Unmarshal([]byte(out), &r)
-
+	/* send 在等一条 20 秒的命令：接管后 2 秒内必须返回 errTakenOver */
+	waitIdleScreen(t, mustSess(t, s, nr.ID), 3*time.Second)
 	ret := make(chan error, 1)
 	go func() {
-		_, e := s.TermJobResult(ctxA, nr.ID, r.Job, 30*time.Second, 0, 0)
+		_, e := s.SendTerm(ctxA, nr.ID, "sleep 20")
 		ret <- e
 	}()
 	time.Sleep(300 * time.Millisecond)
@@ -452,10 +358,10 @@ func TestTermTakeOverReturnsImmediately(t *testing.T) {
 	select {
 	case e := <-ret:
 		if e == nil || !strings.Contains(e.Error(), "用户已接管") {
-			t.Fatalf("result 应立即返回已接管，得到 %v", e)
+			t.Fatalf("send 应立即返回已接管，得到 %v", e)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("接管后 result 还在等（应立刻返回）")
+		t.Fatal("接管后 send 还在等（应立刻返回）")
 	}
 
 	/* read 也直接拒 */
@@ -481,9 +387,9 @@ func TestTermRunningJobNotLock(t *testing.T) {
 	}
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 
-	if _, err := s.RunTerm(ctxA, info.ID, "sleep 5"); err != nil {
-		t.Fatalf("run: %v", err)
-	}
+	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
+	go func() { _, _ = s.SendTerm(ctxA, info.ID, "sleep 5") }()
+	time.Sleep(200 * time.Millisecond)
 	if list := s.List(); !list[0].AIbusy {
 		t.Fatalf("轮内应算持有: %+v", list)
 	}
@@ -523,11 +429,13 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	b, _ := s.Create("t-b", "", "AI", 120, 30)
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 
-	/* A 在两个终端上各起一个在途任务 → 都被 A 占用 */
-	outA, _ := s.RunTerm(ctxA, a.ID, "sleep 1")
-	var jrA termResult
-	_ = json.Unmarshal([]byte(outA), &jrA)
-	_, _ = s.RunTerm(ctxA, b.ID, "sleep 1")
+	/* A 在两个终端上各发一条还要跑一会的命令 → 都被 A 占用 */
+	waitIdleScreen(t, mustSess(t, s, a.ID), 3*time.Second)
+	waitIdleScreen(t, mustSess(t, s, b.ID), 3*time.Second)
+	go func() { _, _ = s.SendTerm(ctxA, a.ID, "sleep 2") }()
+	time.Sleep(150 * time.Millisecond)
+	go func() { _, _ = s.SendTerm(ctxA, b.ID, "sleep 2") }()
+	time.Sleep(150 * time.Millisecond)
 	/* 用户接管第二个：这是用户的决定 */
 	_ = s.TakeOverTerm(b.ID)
 
@@ -543,10 +451,8 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	if !byID[b.ID].TakenOver {
 		t.Fatalf("用户接管的终端不能被轮结束改掉: %+v", byID[b.ID])
 	}
-	/* 等 a 上的任务跑完，之后谁都能锁（有任务在途时 send 会被拒，是另一条规则） */
-	if _, err := s.TermJobResult(context.Background(), a.ID, jrA.Job, 10*time.Second, 0, 0); err != nil {
-		t.Fatalf("result: %v", err)
-	}
+	/* 等 a 上的命令跑完，之后谁都能锁（有命令在途时第二条 send 会被拒，是另一条规则） */
+	time.Sleep(2500 * time.Millisecond)
 	if _, err := s.SendTerm(context.Background(), a.ID, "echo free"); err != nil {
 		t.Fatalf("释放且任务结束后应可被任意会话锁定: %v", err)
 	}
