@@ -49,7 +49,7 @@ var TermActionActions = []string{"send", "read"}
 
 type tabArgs struct {
 	Action string `json:"action" desc:"new=新建终端;list=列出全部终端;close=关闭终端"`
-	Name   string `json:"name,omitempty" desc:"new:终端名称,简短标识(如 build-server、日志监控),term_tab list 与看板中展示"`
+	Name   string `json:"name,omitempty" desc:"new:终端名,显示在看板标签上——起个用户一眼能认出来的(如 build-server、日志监控),别用 t1/test"`
 	Desc   string `json:"desc,omitempty" desc:"new:终端描述,详细说明用途(可选)"`
 	TabID  string `json:"tabId,omitempty" desc:"close:要关闭的终端 id"`
 }
@@ -116,6 +116,8 @@ TermGuide 是共享终端的使用场景与选型（描述只说“是什么”�
 func TermGuide() string {
 	return "<tool-guide>\n" +
 		"# 共享终端 term_tab / term_action（用户在看板里实时可见、可随时接管）\n" +
+		"- 跟用户提某个终端时说它的 **name**（看板标签上显示的就是它），别只说 id——t5 这种用户对不上。\n" +
+		"- 建终端时 name 起个能认出来的（build-server、日志监控），别用 t1/test。\n" +
 		"- 选哪个动作只看一条：**用户需要看见过程吗**。不需要（ls、git status 这类几秒就完的）→ terminal；" +
 		"需要（构建、下载、装依赖、测试套件、dev server、容器）→ 共享终端 term_action send。\n" +
 		"- send 就是**打字**：把 command 原样写进去、补一个回车，然后最多等 waitMs（默认 1000ms）采集新输出；" +

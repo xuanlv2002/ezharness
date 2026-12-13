@@ -58,7 +58,8 @@ function zoomTab(wc, dir) {
    执行——提示用户此刻别抢着操作，避免人机同时动一张页面互相打架。 */
 function tabList() {
   return [...tabs.entries()].map(([id, t]) => ({
-    id, name: t.name, desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
+    id, name: t.name, label: t.title ? `${t.title}${t.name && t.name !== id ? ` · ${t.name}` : ''}` : (t.name || id),
+    desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
     loading: t.loading, active: id === activeTab, ai: t.origin === 'AI', busy: !!t.agentBusy,
       holder: t.holder ? { kind: t.holder.kind, label: t.holder.label || '', name: t.holder.name || '' } : null,
   }))
@@ -211,9 +212,12 @@ function markAgentBusy(tab, on) {
 function tabState(id) {
   const t = tabs.get(id)
   if (!t) return { id, note: '标签已不存在' }
+  /* label 是用户在标签条上看到的那一行（标题 · 名字）——AI 提到标签时要用它，
+     只说 name 的话人对不上：name 是 AI 自己起的短名，界面上显示的是网页标题 */
+  const label = t.title ? `${t.title}${t.name && t.name !== t.id ? ` · ${t.name}` : ''}` : (t.name || id)
   return {
     id, name: t.name, ...(t.desc ? { desc: t.desc } : {}), origin: t.origin,
-    url: t.url, title: t.title || '(无标题)', loading: !!t.loading,
+    url: t.url, title: t.title || '(无标题)', loading: !!t.loading, label,
   }
 }
 
@@ -385,7 +389,12 @@ function createTab(name, desc, origin, startURL) {
   wc.on('did-navigate-in-page', (_e, target, isMainFrame) => {
     if (isMainFrame) { tab.url = target; broadcastTabs() }
   })
-  wc.on('page-title-updated', (_e, title) => { tab.title = title })
+  wc.on('page-title-updated', (_e, title) => {
+    tab.title = title
+    /* 没起过名字的标签（name 还是默认的 b1/b2…）用网页标题顶上：标签条上
+       显示「标题 · b1」对用户毫无意义，不如直接显示标题 */
+    if (tab.name === tab.id && title && title.trim()) tab.name = ''
+  })
   wc.on('page-title-set', () => { broadcastTabs() })
 
   selectTab(id)
