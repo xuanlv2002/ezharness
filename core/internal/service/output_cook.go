@@ -22,15 +22,24 @@ import (
 	"strings"
 )
 
-/* problemKeywords 是「这行值得模型注意」的判定词（小写匹配）。 */
+/*
+	problemKeywords 是「这行值得模型注意」的判定词（小写匹配）。
+
+warning 不在这里：「WARN」在构建/安装日志里动辄几十行，混进 problems 会把
+真正的错误淡出（实测一条 ls 报错被 warning 挡住了）。warning 走 countWarnLines
+单独计数，只报条数。
+*/
 var problemKeywords = []string{
 	"error", "err!", "errno", "failed", "failure", "fatal", "panic",
 	"traceback", "exception", "cannot", "can't", "unable to", "not found",
 	"no such file", "denied", "undefined", "segmentation fault",
-	"exited with", "exit code", "warning", "warn:",
+	"exited with", "exit code",
 	"npm err", "go: error", "compilation failed", "build failed",
 	"enoent", "eacces", "✖", "✗", "❌",
 }
+
+/* warnKeywords 只用于计数（不计入 problems）。 */
+var warnKeywords = []string{"warning", "warn:", "warn "}
 
 /*
 problemKeywordsSkip 是反例：这些行含关键词但其实是正常输出。
@@ -73,6 +82,9 @@ func cookOutputWithEcho(lines []string, echoCmd string) (out []string, problems 
 		lines = stripSentEcho(lines, echoCmd)
 	}
 	lines = stripEcho(lines)
+	/* 哨兵那一行被终端宽度折开后，最后一截（如 `ez"`）会脱离标志单独成行，
+	   上面的 stripEcho 定位不到它——再扫一遍开头的残片 */
+	lines = stripEchoResidue(lines)
 	lines = trimBlankEdges(lines)
 	lines = stripPrompt(lines)
 	lines = trimBlankEdges(lines) // 剥掉提示符后可能又露出尾部空行
@@ -102,6 +114,7 @@ send 发的是裸命令（不包子 shell、不挂哨兵，为了保留交互输
 前面也不影响（Contains）。找不到时原样返回（命令没回显 / 是交互输入）。
 */
 func stripSentEcho(lines []string, cmd string) []string {
+	lines = stripEchoResidue(lines)
 	needle := squash(decodeEscapes(cmd))
 	if needle == "" {
 		return lines
@@ -114,6 +127,45 @@ func stripSentEcho(lines []string, cmd string) []string {
 		}
 	}
 	return lines
+}
+
+/*
+stripEchoResidue 剥掉 send 回显被硬折行后留在开头的碎片。
+
+回车那行含哨兵 printf，窗口一窄就被折成多行，最后一截常常只剩 `ez"`
+这种字符——stripSentEcho 按完整命令文本匹配不到它，就留在了输出第一行
+（实测表现为新建终端首行有个莫名其妙的 fragment）。只看开头几行，
+且要求片段极短，宁可漏剥不要误删真输出。
+*/
+func stripEchoResidue(lines []string) []string {
+	i := 0
+	for i < len(lines) && i < 3 {
+		s := strings.TrimSpace(lines[i])
+		if s == "" {
+			i++
+			continue
+		}
+		if !isEchoResidue(s) {
+			break
+		}
+		i++
+	}
+	if i == 0 || i >= len(lines) {
+		return lines
+	}
+	return lines[i:]
+}
+
+/* isEchoResidue 判断一行是不是哨兵回显的残片。 */
+func isEchoResidue(s string) bool {
+	if len([]rune(s)) > 40 {
+		return false
+	}
+	if s == `ez"` || s == "ez" {
+		return true
+	}
+	return strings.Contains(s, "__ez") || strings.Contains(s, "7777;") ||
+		strings.Contains(s, `%s\007`) || strings.Contains(s, "printf")
 }
 
 /* squash 去掉所有空白字符（比较回显与命令文本用）。 */
@@ -270,6 +322,34 @@ func isProblemLine(s string) bool {
 		}
 	}
 	return false
+}
+
+/* countWarnLines 数一段输出里像 warning 的行（不计入 problems，只报条数）。 */
+func countWarnLines(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		t := strings.ToLower(l)
+		if strings.TrimSpace(t) == "" {
+			continue
+		}
+		skip := false
+		for _, s := range problemKeywordsSkip {
+			if strings.Contains(t, s) {
+				skip = true
+				break
+			}
+		}
+		if skip {
+			continue
+		}
+		for _, kw := range warnKeywords {
+			if strings.Contains(t, kw) {
+				n++
+				break
+			}
+		}
+	}
+	return n
 }
 
 /* formatProblems 把问题行排成摘要文本（放在 result 的 note 里给模型看）。 */

@@ -116,14 +116,15 @@ func TestCookProblems(t *testing.T) {
 		"Build finished",
 	}
 	got, problems := cookOutput(raw)
-	if len(problems) != 2 {
-		t.Fatalf("应拎出 2 条问题，得 %d: %+v", len(problems), problems)
+	/* warning 不再进 problems（构建日志里动辄几十行，会把真错误淡出），只计数 */
+	if len(problems) != 1 {
+		t.Fatalf("应拎出 1 条问题，得 %d: %+v", len(problems), problems)
 	}
 	if problems[0].Line != 2 || !strings.Contains(problems[0].Text, "TS2304") {
 		t.Fatalf("第一条问题的行号/内容不对: %+v", problems[0])
 	}
-	if problems[1].Line != 3 {
-		t.Fatalf("第二条问题行号不对: %+v", problems[1])
+	if n := countWarnLines(got); n != 1 {
+		t.Fatalf("warning 应计数 1，得 %d", n)
 	}
 	// 问题行本身仍在输出里（不能被摘走，模型要能看上下文）
 	if !strings.Contains(strings.Join(got, "\n"), "TS2304") {

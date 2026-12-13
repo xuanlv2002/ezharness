@@ -536,21 +536,26 @@ func TestShellExitClosesTerminal(t *testing.T) {
 	}
 	waitIdleScreen(t, mustSess(t, s, info.ID), 3*time.Second)
 
-	/* exit 在写入前就被拒：终端会话不能因为一条命令而消失 */
-	_, err = s.SendTerm(context.Background(), info.ID, "exit 0")
-	if err == nil || !strings.Contains(err.Error(), "会把终端") {
-		t.Fatalf("send exit 应被拒，得到 %v", err)
+	/* 裸 exit 现在跑在子进程里：拿到退出码 0，终端本身不能消失 */
+	out, err := s.SendTerm(context.Background(), info.ID, "exit 0")
+	if err != nil {
+		t.Fatalf("send exit 不该报错（已在子进程里跑）: %v", err)
+	}
+	var rr termResult
+	_ = json.Unmarshal([]byte(out), &rr)
+	if rr.ExitCode == nil || *rr.ExitCode != 0 {
+		t.Fatalf("exit 0 的退出码应为 0: %+v", rr.ExitCode)
 	}
 	if _, err := s.Get(info.ID); err != nil {
-		t.Fatalf("拒绝 exit 后终端应还在: %v", err)
+		t.Fatalf("exit 之后终端应还在: %v", err)
 	}
 	if out, err := s.SendTerm(context.Background(), info.ID, "echo alive"); err != nil || !strings.Contains(out, "alive") {
-		t.Fatalf("拒绝 exit 后终端应仍可执行命令: %v %s", err, out)
+		t.Fatalf("exit 之后终端应仍可执行命令: %v %s", err, out)
 	}
 
-	/* 真把 shell 弄死（kill 自己不算 exit，拦不到）：仍得报「shell 已退出」
-	   而不是留一个死标签 */
-	_, err = s.SendTerm(context.Background(), info.ID, "kill -9 $$")
+	/* 真把交互 shell 弄死（命令在子进程里跑，$$ 是子进程；$PPID 才是终端
+	   的交互 shell）：仍得报「shell 已退出」而不是留一个死标签 */
+	_, err = s.SendTerm(context.Background(), info.ID, "kill -9 $PPID")
 	if err == nil || !strings.Contains(err.Error(), "shell 已退出") {
 		t.Fatalf("send 应报 shell 已退出，得到 %v", err)
 	}

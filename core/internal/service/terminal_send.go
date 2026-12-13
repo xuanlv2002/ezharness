@@ -1,16 +1,21 @@
 /*
 send 的写入口：把模型的命令变成一行能安全交给交互 shell 的字节。
 
-原来的做法是把命令拼进 `{ 命令; }; __ez=$?; printf 哨兵` 一行发下去。花括号
-组本身不改变语义，但**命令文本要经过终端行编辑**——命令里带换行、未闭合的
-引号、heredoc 时，shell 会把回车当成提前提交，剩下的行继续等引号闭合，终端
-就卡在 dquote> 续行提示上，只能 ^C 逃出来（后面排队的命令全废）。
+两条历史教训：
 
-改成先写临时脚本、再用 `. 脚本` 执行：解析交给 shell 按文件处理，引号、多行、
-注释都是文件语法；`.` 不是子 shell，cd/export 照常跨命令生效。整行只剩
-`. 路径` 与哨兵，回显一行。
+ 1. 把命令拼成 `{ 命令; }; __ez=$?; printf 哨兵` 发下去，命令文本要过终端
+    行编辑：带换行、未闭合引号、heredoc 时 shell 会把回车当提前提交，剩下
+    的行继续等引号闭合，终端卡在 dquote> 续行提示，只能 ^C 逃出来。
+ 2. 写临时脚本再 `. 脚本`（source）解决了上面的问题，但脚本里任何一条
+    `exit 1` 都会把**交互 shell 自己**结束——构建脚本末尾写 exit 1 太常见，
+    实测一条命令就把终端标签弄没了。
 
-Windows 没有 source 语义，保留原来的单行包装。
+定稿做法：命令先落临时脚本，再用 `"$SHELL" 脚本` 在**子进程**里跑——解析按
+文件走，exit/exec 只结束子进程，交互 shell 毫发无损。代价是 cd/export 不再
+跨命令生效，所以「只改变 shell 状态的单行命令」（cd / export / 赋值 / alias
+等）仍直接在交互 shell 里执行，跨命令的 cd、export 语义保持不变。
+
+Windows 没有这套东西，保留原来的单行包装。
 */
 package service
 
@@ -37,19 +42,27 @@ func sendLine(cmd, token string) (line string, cleanup func()) {
 	cleanup = func() {}
 	sentinel := fmt.Sprintf(`printf "\033]7777;%s;%%s\007" "$__ez"`, token)
 	if runtime.GOOS != "windows" {
+		/* 只改 shell 状态的单行命令留在交互 shell 里执行（cd/export 跨命令有效） */
+		if isStatefulCommand(cmd) {
+			return fmt.Sprintf("{ %s; }; __ez=$?; %s", strings.TrimSpace(cmd), sentinel), cleanup
+		}
 		if f, err := os.CreateTemp("", "ez-term-*.sh"); err == nil {
 			name := f.Name()
-			_, werr := f.WriteString(cmd + "\n")
+			/* trap EXIT 里删自己：脚本提前 exit 也能清掉，且不用把路径再写一遍
+			   在发送行里（行越短，终端折行产生的回显残片越少） */
+			_, werr := f.WriteString("trap 'rm -f -- \"$0\"' EXIT\n" + cmd + "\n")
 			cerr := f.Close()
 			if werr == nil && cerr == nil {
 				q := shQuote(name)
-				return fmt.Sprintf(". %s; __ez=$?; rm -f %s; %s", q, q, sentinel),
+				/* "$SHELL" 跑脚本：与用户交互 shell 同款解释器（zsh 语法不失效），
+				   而 exit/exec 只结束这个子进程，不会带走终端 */
+				return fmt.Sprintf(`"$SHELL" %s; __ez=$?; %s`, q, sentinel),
 					func() { _ = os.Remove(name) }
 			}
 			_ = os.Remove(name)
 		}
 	}
-	/* 命令以 & 结尾时用空格代替分号，否则 `{ xxx &; }` 是语法错误。 */
+	/* 兜底：命令以 & 结尾时用空格代替分号，否则 `{ xxx &; }` 是语法错误。 */
 	sep := ";"
 	if strings.HasSuffix(strings.TrimSpace(cmd), "&") {
 		sep = ""
@@ -57,9 +70,115 @@ func sendLine(cmd, token string) (line string, cleanup func()) {
 	return fmt.Sprintf("{ %s%s }; __ez=$?; %s", cmd, sep, sentinel), cleanup
 }
 
+/*
+isStatefulCommand 判断命令是否「只改变交互 shell 的状态」：单行，且首个词是
+cd/export/alias 这类内建。这类命令必须留在交互 shell 里，否则 cd 不跨命令。
+含 ; & | 或换行的一律不算（一条里有别的动作，交给子进程更安全）。
+*/
+func isStatefulCommand(cmd string) bool {
+	s := strings.TrimSpace(cmd)
+	if s == "" || strings.ContainsAny(s, "\n\r;&|") {
+		return false
+	}
+	/* VAR=value 形式的赋值（含 export 前缀） */
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return false
+	}
+	if i := strings.IndexByte(fields[0], '='); i > 0 && isIdent(fields[0][:i]) {
+		return true
+	}
+	if fields[0] == "export" && len(fields) > 1 {
+		if i := strings.IndexByte(fields[1], '='); i > 0 && isIdent(fields[1][:i]) {
+			return true
+		}
+		return false
+	}
+	switch fields[0] {
+	case "cd", "pushd", "popd", "unset", "alias", "unalias", "shopt", "set":
+		return true
+	}
+	return false
+}
+
+func isIdent(s string) bool {
+	for i, r := range s {
+		switch {
+		case r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z'):
+		case i > 0 && r >= '0' && r <= '9':
+		default:
+			return false
+		}
+	}
+	return s != ""
+}
+
 /* shQuote 用单引号包住路径（临时目录可能含空格）。 */
 func shQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+/*
+joinWrapped 把被终端宽度的硬折行拼回逻辑行。
+
+PTY 只有 cols 列：一条 3000 字符的 JSON 会被切成二十几行，行号与原文都对不上，
+problems 指的行号也跟着偏。判定很直接——显示宽度写满 cols 的行必然是被截断
+的，下一行就是它的续行。
+
+宽度按 East Asian Wide/Fullwidth 占 2 列估算（中文、全角标点）；不追求精确的
+字符宽度表，差一两列只影响极少数边界行是否拼回去。
+*/
+func joinWrapped(lines []string, cols int) []string {
+	if cols <= 0 || len(lines) < 2 {
+		return lines
+	}
+	out := make([]string, 0, len(lines))
+	var cur strings.Builder
+	for _, l := range lines {
+		cur.WriteString(l)
+		if dispWidth(l) < cols {
+			out = append(out, cur.String())
+			cur.Reset()
+		}
+		/* 写满一整屏宽：可能还有续行，先留着 */
+	}
+	if cur.Len() > 0 {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+/* dispWidth 估算一行的显示列数（CJK 宽字符按 2 列）。 */
+func dispWidth(s string) int {
+	w := 0
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			w += 4
+		case isWideRune(r):
+			w += 2
+		default:
+			w++
+		}
+	}
+	return w
+}
+
+/* isWideRune 粗略判定东亚宽字符（覆盖常见区间，含 emoji）。 */
+func isWideRune(r rune) bool {
+	switch {
+	case r >= 0x1100 && r <= 0x115F, // Hangul Jamo
+		r >= 0x2E80 && r <= 0xA4CF, // CJK 部首、汉字、假名、注音
+		r >= 0xAC00 && r <= 0xD7A3, // Hangul 音节
+		r >= 0xF900 && r <= 0xFAFF, // CJK 兼容汉字
+		r >= 0xFE30 && r <= 0xFE6F, // CJK 兼容形式
+		r >= 0xFF00 && r <= 0xFF60, // 全角 ASCII
+		r >= 0xFFE0 && r <= 0xFFE6,
+		r >= 0x1F300 && r <= 0x1FAFF, // emoji
+		r >= 0x20000 && r <= 0x3FFFD: // CJK 扩展 B 及以后
+		return true
+	}
+	return false
 }
 
 /*
@@ -81,29 +200,4 @@ func shapeSendOutput(lines []string) (string, string) {
 	out = append(out, lines[len(lines)-sendKeepTail:]...)
 	return strings.Join(out, "\n"),
 		fmt.Sprintf("输出共 %d 行，已保留头 %d + 尾 %d 行", len(lines), sendKeepHead, sendKeepTail)
-}
-
-/*
-shellExitsShell 判断命令里是否有会终结交互 shell 的语句，返回命中的关键词。
-
-终端是登录 shell 的 PTY：一条 `exit` 会把 shell 连同会话一起结束，用户面前
-的标签直接消失——命令"成功"了，终端却没了，本轮后续操作也全断。这类命令在
-写入前就拒掉，让模型改用子 shell 测退出码（bash -c 'exit 3'）。
-
-判定按 `;` `&&` `||` `|` 换行切段、看段首词：引号内的分号会多切几段，但那些
-段的段首不是 exit，不会误判；反过来 `echo 'a; exit'` 也切不出段首 exit。
-*/
-func shellExitsShell(cmd string) string {
-	segs := strings.FieldsFunc(cmd, func(r rune) bool {
-		return r == '\n' || r == ';' || r == '&' || r == '|'
-	})
-	for _, seg := range segs {
-		seg = strings.TrimLeft(seg, " \t\r({")
-		for _, kw := range []string{"exit", "logout"} {
-			if seg == kw || strings.HasPrefix(seg, kw+" ") || strings.HasPrefix(seg, kw+"\t") {
-				return kw
-			}
-		}
-	}
-	return ""
 }

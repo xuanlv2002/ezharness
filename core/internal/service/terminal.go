@@ -694,10 +694,8 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	if err != nil {
 		return "", err
 	}
-	/* 会终结 shell 的命令在写入前就拒掉：走了再报错，终端已经没了 */
-	if kw := shellExitsShell(cmd); kw != "" {
-		return "", fmt.Errorf("命令里有 %s：它会把终端 %s 的交互 shell 一起结束（标签直接消失）。要测退出码请放进子 shell，如 bash -c 'exit 3'", kw, id)
-	}
+	/* 会终结 shell 的命令不用再拦：常规命令都在子进程里跑（见 sendLine），
+	   脚本里的 exit/exec 只结束子进程，终端本身不受影响。 */
 	sess.mu.Lock()
 	if err := sess.claim(sessionctx.ID(ctx), sessionctx.Label(ctx)); err != nil {
 		sess.mu.Unlock()
@@ -754,6 +752,9 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	/* 输出取这次 send 之后的原始字节重放：只包含这条命令写的行，且不含哨兵
 	   （重放时被屏模型吞掉）。 */
 	rawLines, lost := replayLines(sess.ring, mark, cols, rows)
+	/* 先拼回被终端宽度截断的硬折行：否则一条长 JSON/日志被切成十几行，
+	   行号与原文都对不上，problems 指的行号也跟着偏 */
+	rawLines = joinWrapped(rawLines, cols)
 	cooked, problems := cookOutput(rawLines)
 	if lost > 0 {
 		cooked = append([]string{fmt.Sprintf("…（输出过长，前面 %d 字节已丢弃）", lost)}, cooked...)
@@ -766,6 +767,9 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	note := sendNote(done, code)
 	if shapeNote != "" {
 		note += "；" + shapeNote
+	}
+	if n := countWarnLines(cooked); n > 0 {
+		note += fmt.Sprintf("；另有 %d 行 warning（未列入 problems）", n)
 	}
 	return termResultPagedProblems(info, text, note, 0, 0, 0, problems, exitCode), nil
 }
@@ -925,10 +929,13 @@ func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset
 		return "", errTakenOver(id)
 	}
 	raw := sess.screen.allLines()
+	cols := sess.screen.cols
 	info := *sess.info()
 	sess.mu.Unlock()
 
-	cooked, problems := cookOutput(raw)
+	/* 屏幕上的行是按终端宽度硬折过的：拼回逻辑行后再算行号，read 与
+	   problems 的行号才和原文对得上 */
+	cooked, problems := cookOutput(joinWrapped(raw, cols))
 	total := len(cooked)
 	var start, end int
 	if from > 0 {
@@ -954,6 +961,9 @@ func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset
 	}
 	page := strings.Join(cooked[start:end], "\n")
 	note := "输出已整理：已去除命令回显/提示符，连续重复行已折叠"
+	if n := countWarnLines(cooked); n > 0 {
+		note += fmt.Sprintf("；另有 %d 行 warning（未列入 problems）", n)
+	}
 	return termResultPagedProblems(info, page, note, total, start+1, end, problemsInPage(problems, start+1, end), nil), nil
 }
 
