@@ -122,6 +122,9 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 				"console 读控制台(含未捕获异常与 CSP/混合内容日志,errorsOnly 只看 error,mode=clear 清空);"+
 				"network 读网络请求(index 省略=清单,index=n 取该条详情:请求/响应头+响应体;filter 过滤 URL;errorsOnly 只看失败);"+
 				"upload 给 <input type=file> 传本机文件(selector+files;非 multiple 的输入框只设第一个)。"+
+				"页面占用与接管:AI 一操作某标签,该页面即归当前会话(整轮保持),期间用户的鼠标键盘被屏蔽、地址栏锁定;"+
+				"别的会话操作同一页面会返回「正由某会话操作」。用户随时可点「接管」收回控制权——"+
+				"之后你的调用会返回「用户已接管页面」,这时**停下来如实告知用户并等待**,不要重试抢回;用户点「交还 AI」后才能继续。"+
 				"采集自建标签起就在(含首次加载),用户手动打开该标签的开发者工具时会让出槽位、期间采集暂停。"+
 				"原生 alert/confirm 一律**自动取消**(页面不会被弹窗挂住),发生时会记进控制台。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {

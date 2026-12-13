@@ -7,7 +7,11 @@
 
   let { active = false, animating = false }: { active?: boolean; animating?: boolean } = $props()
 
-  type TabInfo = { id: string; name: string; desc?: string; origin: string; url: string; title: string; loading: boolean; active: boolean; ai?: boolean; busy?: boolean }
+  type TabInfo = {
+    id: string; name: string; desc?: string; origin: string; url: string; title: string; loading: boolean; active: boolean; ai?: boolean; busy?: boolean
+    /* 页面持有者：ai=某会话在操作（期间屏蔽用户输入）；user=用户已接管（AI 被拒） */
+    holder?: { kind: 'ai' | 'user'; label?: string } | null
+  }
 
   /* desktop 壳能力（preload 注入；web 端 undefined） */
   function ezBrowser(): any | undefined {
@@ -21,10 +25,12 @@
   let content: HTMLElement | undefined = $state()
   let ro: ResizeObserver | undefined
 
-  /* 当前标签与 AI 忙碌锁：忙碌期间地址栏禁用（主进程 IPC 同样拒绝导航，
-     这里只是把锁表达在输入框上） */
+  /* 当前标签与 AI 忙碌锁：AI 占用期间地址栏禁用（主进程 IPC 同样拒绝导航，
+     这里只是把锁表达在输入框上）。占用 = 正在执行调用 或 本轮持有者。 */
   const curTab = $derived(tabs.find((t) => t.id === current))
-  const busy = $derived(!!curTab?.busy)
+  const aiHolds = $derived(curTab?.holder?.kind === 'ai')
+  const userHolds = $derived(curTab?.holder?.kind === 'user')
+  const busy = $derived(!!curTab?.busy || aiHolds)
 
   /* 地址栏跟随当前标签 url（未在编辑时） */
   $effect(() => {
@@ -141,6 +147,11 @@
           <span class="dot" class:loading={t.loading}></span>
           <span class="name">{t.title || t.name}</span>
           {#if t.ai}<span class="ai">AI</span>{/if}
+          {#if t.holder?.kind === 'user'}
+            <span class="ownbtn" role="button" tabindex="0" title="交还 AI：允许 AI 继续操作这个页面" onclick={(e) => { e.stopPropagation(); ezBrowser()?.releaseTab?.(t.id) }}>交还 AI</span>
+          {:else if t.holder?.kind === 'ai'}
+            <span class="ownbtn take" role="button" tabindex="0" title="接管：立即收回控制权，AI 对这个页面的操作会被拒绝" onclick={(e) => { e.stopPropagation(); ezBrowser()?.takeOver?.(t.id) }}>AI 操作中 · 接管</span>
+          {/if}
           <span class="x" onclick={(e) => { e.stopPropagation(); ezBrowser().close(t.id) }} role="button" tabindex="-1" title="关闭">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
               <path d="M6 6l12 12M18 6L6 18" />
@@ -168,7 +179,7 @@
         type="text"
         bind:value={addressValue}
         disabled={busy}
-        placeholder={busy ? 'AI 操作中，地址栏已锁定' : current ? '输入网址回车导航' : '新建标签后可导航'}
+        placeholder={userHolds ? '你已接管这个页面（AI 的操作已暂停）' : busy ? 'AI 操作中，地址栏已锁定' : current ? '输入网址回车导航' : '新建标签后可导航'}
         onfocus={() => (addressFocused = true)}
         onblur={() => (addressFocused = false)}
         spellcheck="false"
@@ -361,6 +372,25 @@
   }
   .address input::placeholder {
     color: var(--faint);
+  }
+  /* 页面持有者的状态钮：AI 占用时可点接管，接管后转为「交还 AI」 */
+  .ownbtn {
+    flex: none;
+    padding: 1px 6px;
+    border-radius: 999px;
+    font-size: 10px;
+    line-height: 1.5;
+    cursor: pointer;
+    background: var(--bg-soft);
+    color: var(--fg);
+  }
+  .ownbtn.take {
+    background: color-mix(in srgb, var(--accent) 16%, var(--bg));
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .ownbtn:hover {
+    filter: brightness(1.08);
   }
   .address input:disabled {
     color: var(--faint);

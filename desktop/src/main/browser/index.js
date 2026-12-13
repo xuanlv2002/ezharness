@@ -57,6 +57,7 @@ function tabList() {
   return [...tabs.entries()].map(([id, t]) => ({
     id, name: t.name, desc: t.desc || '', origin: t.origin, url: t.url, title: t.title,
     loading: t.loading, active: id === activeTab, ai: t.origin === 'AI', busy: !!t.agentBusy,
+      holder: t.holder ? { kind: t.holder.kind, label: t.holder.label || '' } : null,
   }))
 }
 
@@ -102,6 +103,68 @@ function flushTabs() {
    若执行完立刻解锁，用户根本看不到锁；连续工具调用间隔内也保持锁亮，
    表达"AI 正在这片页面上干活"。 */
 const BUSY_LINGER = 2500
+
+/*
+admit 是页面准入（同一页面同一时刻只有一个持有者）。放行返回 null，拒绝
+返回给模型的说明。owner 是调用方会话标识（core 经桥请求带过来）。
+
+- 用户已接管：AI 的调用一律拒绝——用户明确收回了控制权
+- 被别的会话占用：拒绝并告知是谁，避免两个会话同时改一张页面互相覆盖
+- 放行：本会话成为持有者，并续上占用（整轮内连续调用保持占有）
+*/
+function admit(tab, owner) {
+  if (!tab) return null // 新建标签等不针对具体页面的调用
+  if (tab.holder && tab.holder.kind === 'user') {
+    return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「交还 AI」后可继续）`
+  }
+  if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
+    return `页面 ${tab.name || tab.id} 正由「${tab.holder.label}」操作，同一页面同一时刻只能有一个会话操作`
+  }
+  if (owner) claimTab(tab, owner)
+  return null
+}
+
+/* claimTab 让会话 owner 成为页面持有者，并刷新占用续期。
+   占用跨整轮保持：AI 连续调用之间有间隔，按单次调用释放会让用户在间隙里
+   的点击与 AI 的下一步互相打架。HOLD_LINGER 内没有新调用才自动解除。 */
+const HOLD_LINGER = 20 * 1000
+function claimTab(tab, owner) {
+  if (tab.holdTimer) clearTimeout(tab.holdTimer)
+  tab.holder = { kind: 'ai', label: owner }
+  tab.holdTimer = setTimeout(() => {
+    tab.holdTimer = null
+    if (tab.holder && tab.holder.kind === 'ai') {
+      tab.holder = null
+      broadcastTabs(true)
+    }
+  }, HOLD_LINGER)
+  broadcastTabs(true)
+}
+
+/*
+takeOverTab 用户接管：立刻收回控制权，输入解锁，AI 的在途与后续调用被拒。
+不新开会话、不中断正在跑的页面脚本——只收回"谁能操作这张页面"。AI 会从
+工具返回里看到「用户已接管」并停下来告知用户。
+*/
+function takeOverTab(id) {
+  const tab = tabs.get(id)
+  if (!tab) return
+  if (tab.holdTimer) {
+    clearTimeout(tab.holdTimer)
+    tab.holdTimer = null
+  }
+  tab.agentBusy = false
+  tab.holder = { kind: 'user' }
+  broadcastTabs(true)
+}
+
+/* releaseTab 用户把页面交还 AI。 */
+function releaseTab(id) {
+  const tab = tabs.get(id)
+  if (!tab || !tab.holder || tab.holder.kind !== 'user') return
+  tab.holder = null
+  broadcastTabs(true)
+}
 
 /* markAgentBusy 给标签打/解 AI 忙碌标记。上锁立即广播，解锁延迟
    BUSY_LINGER 并把新调用视为连续活动（清掉待解锁定时器）。 */
@@ -903,6 +966,21 @@ const executors = {
     return { result: JSON.stringify(tabList()) }
   },
 
+  /* 一轮结束：core 通知释放某会话占用的全部页面（比等 linger 更及时） */
+  async release({ owner }) {
+    for (const tab of tabs.values()) {
+      if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
+        if (tab.holdTimer) {
+          clearTimeout(tab.holdTimer)
+          tab.holdTimer = null
+        }
+        tab.holder = null
+      }
+    }
+    broadcastTabs(true)
+    return { result: '{}' }
+  },
+
   async close({ tabId }) {
     if (!tabs.has(tabId)) return { result: JSON.stringify({ id: tabId, closed: true, note: '标签已不存在(幂等)' }) }
     closeTab(tabId)
@@ -948,22 +1026,45 @@ function connectBridge() {
       reply = { id: req.id, ok: false, error: `未知浏览器指令 ${req.method}` }
     } else {
       const params = req.params || {}
-      /* 执行期间给目标标签打 busy（标签条画锁）；结束后延迟释放，瞬时
-         调用也看得见锁 */
       const tab = params.tabId ? tabs.get(params.tabId) : null
+      const owner = typeof req.owner === 'string' ? req.owner : ''
+      /* 页面准入：同一页面同一时刻只被一个持有者操作。
+         - 用户已接管 → AI 的调用一律拒绝（直到用户交还）
+         - 被别的会话占用 → 拒绝并告知是谁
+         - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
+      const denied = admit(tab, owner)
+      if (denied) {
+        reply = { id: req.id, ok: false, error: denied }
+      } else {
       markAgentBusy(tab, true)
       try {
         const out = await exec(params)
-        reply = { id: req.id, ok: true, result: out.result, images: out.images, note: out.note }
+        /* 执行期间被用户接管：这次调用的结果不可信（页面已被人改过），
+           如实告知模型而不是把过时结果当真 */
+        if (tab && tab.holder && tab.holder.kind === 'user') {
+          reply = { id: req.id, ok: false, error: '用户已接管该页面——本次操作的结果不可信，暂停对这个页面的操作并告知用户' }
+        } else {
+          reply = { id: req.id, ok: true, result: out.result, images: out.images, note: out.note }
+        }
       } catch (err) {
         reply = { id: req.id, ok: false, error: String(err?.message || err) }
       } finally {
         markAgentBusy(tab, false)
       }
+      }
     }
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply))
   }
   const drop = () => {
+    /* 桥断了说明 core 不在了：解除全部 AI 占用，别让页面卡在"AI 操作中" */
+    for (const tab of tabs.values()) {
+      if (tab.holdTimer) {
+        clearTimeout(tab.holdTimer)
+        tab.holdTimer = null
+      }
+      if (tab.holder && tab.holder.kind === 'ai') tab.holder = null
+    }
+    broadcastTabs(true)
     if (bridge === ws) bridge = null
     bridgeReconnectTimer = setTimeout(() => {
       bridgeReconnectTimer = null
@@ -1036,6 +1137,9 @@ function registerIpc() {
   /* Ctrl+滚轮：preload 在页面里捕获后转发（sender 就是该标签的 webContents） */
   ipcMain.on('ez-browser:wheel-zoom', (e, dir) => zoomTab(e.sender, dir))
 
+  /* 用户接管/交还页面（浏览器页标签条上的按钮） */
+  ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
+  ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
   /* browser:// chip 定位标签（前端同时展开抽屉页） */
   ipcMain.on('ez-browser:focus-tab', (_e, tabId) => {
     if (tabs.has(tabId)) selectTab(tabId)

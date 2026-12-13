@@ -102,6 +102,9 @@ contextBridge.exposeInMainWorld('ez', {
     onRefreshRect: (cb) => ipcRenderer.on('ez-browser:refresh-rect', () => cb()),
     /* browser:// chip 定位标签（前端同时展开抽屉页） */
     focusTab: (tabId) => ipcRenderer.send('ez-browser:focus-tab', tabId),
+    /* 用户接管页面（AI 的操作立即被拒）/ 交还 AI */
+    takeOver: (tabId) => ipcRenderer.send('ez-browser:takeover', tabId),
+    releaseTab: (tabId) => ipcRenderer.send('ez-browser:release', tabId),
   },
   /* 资源页 HTML 内嵌预览（独立 WebContentsView，按窗口上报矩形） */
   preview: {

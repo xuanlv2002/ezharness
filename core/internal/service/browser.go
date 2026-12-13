@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"ezharness/core/internal/warp/sessionctx"
 )
 
 /* 桥调用等待上限分档：交互动作可等页面响应，快操作秒级，轮首快照不能拖住轮。 */
@@ -36,6 +38,9 @@ type bridgeRequest struct {
 	ID     int64          `json:"id"`
 	Method string         `json:"method"`
 	Params map[string]any `json:"params"`
+	/* Owner 是发起调用的会话标识：桌面侧据此实现「同一页面同一时刻只被一个
+	   会话操作」，被别人占用时拒绝并告知是谁。 */
+	Owner string `json:"owner,omitempty"`
 }
 
 /* bridgeReply 是 desktop → core 的回执帧。 */
@@ -48,8 +53,11 @@ type bridgeReply struct {
 	Note   string   `json:"note,omitempty"`   // 附加说明(如整页超出屏数上限)
 }
 
-/* BrowserService 是浏览器门面：桥优先、无头兜底（桥连接期间不切后端——
-标签属于各自后端，中途切换会让 tabId 失效）。 */
+/*
+	BrowserService 是浏览器门面：桥优先、无头兜底（桥连接期间不切后端——
+
+标签属于各自后端，中途切换会让 tabId 失效）。
+*/
 type BrowserService struct {
 	mu         sync.Mutex
 	writeMu    sync.Mutex // WS 单写者
@@ -171,7 +179,7 @@ func (s *BrowserService) call(ctx context.Context, method string, params map[str
 	s.pending[id] = ch
 	s.mu.Unlock()
 
-	payload, err := json.Marshal(bridgeRequest{ID: id, Method: method, Params: params})
+	payload, err := json.Marshal(bridgeRequest{ID: id, Method: method, Params: params, Owner: sessionctx.Label(ctx)})
 	if err == nil {
 		s.writeMu.Lock()
 		wctx, wcancel := context.WithTimeout(context.Background(), bridgeWriteTimeout)
@@ -206,6 +214,20 @@ func (s *BrowserService) call(ctx context.Context, method string, params map[str
 		s.mu.Unlock()
 		return bridgeReply{}, fmt.Errorf("浏览器操作超时(%v)", timeout)
 	}
+}
+
+/*
+ReleaseOwner 一轮结束时通知桌面：该会话占用的页面全部释放。
+
+占用跨整轮保持（AI 连续调用之间有间隔，按单次调用释放会让用户在间隙里的
+点击与 AI 的下一步互相打架），所以必须有一个明确的"这轮做完了"信号——轮
+结束就是它。桥没连上或通知失败都无妨：桌面侧另有 linger 兜底。
+*/
+func (s *BrowserService) ReleaseOwner(ctx context.Context, owner string) {
+	if owner == "" {
+		return
+	}
+	_, _ = s.call(ctx, "release", map[string]any{"owner": owner}, 3*time.Second)
 }
 
 func bridgeTimeout(timeoutMs, fallbackMs, maxMs int) time.Duration {
@@ -422,8 +444,11 @@ func (s *BrowserService) saveShots(tabID string, images []string, shotNote, note
 	return head + "\n" + strings.Join(markers, "\n"), nil
 }
 
-/* imageNote 把看图目的压成单行标记属性值(空白折叠、双引号换单引号,
-属性正则才安全)。 */
+/*
+	imageNote 把看图目的压成单行标记属性值(空白折叠、双引号换单引号,
+
+属性正则才安全)。
+*/
 func imageNote(s string) string {
 	return strings.ReplaceAll(strings.Join(strings.Fields(s), " "), `"`, `'`)
 }
