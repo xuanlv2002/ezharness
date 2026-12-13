@@ -43,6 +43,12 @@ cd ..
 
 echo [build] packaging desktop (electron-builder)...
 cd desktop
+
+rem 镜像给环境变量（electron-builder 官方入口）：npm 11 开始警告 .npmrc 里的
+rem 未知键（electron_mirror），下个大版本不再传给生命周期脚本
+set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/
+set ELECTRON_BUILDER_BINARIES_MIRROR=https://npmmirror.com/mirrors/electron-builder-binaries/
+
 call npx electron-builder --win --publish never --config.directories.output=../release/v%VERSION%
 if errorlevel 1 exit /b 1
 cd ..

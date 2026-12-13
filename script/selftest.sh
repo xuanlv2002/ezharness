@@ -62,7 +62,11 @@ stop_all
 # 基本不通，曾因此卡了 4 分多钟（npm 本身走 npmmirror，Electron 二进制是另一下载器）
 if [ ! -x desktop/node_modules/.bin/electron ] || [ ! -d desktop/node_modules/electron/dist ]; then
   echo "[selftest] installing Electron runtime (npmmirror)..."
-  ( cd desktop && [ -d node_modules ] || npm install )
+  # 镜像给环境变量（electron 官方入口）：npm 11 开始警告 .npmrc 里的未知键，
+  # 下个大版本不再传给生命周期脚本
+  ( cd desktop && [ -d node_modules ] || ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" \
+      ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" \
+      npm install )
   ( cd desktop && ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" node node_modules/electron/install.js )
 fi
 

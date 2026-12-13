@@ -139,7 +139,11 @@ echo "[dev] 版本 ${VERSION}（开发版与正式版可同时运行）"
 
 if [ ! -d desktop/node_modules ]; then
   echo "[dev] installing desktop deps..."
-  ( cd desktop && npm install )
+  # 镜像走环境变量而不是 .npmrc：npm 11 已警告 .npmrc 里的未知键（electron_mirror）
+  # 下个大版本将不再传给生命周期脚本，届时 electron 会改从 GitHub 拉二进制（国内不通）
+  ( cd desktop && ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/" \
+      ELECTRON_BUILDER_BINARIES_MIRROR="https://npmmirror.com/mirrors/electron-builder-binaries/" \
+      npm install )
 fi
 
 echo "[dev] starting desktop..."
