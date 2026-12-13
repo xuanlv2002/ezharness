@@ -345,7 +345,7 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	sess, _ := s.Get(info.ID)
 
 	/* 会话 A 起一个在途任务：占用终端，清单里可见 */
-	out, err := s.RunTerm(ctxA, info.ID, "sleep 3; echo job-done")
+	out, err := s.RunTerm(ctxA, info.ID, "sleep 1; echo job-done")
 	if err != nil {
 		t.Fatalf("A run: %v", err)
 	}
@@ -374,12 +374,19 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 		t.Fatalf("接管后 run 应被拒: %v", err)
 	}
 
-	/* 交还 AI：恢复可用（短命令，send 静默即返回） */
+	/* 交还 AI：有在途任务时 send 仍被拒（不能往它的输入流里插命令） */
 	if err := s.ReleaseTerm(info.ID); err != nil {
 		t.Fatalf("release: %v", err)
 	}
+	if _, err := s.SendTerm(ctxA, info.ID, "echo during"); err == nil || !strings.Contains(err.Error(), "在跑") {
+		t.Fatalf("任务在途时 send 应被拒: %v", err)
+	}
+	/* 等任务结束，之后 send 恢复可用 */
+	if _, err := s.TermJobResult(ctxA, info.ID, r.Job, 10*time.Second, 0, 0); err != nil {
+		t.Fatalf("result: %v", err)
+	}
 	if _, err := s.SendTerm(ctxA, info.ID, "echo again"); err != nil {
-		t.Fatalf("交还后应可用: %v", err)
+		t.Fatalf("交还且任务结束后应可用: %v", err)
 	}
 }
 
@@ -398,8 +405,10 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 
 	/* A 在两个终端上各起一个在途任务 → 都被 A 占用 */
-	_, _ = s.RunTerm(ctxA, a.ID, "sleep 5")
-	_, _ = s.RunTerm(ctxA, b.ID, "sleep 5")
+	outA, _ := s.RunTerm(ctxA, a.ID, "sleep 1")
+	var jrA termResult
+	_ = json.Unmarshal([]byte(outA), &jrA)
+	_, _ = s.RunTerm(ctxA, b.ID, "sleep 1")
 	/* 用户接管第二个：这是用户的决定 */
 	_ = s.TakeOverTerm(b.ID)
 
@@ -415,8 +424,11 @@ func TestTermReleaseOwnerOnTurnEnd(t *testing.T) {
 	if !byID[b.ID].TakenOver {
 		t.Fatalf("用户接管的终端不能被轮结束改掉: %+v", byID[b.ID])
 	}
-	/* 释放后谁都能锁 */
+	/* 等 a 上的任务跑完，之后谁都能锁（有任务在途时 send 会被拒，是另一条规则） */
+	if _, err := s.TermJobResult(context.Background(), a.ID, jrA.Job, 10*time.Second, 0, 0); err != nil {
+		t.Fatalf("result: %v", err)
+	}
 	if _, err := s.SendTerm(context.Background(), a.ID, "echo free"); err != nil {
-		t.Fatalf("释放后应可被任意会话锁定: %v", err)
+		t.Fatalf("释放且任务结束后应可被任意会话锁定: %v", err)
 	}
 }

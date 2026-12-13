@@ -466,6 +466,13 @@ function __ezAbsRect(el) {
   }
   return r
 }
+/* eval 走的是间接 eval（全局作用域），看不到本段里用 function 声明的函数——
+   所以显式挂到 globalThis 上，用户的 eval 脚本才能用 __ezOne/__ezAll。
+   前缀 __ez 足够独特，与页面自身脚本重名的概率可忽略。 */
+globalThis.__ezRoots = __ezRoots
+globalThis.__ezAll = __ezAll
+globalThis.__ezOne = __ezOne
+globalThis.__ezAbsRect = __ezAbsRect
 `
 
 /* runDeep 在页面里执行一段代码（带深查询前置）。code 是 IIFE 体，可 return。 */
@@ -923,6 +930,10 @@ const executors = {
     const tab = tabOf(tabId)
     const wc = tab.view.webContents
     await waitIdle(wc, 3000)
+    /* 先把深查询辅助挂到页面全局：用户评本里头就能用 __ezOne/__ezAll
+       （间接 eval 是全局作用域，不先挂就只是 ReferenceError）。
+       只做一次：页面导航后全局对象会丢，所以每次 eval 前补一次（挂载很轻）。 */
+    await wc.executeJavaScript(`(() => { ${DEEP_JS} })()`, true).catch(() => {})
     /* 主进程先解析包装(语法错误在这里拦下),页面侧只负责执行与异常透传 */
     const wrapped = wrapEval(js)
     const script = `(async (src) => await (0, eval)('(async()=>{try{return await('+src+')}catch(e){throw new Error((e&&(e.stack||e.message))||String(e))}})()'))(${JSON.stringify(wrapped)})`
@@ -954,7 +965,7 @@ const executors = {
       return out
     `).catch(() => [])
     if (deformed && deformed.length) {
-      text += `\n⚠ 你改动了页面全局视觉属性（${deformed.join('、')}）——这会持续偏移所有元素坐标、selector 截图会截到空白。还原用 action=reset`
+      text += `\n⚠ 你改动了页面全局视觉属性（${deformed.join('、')}）——这会持续偏移所有元素坐标、selector 截图会截到空白。还原：再 eval 一句把对应属性置空（如 \`document.body.style.zoom=''\` / \`document.documentElement.style.transform=''\`）`
     }
     return { result: JSON.stringify({ ...tabState(tab.id), output: text }) }
   },

@@ -56,6 +56,22 @@ total 是清洗后的行数（折叠后的计数已体现在行内容里）。pr
 足够定位病因又不至于把上下文又灌满。
 */
 func cookOutput(lines []string) (out []string, problems []problemHit) {
+	return cookOutputWithEcho(lines, "")
+}
+
+/*
+cookSent 是 send 专用的整理：先剥掉命令回显（回显里常含 error/warning
+字样，不剥就会误报成问题行），其余步骤同 cookOutput。
+*/
+func cookSent(lines []string, cmd string) (out []string, problems []problemHit) {
+	return cookOutputWithEcho(lines, cmd)
+}
+
+/* cookOutputWithEcho echoCmd 非空时先剥 send 的命令回显（run 的回显由包装标志定位）。 */
+func cookOutputWithEcho(lines []string, echoCmd string) (out []string, problems []problemHit) {
+	if echoCmd != "" {
+		lines = stripSentEcho(lines, echoCmd)
+	}
 	lines = stripEcho(lines)
 	lines = trimBlankEdges(lines)
 	lines = stripPrompt(lines)
@@ -71,6 +87,46 @@ func cookOutput(lines []string) (out []string, problems []problemHit) {
 		}
 	}
 	return lines, problems
+}
+
+/*
+stripSentEcho 剥掉 send 动作的命令回显。
+
+send 发的是裸命令（不包子 shell、不挂哨兵，为了保留交互输入的能力），
+所以 stripEcho 里那套“按包装标志定位”的办法用不了——回显会完整留在输出
+里。回显里很可能含 error/warning 字样（如 grep 一个错误日志、或命令本身就
+叫 `./check-errors.sh`），不清掉就会被当问题行误报。
+
+做法：把行去空白后拼接，第一处包含“命令去空白后的文本”就说明回显到那里
+结束，之后的才是真输出。折行不影响（去空白拼接后自然接上），提示符在
+前面也不影响（Contains）。找不到时原样返回（命令没回显 / 是交互输入）。
+*/
+func stripSentEcho(lines []string, cmd string) []string {
+	needle := squash(decodeEscapes(cmd))
+	if needle == "" {
+		return lines
+	}
+	var acc strings.Builder
+	for i, line := range lines {
+		acc.WriteString(squash(line))
+		if strings.Contains(acc.String(), needle) {
+			return lines[i+1:]
+		}
+	}
+	return lines
+}
+
+/* squash 去掉所有空白字符（比较回显与命令文本用）。 */
+func squash(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
 }
 
 /*

@@ -837,6 +837,13 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 		sess.mu.Unlock()
 		return "", err
 	}
+	/* 有 run 任务在跑时不能 send：命令会排进 stdin，和长任务抢输入，
+	   输出交错、退出码也乱。长任务期间要拿结果就 result，要中止就发
+	   \u0003（但那是用户的事，AI 不该盲插）。 */
+	if running := sess.firstRunningJob(); running != "" {
+		sess.mu.Unlock()
+		return "", fmt.Errorf("终端 %s 上有任务 %s 在跑，send 会排进它的输入流、造成输出交错。先 action=result job=%s 等它结束", id, running, running)
+	}
 	sess.lastOut = time.Now() // 静默计时从写入起算
 	before := sess.screen.visible()
 	sess.mu.Unlock()
@@ -852,8 +859,9 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	info := *sess.info()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
-	/* send 的输出同样过整理层：短命令的报错也要能一眼看到，别让它埋在一堆提示符里 */
-	cooked, problems := cookOutput(strings.Split(text, "\n"))
+	/* send 的输出同样过整理层：先剥命令回显（回显里可能含 error/warning
+	   字样，不剥会被当问题行误报），再去回显/提示符、折叠重复 */
+	cooked, problems := cookSent(strings.Split(text, "\n"), cmd)
 	return termResultPagedProblems(info, strings.Join(cooked, "\n"), sendNote(exited, timedOut, idle), 0, 0, 0, problems), nil
 }
 
@@ -1124,7 +1132,16 @@ ReadTerm 读终端末尾一段（默认 100 行）——现在给的是**整理�
 offset 从末尾往回跳过多少行（按整理后的行数算）；返回的 nextOffset
 就是继续往前翻该传的值。没有增量游标，读多少次都是同一份快照。
 */
-func (s *TerminalService) ReadTerm(id string, lines, offset int) (string, error) {
+/*
+ReadTerm 读终端的一段（默认末尾 100 行）。
+
+定位有两种参数，二选一（同时给时 from 优先）：
+  - from: 绝对行号（1 基，含），符合直觉的“从第几行开始”；到 from+lines 为止
+  - offset: 从末尾往回跳多少行（offset=0 = 末尾页；nextOffset 就是这个值）
+
+输出已经过整理层：剥掉命令回显与提示符、折叠连续重复行，并附带本页的问题行。
+*/
+func (s *TerminalService) ReadTerm(id string, lines, offset, from int) (string, error) {
 	sess, err := s.Get(id)
 	if err != nil {
 		return "", err
@@ -1145,13 +1162,27 @@ func (s *TerminalService) ReadTerm(id string, lines, offset int) (string, error)
 
 	cooked, problems := cookOutput(raw)
 	total := len(cooked)
-	end := total - offset
-	if end < 0 {
-		end = 0
-	}
-	start := end - lines
-	if start < 0 {
-		start = 0
+	var start, end int
+	if from > 0 {
+		/* 绝对行号：从 from 开始往后读（符合直觉） */
+		start = from - 1
+		if start > total {
+			start = total
+		}
+		end = start + lines
+		if end > total {
+			end = total
+		}
+	} else {
+		/* 从末尾往回跳 */
+		end = total - offset
+		if end < 0 {
+			end = 0
+		}
+		start = end - lines
+		if start < 0 {
+			start = 0
+		}
 	}
 	page := strings.Join(cooked[start:end], "\n")
 	note := "输出已整理：已去除命令回显/提示符，连续重复行已折叠"
