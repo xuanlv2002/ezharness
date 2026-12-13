@@ -199,13 +199,13 @@ func TestBuildServersEnabledFilter(t *testing.T) {
 }
 
 /*
-卸载头、尾摘要各随阈值分档但封顶：默认 4096 → 每侧 512，大阈值最多 1KB，极小
+卸载头、尾摘要各随阈值分档但封顶：默认 10240 → 每侧 1024，大阈值最多 1KB，极小
 阈值不超过一半。不能与阈值等长，否则多个大结果很快又把上下文灌满。
 */
 func TestOffloadHeadFollowsThreshold(t *testing.T) {
 	cases := []struct{ threshold, want int }{
-		{0, 512},
-		{-1, 512},
+		{0, 1024},
+		{-1, 1024},
 		{100, 50},
 		{1024, 256},
 		{4096, 512},

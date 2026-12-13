@@ -303,7 +303,7 @@ export interface Settings {
   closeToTray?: boolean
   petEnabled?: boolean // 桌面悬浮球（desktop 壳启动时读取；关=不建窗，右键/设置页可切换）
   maxIterations?: number // 单轮最大模型迭代次数（0/空 = 默认 64，上限 128）
-  offloadThreshold?: number // 工具结果卸载阈值（字节，0 = 默认 4096；超过即卸载到文件只留摘要）
+  offloadThreshold?: number // 工具结果卸载阈值（字节，0 = 默认 10240；超过即卸载到文件只留摘要）
   debugMode?: boolean // 调试模式：模型完整输入写进日志（即改即生效）
   /* 生成类模型每日配额（0 = 默认 image 20 / audio 20 / video 3；agent 工具与 OpenAPI 同一计数） */
   genQuotaImage?: number

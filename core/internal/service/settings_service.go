@@ -48,7 +48,7 @@ type SettingsView struct {
 	PetEnabled       *bool   `json:"petEnabled,omitempty"`
 	MaxIterations    *int    `json:"maxIterations,omitempty"`
 	DebugMode        *bool   `json:"debugMode,omitempty"`
-	OffloadThreshold *int    `json:"offloadThreshold,omitempty"` // 工具结果卸载阈值（字节，0=默认 4096）
+	OffloadThreshold *int    `json:"offloadThreshold,omitempty"` // 工具结果卸载阈值（字节，0=默认 10240）
 	GenQuotaImage    *int    `json:"genQuotaImage,omitempty"`    // 生成类每日配额（0=默认 20；image 按张计）
 	GenQuotaAudio    *int    `json:"genQuotaAudio,omitempty"`    // 0=默认 20；audio 按次计
 	GenQuotaVideo    *int    `json:"genQuotaVideo,omitempty"`    // 0=默认 3；video 按次计
@@ -95,7 +95,7 @@ func (s *SettingsService) Update(ctx context.Context, v SettingsView) error {
 	}
 	if v.OffloadThreshold != nil {
 		if *v.OffloadThreshold < 0 || *v.OffloadThreshold > 1048576 {
-			return errors.New("工具卸载阈值需在 0-1048576 字节之间（0 = 默认 4096）")
+			return errors.New("工具卸载阈值需在 0-1048576 字节之间（0 = 默认 10240）")
 		}
 		st.OffloadThreshold = *v.OffloadThreshold
 	}

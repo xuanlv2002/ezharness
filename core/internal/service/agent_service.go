@@ -194,6 +194,11 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if maxIters > 128 {
 		maxIters = 128
 	}
+	/* 卸载阈值同样回落代码里的出厂值：零值设置快照不能把默认打回 ezloop 的 4096 */
+	offloadTh := st.OffloadThreshold
+	if offloadTh <= 0 {
+		offloadTh = domain.DefaultOffloadThreshold
+	}
 
 	prefs := s.Sess.Prefs()
 	main := a.Hub.ModelsSnapshot().ResolveMain(prefs.ActiveModel)
@@ -417,10 +422,10 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 					return filepath.ToSlash(p)
 				})),
 			mcpHook,
-			offload.New(s.Fsys, offload.WithThreshold(st.OffloadThreshold),
+			offload.New(s.Fsys, offload.WithThreshold(offloadTh),
 				/* 头、尾摘要各随阈值分档但封顶（默认 512，最大 1KB），
 				   避免阈值调大后卸载结果仍占满上下文。 */
-				func(o *offload.Options) { o.Head = offloadHead(st.OffloadThreshold) },
+				func(o *offload.Options) { o.Head = offloadHead(offloadTh) },
 				offload.WithSkip(askuser.ToolName, task.ToolName, skilltool.ToolName), offload.WithReplayTool("read_file"),
 				offload.WithAbs(func(p string) string { // 提示给绝对路径：模型不知道 FS 挂载基准，按工作目录拼相对路径必错
 					if abs, err := filepath.Abs(p); err == nil {
@@ -488,13 +493,12 @@ func (a *AgentService) Reassemble(st domain.Settings) error {
 }
 
 // offloadHead 返回卸载后头、尾各保留的字节数：随阈值分档但封顶。
-// 默认阈值 4096 → 每侧 512 字节；阈值 >= 8192 时每侧最多 1024；
-// 极小阈值下每侧不超过阈值一半。卸载的目的是缩小上下文，摘要若与阈值
+// 默认阈值 10240 → 每侧 1024 字节（封顶）；极小阈值下每侧不超过阈值一半。卸载的目的是缩小上下文，摘要若与阈值
 // 等长，多个大结果很快又把上下文灌满，模型仍要 read_file 补细节，
 // 等于两头都输。
 func offloadHead(threshold int) int {
 	if threshold <= 0 {
-		threshold = offload.DefaultThreshold
+		threshold = domain.DefaultOffloadThreshold
 	}
 	head := threshold / 8
 	if head < 256 {

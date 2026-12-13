@@ -67,7 +67,8 @@ func TestSettingsDefaults(t *testing.T) {
 	t.Chdir(t.TempDir())
 	got := LoadSettings(context.Background(), osfs.OS{})
 	if got.SystemExtra != "" || got.TrimPercent != 75 || got.CloseToTray ||
-		got.MaxIterations != 0 || got.DebugMode || len(got.DisabledSkills) != 0 {
+		got.MaxIterations != 0 || got.DebugMode || len(got.DisabledSkills) != 0 ||
+		got.OffloadThreshold != domain.DefaultOffloadThreshold {
 		t.Fatalf("缺失文件应回落默认: %+v", got)
 	}
 }
@@ -117,6 +118,11 @@ func TestSettingsFileStoresOnlyDiffs(t *testing.T) {
 	data, _ := fsys.Read(context.Background(), "settings.json")
 	if strings.TrimSpace(string(data)) != "{}" {
 		t.Fatalf("全默认应写空对象，得 %s", data)
+	}
+
+	// 卸载阈值出厂值锁定：全默认写盘时它是默认的一部分，不该出现在文件里
+	if domain.DefaultOffloadThreshold != 10240 {
+		t.Fatalf("卸载阈值出厂值应为 10240，得 %d", domain.DefaultOffloadThreshold)
 	}
 
 	// 只改一项 → 文件里只有这一项；水位 0 是有效设置，必须落盘

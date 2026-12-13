@@ -3,7 +3,7 @@ Guard 是上下文兜底 ToolEndHook：估算"当前历史 tokens + 本次工具
 超出模型上下文窗口余量的结果卸载到 .ezloop/offload/，上下文只留头部
 摘要与文件路径——这是结果进入消息历史前的最后防线。
 
-与 offload 的分工：offload 按固定阈值（4096 字节）卸载常规大结果，但
+与 offload 的分工：offload 按设定阈值（默认 10240 字节，设置页可改）卸载常规大结果，但
 skip 名单与 ReplayTool 豁免的结果（read_file 等）不设防；本 hook 按
 窗口余量动态判定，专堵这些豁免漏网（如 read_file 读单行超长文件）。
 装配顺序在 offload 之后：常规大结果先被 offload 改小，到达这里的多
