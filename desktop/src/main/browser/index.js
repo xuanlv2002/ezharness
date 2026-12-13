@@ -119,9 +119,16 @@ admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调
 不靠定时器猜"AI 是不是停了"——轮结束是明确的事实。释放后页面无主，谁先调用
 谁锁定，不记旧账。
 */
-function admit(tab, owner, ownerName) {
+/* READ_ONLY_METHODS 是「只看不动」的调用：读正文/截图/看控制台/看网络/列标签。
+   用户接管期间这些**照常放行**——它们既不写页面也不抢输入，拦了只会造成
+   「用户接管后想让 AI 看看刚才发生了什么，它说不能操作」的尴尬。
+   放行也不改持有者（否则接管状态被这次读悄悄翻回 AI）。 */
+const READ_ONLY_METHODS = new Set(['read', 'screenshot', 'console', 'network', 'list', 'frames'])
+
+function admit(tab, owner, ownerName, method) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
   if (tab.holder && tab.holder.kind === 'user') {
+    if (method && READ_ONLY_METHODS.has(method)) return null // 只读：放行，且不动持有者
     return `用户已接管页面 ${tab.name || tab.id}——暂停对它的操作，告知用户并等待（用户点「释放」后可继续）`
   }
   if (tab.holder && tab.holder.kind === 'ai' && tab.holder.label && owner && tab.holder.label !== owner) {
@@ -1328,7 +1335,7 @@ function connectBridge() {
          - 用户已接管 → AI 的调用一律拒绝（直到用户释放）
          - 被别的会话占用 → 拒绝并告知是谁
          - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
-      const denied = admit(tab, owner, ownerName)
+      const denied = admit(tab, owner, ownerName, req.method)
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {

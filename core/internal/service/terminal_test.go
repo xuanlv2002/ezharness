@@ -450,8 +450,16 @@ func TestTermTakeOverReturnsImmediately(t *testing.T) {
 	}
 	_, _ = s.SendTerm(context.Background(), nr.ID, `\u0003`, 0)
 
-	if _, err := s.ReadTerm(context.Background(), nr.ID, 0, 0, 0, 0); err == nil || !strings.Contains(err.Error(), "用户已接管") {
-		t.Fatalf("接管后 read 应被拒: %v", err)
+	/* read 是只读的：接管期间照常可用（用户敲了半天想让 AI 看看发生了什么，
+	   读也不行就太别扭了）；只有 send 这种会抢输入的才拦 */
+	if out, err := s.ReadTerm(context.Background(), nr.ID, 20, 0, 0, 0); err != nil {
+		t.Fatalf("接管后 read 应仍可用: %v", err)
+	} else if strings.Contains(out, "用户已接管") {
+		t.Fatalf("read 不该返回拒绝信息: %q", out)
+	}
+	/* send 仍然被拒 */
+	if _, err := s.SendTerm(context.Background(), nr.ID, "echo x", 500); err == nil || !strings.Contains(err.Error(), "用户已接管") {
+		t.Fatalf("接管后 send 应被拒: %v", err)
 	}
 }
 

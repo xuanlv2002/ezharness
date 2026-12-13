@@ -2,8 +2,8 @@ package tools
 
 import (
 	"context"
-	"encoding/json"
 	"encoding/base64"
+	"encoding/json"
 	"fmt"
 	"mime"
 	"path/filepath"
@@ -96,8 +96,11 @@ func (t modelCallTool) Invoke(ctx context.Context, raw json.RawMessage) (string,
 	return t.invoke(ctx, *entry, types.ModelRequest{Messages: []types.Message{msg}})
 }
 
-/* LoadImages 读盘转内嵌图片（超限与坏文件直接报错，模型可自纠路径）；
-model_call 工具与 HTTP /api/open/model/call 共用。 */
+/*
+	LoadImages 读盘转内嵌图片（超限与坏文件直接报错，模型可自纠路径）；
+
+model_call 工具与 HTTP /api/open/model/call 共用。
+*/
 func LoadImages(ctx context.Context, fsys osfs.OS, paths []string) ([]types.ImagePart, error) {
 	if len(paths) > 4 {
 		return nil, fmt.Errorf("model_call: images 最多 4 张")
@@ -117,8 +120,11 @@ func LoadImages(ctx context.Context, fsys osfs.OS, paths []string) ([]types.Imag
 	return out, nil
 }
 
-/* findEntry 在三槽条目里按名找可用条目（未启用的可被直调,已关闭的不可）。
-findAnyEntry 不理会关闭态,用于把"已关闭"与"不存在"区分开报错。 */
+/*
+	findEntry 在三槽条目里按名找可用条目（未启用的可被直调,已关闭的不可）。
+
+findAnyEntry 不理会关闭态,用于把"已关闭"与"不存在"区分开报错。
+*/
 func findEntry(entries []domain.ModelEntry, name string) *domain.ModelEntry {
 	for i := range entries {
 		if entries[i].Name == name && !entries[i].Disabled {

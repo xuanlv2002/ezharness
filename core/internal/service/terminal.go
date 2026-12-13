@@ -754,11 +754,12 @@ func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset
 		truncate = 0
 	}
 	sess.mu.Lock()
-	if sess.takenOver {
-		takenErr := errTakenOver(id)
-		sess.mu.Unlock()
-		return "", takenErr
-	}
+	/* read 是**只读**的：读的是 termLog（独立于用户键盘输入的日志流），
+	既不写终端也不抢输入，用户接管期间没理由被拦。
+	
+	以前这里一律拒绝，造成一个很糟的体验：用户接管后敲了半天，想让 AI
+	「看看刚才发生了什么」，它回「用户已接管，我不能操作」——读也不行。
+	写操作（send）仍然被拦，那才是真会抢输入的。 */
 	info := *sess.info()
 	total := sess.log.lastNo()
 	if from <= 0 {
