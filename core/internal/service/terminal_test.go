@@ -327,8 +327,9 @@ func TestScreenJobSentinel(t *testing.T) {
 }
 
 /*
-终端的 AI 占用与用户接管：run 在途时占用、完成后释放；别的会话此时被拒并
-告知占用者；用户接管后 AI 的写操作一律被拒，交还后恢复。与浏览器标签同款语义。
+终端的 AI 占用与用户接管：一次调用结束锁不释放（保持到轮结束）；别的会话
+此时被拒并告知占用者；持有期间用户输入被锁；用户接管后 AI 的写操作一律被拒，
+交还后回到无主。与浏览器标签同款语义。
 */
 func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	if testing.Short() {
@@ -342,7 +343,6 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	}
 	ctxA := sessionctx.WithIdentity(context.Background(), "sess-A", "会话 A")
 	ctxB := sessionctx.WithIdentity(context.Background(), "sess-B", "会话 B")
-	sess, _ := s.Get(info.ID)
 
 	/* 会话 A 起一个在途任务：占用终端，清单里可见 */
 	out, err := s.RunTerm(ctxA, info.ID, "sleep 1; echo job-done")
@@ -351,16 +351,25 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	}
 	var r termResult
 	_ = json.Unmarshal([]byte(out), &r)
-	sess.mu.Lock()
-	owner, busy := sess.owner, sess.aiBusy
-	sess.mu.Unlock()
-	if owner != "sess-A" || !busy {
-		t.Fatalf("在途任务应占用: owner=%q busy=%v", owner, busy)
+	if list := s.List(); list[0].Owner != "会话 A" || !list[0].AIbusy {
+		t.Fatalf("在途任务应占用: %+v", list)
 	}
 
 	/* 会话 B 来操作：被拒，并告知占用者 */
 	if _, err := s.SendTerm(ctxB, info.ID, "echo from-b"); err == nil || !strings.Contains(err.Error(), "会话 A") {
 		t.Fatalf("B 应被拒并告知占用者: %v", err)
+	}
+	/* 用户手敲：AI 持有期间同样被锁 */
+	if err := s.UserInput(info.ID, []byte("echo user\r")); err == nil || !strings.Contains(err.Error(), "输入已锁定") {
+		t.Fatalf("AI 持有时用户输入应被拒: %v", err)
+	}
+
+	/* 任务跑完后锁仍然在：一次调用结束不等于轮结束 */
+	if _, err := s.TermJobResult(ctxA, info.ID, r.Job, 10*time.Second, 0, 0); err != nil {
+		t.Fatalf("result: %v", err)
+	}
+	if list := s.List(); list[0].Owner != "会话 A" || !list[0].AIbusy {
+		t.Fatalf("任务结束后占用应保持到轮结束: %+v", list)
 	}
 
 	/* 用户接管：AI 的写操作一律被拒，占用清除（在跑的命令不受影响） */
@@ -373,20 +382,29 @@ func TestTermTakeOverAndOwnerLock(t *testing.T) {
 	if _, err := s.RunTerm(context.Background(), info.ID, "echo x"); err == nil || !strings.Contains(err.Error(), "用户已接管") {
 		t.Fatalf("接管后 run 应被拒: %v", err)
 	}
+	/* 接管后用户能敲 */
+	if err := s.UserInput(info.ID, []byte("echo user-ok\r")); err != nil {
+		t.Fatalf("接管后用户输入应可用: %v", err)
+	}
 
-	/* 交还 AI：有在途任务时 send 仍被拒（不能往它的输入流里插命令） */
+	/* 交还 AI：回到无主，会话 A 可以重新锁上 */
 	if err := s.ReleaseTerm(info.ID); err != nil {
 		t.Fatalf("release: %v", err)
 	}
-	if _, err := s.SendTerm(ctxA, info.ID, "echo during"); err == nil || !strings.Contains(err.Error(), "在跑") {
-		t.Fatalf("任务在途时 send 应被拒: %v", err)
-	}
-	/* 等任务结束，之后 send 恢复可用 */
-	if _, err := s.TermJobResult(ctxA, info.ID, r.Job, 10*time.Second, 0, 0); err != nil {
-		t.Fatalf("result: %v", err)
+	if list := s.List(); list[0].TakenOver || list[0].AIbusy {
+		t.Fatalf("交还后应回到无主: %+v", list)
 	}
 	if _, err := s.SendTerm(ctxA, info.ID, "echo again"); err != nil {
-		t.Fatalf("交还且任务结束后应可用: %v", err)
+		t.Fatalf("交还后应可被 AI 重新锁定: %v", err)
+	}
+
+	/* 轮结束：会话 A 的占用释放，谁的输入都放行 */
+	s.ReleaseOwner(context.Background(), "sess-A")
+	if list := s.List(); list[0].Owner != "" || list[0].AIbusy {
+		t.Fatalf("轮结束后占用应释放: %+v", list)
+	}
+	if err := s.UserInput(info.ID, []byte("echo free\r")); err != nil {
+		t.Fatalf("轮结束后用户输入应可用: %v", err)
 	}
 }
 

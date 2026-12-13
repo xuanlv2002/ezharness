@@ -73,6 +73,19 @@
     if (s) void termManager.close(s.id)
   }
 
+  /* 当前终端持有人：AI 持有（输入锁死）或用户接管（AI 被拒） */
+  const curInfo = $derived(sessions.find((s) => s.id === current))
+  const curLocked = $derived(!!curInfo && !curInfo.takenOver && !!curInfo.aiBusy)
+
+  /* AI 持有期间屏蔽键入（xterm 原生 disableStdin，连本地回显都没有）：
+     与浏览器页面同款——用户只能点「接管」拿回控制权，不能人机同时写同一个 PTY */
+  $effect(() => {
+    for (const s of sessions) {
+      const t = terms.get(s.id)
+      if (t) t.term.options.disableStdin = !s.takenOver && !!s.aiBusy
+    }
+  })
+
   /* 终端双色板：跟应用主题（暗板取 GitHub Dark 系，ANSI 全段在深底上可辨）。 */
   const TERM_THEMES: Record<Theme, ITheme> = {
     light: {
@@ -411,6 +424,12 @@
   </div>
 
   <div class="terms" bind:this={root}>
+    {#if curLocked}
+      <div class="lockbar">
+        <span>AI 操作中 · 输入已锁定</span>
+        <button onclick={() => void termManager.takeOver(current)}>接管</button>
+      </div>
+    {/if}
     {#each sessions as s (s.id)}
       <div class="holder" class:hidden={current !== s.id} use:holder={s.id}></div>
     {/each}
@@ -590,6 +609,34 @@
   .holder {
     position: absolute;
     inset: 0;
+  }
+  /* AI 持有时的输入锁提示：浮在终端顶部，点「接管」立刻拿回控制权 */
+  .lockbar {
+    position: absolute;
+    top: 6px;
+    left: 50%;
+    z-index: 2;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+    color: var(--accent);
+    font-size: var(--font-size-small);
+    box-shadow: var(--shadow-1);
+  }
+  .lockbar button {
+    border: none;
+    border-radius: 999px;
+    padding: 1px 8px;
+    font-size: var(--font-size-small);
+    font-weight: 600;
+    background: var(--accent);
+    color: #fff;
+    cursor: pointer;
   }
   .holder.hidden {
     display: none;

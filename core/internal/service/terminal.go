@@ -38,9 +38,9 @@ type TermInfo struct {
 	Desc   string `json:"desc,omitempty"` // 用途描述(创建时给出,看板提示展示)
 	Origin string `json:"origin"`         // 创建来源:"AI" / "用户" / "快应用·<应用名>"
 	Exited bool   `json:"exited"`         // shell 已退出(连接保留可看残留输出)
-	/* AI 占用与用户接管（与浏览器标签同款语义）：AI 发命令即占用，用户点「接管」
-	   后 AI 的写操作被拒，直到「交还 AI」或关终端。 */
-	AIbusy    bool   `json:"aiBusy"`          // AI 有在途命令（看板标签显示「AI 操作中」）
+	/* AI 占用与用户接管（与浏览器标签同款语义）：AI 调用即占用，占用保持到
+	   本轮 loop 结束或用户接管；用户接管后 AI 的写操作一律被拒，直到「交还 AI」。 */
+	AIbusy    bool   `json:"aiBusy"`          // AI 持有：某会话锁定中（看板标签显示「AI 操作中」）
 	TakenOver bool   `json:"takenOver"`       // 用户已接管：AI 的 send/run 被拒
 	Owner     string `json:"owner,omitempty"` // 占用的会话**展示名**（"会话 xxxx"）；互斥用内部会话 ID
 }
@@ -169,12 +169,12 @@ type TermSession struct {
 	exited       bool
 	jobs         map[string]*termJob // run 动作的异步任务(id → 状态)
 	jobSeq       int
-	aiBusy       bool // AI 有在途命令
+	aiBusy       bool // 本次调用正在执行（瞬时）
 	takenOver    bool // 用户已接管
 	needListSync bool // 占用状态变了，清单需要重新广播（锁内置位、锁外执行）
 	/* owner 是占用者的**会话 ID**（唯一，互斥与释放的键）；ownerName 是它的
-	   展示名（只给人看：拒绝提示与看板标注）。以前拿标题当键，两条同名会话
-	   会同时写同一个终端，轮结束还会释放掉别人的占用。 */
+	   展示名（只给人看：拒绝提示与看板标注）。锁的边界是「一轮 loop」：
+	   本轮结束（release-owner）或用户接管才释放，一次调用结束不清。 */
 	owner     string
 	ownerName string
 }
@@ -313,9 +313,7 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 	}
 	/* run 的完成哨兵到达：记退出码与时刻，唤住在等的 result。
 	   screen.write 在 readPump 持有 sess.mu 时调用，这里**不能再加锁**。
-	   没有其他在途任务时解除 AI 占用——但只解除**发起该任务的会话**的占用：
-	   任务发完之后这一轮结束了（资源被释放），别的会话又 claim 上同一个终端时，
-	   旧任务完成不能把别人的锁清掉。 */
+	   任务完成不释放占用：锁的边界是轮结束（release-owner），与浏览器 holder 一致。 */
 	sess.screen.onJobDone = func(jobID string, code int) {
 		j := sess.jobs[jobID]
 		if j == nil || j.done {
@@ -324,11 +322,7 @@ func (s *TerminalService) create(dir, name, desc, origin string, cols, rows int)
 		j.done, j.exitCode, j.doneAt = true, code, time.Now()
 		close(sess.condCh)
 		sess.condCh = make(chan struct{})
-		if !sess.runningJobs() && sess.owner == j.owner {
-			sess.aiBusy = false
-			sess.owner, sess.ownerName = "", ""
-			sess.needListSync = true // 清单变了：由 readPump 在锁外广播
-		}
+		sess.needListSync = true // 任务状态变了，由 readPump 在锁外广播
 	}
 	s.sessions[id] = sess
 	s.mu.Unlock()
@@ -466,16 +460,17 @@ func (j *termJob) stateWithProblems(output string, total, from, to int, problems
 
 func (sess *TermSession) info() *TermInfo {
 	return &TermInfo{ID: sess.ID, Name: sess.Name, Desc: sess.Desc, Origin: sess.Origin,
-		/* 接管后不算"AI 在操作"：控制权已回到用户，还在跑的只是接管前起的命令 */
-		Exited: sess.exited, AIbusy: !sess.takenOver && (sess.aiBusy || sess.runningJobs()),
+		/* 持有 ≠ 正在执行：一次调用结束锁仍在（保持到轮结束），与浏览器 holder 一致 */
+		Exited: sess.exited, AIbusy: !sess.takenOver && (sess.owner != "" || sess.runningJobs()),
 		TakenOver: sess.takenOver, Owner: sess.ownerName}
 }
 
 /*
 	claim 是 AI 写操作（send/run）的准入：用户已接管则拒绝；被别的会话占用也拒绝。
 
-owner 是调用方的**会话 ID**（为空 = 不区分会话，只看接管），name 是展示名只
-用于拒绝文案。必须在持有 sess.mu 时调用。
+持有保持到本轮结束（ReleaseOwner）或用户接管：同一轮内 AI 的第二次调用拿的
+还是同一把锁，别的会话始终进不来。owner 是调用方的**会话 ID**（为空 = 不区分
+会话，只看接管），name 是展示名只用于拒绝文案。必须在持有 sess.mu 时调用。
 */
 func (sess *TermSession) claim(owner, name string) error {
 	if sess.takenOver {
@@ -494,12 +489,13 @@ func (sess *TermSession) claim(owner, name string) error {
 	return nil
 }
 
-/* release 在 AI 的一次操作结束时解除占用；有在途 run 任务时保持占用。 */
+/*
+release 在一次 AI 操作结束时清掉「正在执行」标记；持有（owner）不动，
+
+	等轮结束或用户接管。
+*/
 func (sess *TermSession) release() {
-	if !sess.runningJobs() {
-		sess.aiBusy = false
-		sess.owner, sess.ownerName = "", ""
-	}
+	sess.aiBusy = false
 }
 
 /*
@@ -637,7 +633,7 @@ func (s *TerminalService) TakeOverTerm(id string) error {
 	return nil
 }
 
-/* ReleaseTerm 用户把终端交还 AI（接管态解除）。 */
+/* ReleaseTerm 用户把终端交还 AI：接管解除，回到无主（下次 AI 调用可再锁）。 */
 func (s *TerminalService) ReleaseTerm(id string) error {
 	sess, err := s.Get(id)
 	if err != nil {
@@ -645,6 +641,7 @@ func (s *TerminalService) ReleaseTerm(id string) error {
 	}
 	sess.mu.Lock()
 	sess.takenOver = false
+	sess.owner, sess.ownerName = "", ""
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 	return nil
@@ -671,6 +668,7 @@ func (s *TerminalService) ReleaseOwner(ctx context.Context, owner string) {
 		sess.mu.Lock()
 		if !sess.takenOver && sess.owner == owner {
 			sess.owner, sess.ownerName = "", ""
+			sess.aiBusy = false
 			changed = true
 		}
 		sess.mu.Unlock()
@@ -855,10 +853,15 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string) (string,
 	sess.mu.Lock()
 	text := changedSince(before, sess.screen.visible())
 	idle := sess.screen.looksIdle()
+	taken := sess.takenOver
 	sess.release()
 	info := *sess.info()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
+	/* 等待期间被用户接管：这条命令的输出已混入人的操作，不能当它的结果 */
+	if taken {
+		return "", fmt.Errorf("用户已接管终端 %s——本次命令的结果不可信，暂停对它的操作并告知用户", id)
+	}
 	/* send 的输出同样过整理层：先剥命令回显（回显里可能含 error/warning
 	   字样，不剥会被当问题行误报），再去回显/提示符、折叠重复 */
 	cooked, problems := cookSent(strings.Split(text, "\n"), cmd)
@@ -1223,11 +1226,23 @@ func (s *TerminalService) remove(sess *TermSession) {
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 }
 
-/* UserInput 是用户手敲输入(WS 路径,按 id 精确查找)。 */
+/*
+	UserInput 是用户手敲输入(WS 路径,按 id 精确查找)。
+
+AI 持有期间拒绝：终端锁与浏览器页面同款——AI 操作时用户只能点「接管」拿回
+控制权，不能人机同时写同一个 PTY。轮结束会释放 AI 的持有，但它发起的 run
+还在跑时仍然锁：往在途命令的输入流里插字符只会让输出糊成一团。
+*/
 func (s *TerminalService) UserInput(id string, b []byte) error {
 	sess, ok := s.get(id)
 	if !ok {
 		return fmt.Errorf("终端 %q 不存在", id)
+	}
+	sess.mu.Lock()
+	locked := !sess.takenOver && (sess.owner != "" || sess.runningJobs())
+	sess.mu.Unlock()
+	if locked {
+		return fmt.Errorf("AI 正在操作终端 %q：输入已锁定，点「接管」后再操作", id)
 	}
 	sess.pty.Write(b) //nolint:errcheck
 	return nil

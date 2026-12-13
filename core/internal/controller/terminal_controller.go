@@ -35,12 +35,15 @@ type wsTermOut struct {
 }
 
 type wsTermSessionOut struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	Desc     string `json:"desc,omitempty"`
-	Origin   string `json:"origin"`
-	Exited   bool   `json:"exited"`
-	Snapshot string `json:"snapshot"` // b64 输出快照(hello 恢复用)
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Desc      string `json:"desc,omitempty"`
+	Origin    string `json:"origin"`
+	Exited    bool   `json:"exited"`
+	AIbusy    bool   `json:"aiBusy"`    // AI 持有（前端据此锁输入、亮「接管」钮）
+	TakenOver bool   `json:"takenOver"` // 用户已接管
+	Owner     string `json:"owner,omitempty"`
+	Snapshot  string `json:"snapshot"` // b64 输出快照(hello 恢复用)
 }
 
 type TerminalController struct {
@@ -95,6 +98,7 @@ func (c *TerminalController) Ws(g *gin.Context) {
 					for _, t := range f.Sessions {
 						out.Sessions = append(out.Sessions, wsTermSessionOut{
 							ID: t.ID, Name: t.Name, Desc: t.Desc, Origin: t.Origin, Exited: t.Exited,
+							AIbusy: t.AIbusy, TakenOver: t.TakenOver, Owner: t.Owner,
 						})
 					}
 					b, _ = json.Marshal(out)
@@ -143,6 +147,7 @@ func (c *TerminalController) writeHello(ctx context.Context, conn *websocket.Con
 	for _, t := range c.Svc.List() {
 		out.Sessions = append(out.Sessions, wsTermSessionOut{
 			ID: t.ID, Name: t.Name, Desc: t.Desc, Origin: t.Origin, Exited: t.Exited,
+			AIbusy: t.AIbusy, TakenOver: t.TakenOver, Owner: t.Owner,
 			Snapshot: base64.StdEncoding.EncodeToString(c.Svc.Snapshot(t.ID)),
 		})
 	}
