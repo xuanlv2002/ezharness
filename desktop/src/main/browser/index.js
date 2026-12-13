@@ -143,6 +143,7 @@ function takeOverTab(id) {
   if (!tab) return
   tab.agentBusy = false
   tab.holder = { kind: 'user' }
+  setInputLock(tab, false)
   broadcastTabs(true)
 }
 
@@ -151,6 +152,7 @@ function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
   tab.holder = null
+  setInputLock(tab, false)
   broadcastTabs(true)
 }
 
@@ -159,9 +161,30 @@ function releaseOwner(owner) {
   for (const tab of tabs.values()) {
     if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
       tab.holder = null
+      setInputLock(tab, false)
     }
   }
   broadcastTabs(true)
+}
+
+/*
+setInputLock 页面输入锁：AI 持有期间屏蔽用户在页面里的鼠标/键盘，用户只能
+点抽屉上的「接管」拿回控制权——不能一边 AI 在点一边用户也在点。
+
+锁的是**页面本体**（WebContentsView），不锁抽屉 UI：接管钮始终可点。
+CDP 的 Input.setIgnoreInputEvents 在 renderer 入口拦掉全部输入；键盘再叠一层
+before-input-event，devtools 占着调试器（CDP 不可用）时仍能拦住按键。
+*/
+function setInputLock(tab, on) {
+  if (!tab || tab.inputLocked === on) return
+  tab.inputLocked = on
+  const wc = tab.view.webContents
+  if (wc.isDestroyed()) return
+  try {
+    wc.debugger.sendCommand('Input.setIgnoreInputEvents', { ignore: on }).catch(() => {})
+  } catch {
+    /* 调试器被 devtools 占用：键盘仍由 before-input-event 拦，鼠标拦不住 */
+  }
 }
 
 /* markAgentBusy 给标签打/解 AI 忙碌标记。上锁立即广播，解锁延迟
@@ -314,7 +337,7 @@ function createTab(name, desc, origin, startURL) {
       preload: path.join(__dirname, '../../preload/browser.js'), // 只管 Ctrl+滚轮缩放
     },
   })
-  const tab = { id, view, name: name || id, desc: desc || '', origin, url, title: '', loading: !!startURL }
+  const tab = { id, view, name: name || id, desc: desc || '', origin, url, title: '', loading: !!startURL, inputLocked: false }
   tabs.set(id, tab)
 
   const wc = view.webContents
@@ -328,7 +351,14 @@ function createTab(name, desc, origin, startURL) {
   })
   attachInspectMenu(wc, true) // 用户在看的网页：不出调试入口
   /* Ctrl（Windows/Linux）/ Cmd（macOS）+＋/－/0 缩放（滚轮在 preload 转发） */
+  /* AI 持有期间页面输入已锁：任何按键一律拦下（含普通字符与快捷键）。
+     CDP Input.setIgnoreInputEvents 正常情况下已经拦在 renderer 入口，这一层是
+devtools 占走调试器（CDP 不可用）时的兑底 */
   wc.on('before-input-event', (event, input) => {
+    if (tab.inputLocked) {
+      event.preventDefault()
+      return
+    }
     if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
     if (input.key === '=' || input.key === '+') {
       event.preventDefault()
@@ -1088,6 +1118,8 @@ function connectBridge() {
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {
+      /* 放行即上锁：AI 持有期间用户在页面里的鼠标/键盘全部被屏蔽 */
+      setInputLock(tab, true)
       markAgentBusy(tab, true)
       try {
         const out = await exec(params)
@@ -1108,9 +1140,10 @@ function connectBridge() {
     if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(reply))
   }
   const drop = () => {
-    /* 桥断了说明 core 不在了：解除全部 AI 占用，别让页面卡在"AI 操作中" */
+    /* 桥断了说明 core 不在了：解除全部 AI 占用与输入锁，别让页面卡在"AI 操作中" */
     for (const tab of tabs.values()) {
       if (tab.holder && tab.holder.kind === 'ai') tab.holder = null
+      setInputLock(tab, false)
     }
     broadcastTabs(true)
     if (bridge === ws) bridge = null
@@ -1169,17 +1202,17 @@ function registerIpc() {
   ipcMain.on('ez-browser:navigate', (_e, tabId, url) => {
     const tab = tabs.get(tabId)
     if (!tab || !url) return
-    /* AI 操作中（标签条亮锁）：用户改地址一律忽略，别和 AI 抢同一个页面。
+    /* AI 持有时改地址栏会被前端禁用，这里再兜一层；用户接管/无主时可用。
        AI 自己的导航走 executors 直接调用，不经过这条 IPC */
-    if (tab.agentBusy) return
+    if (tab.holder?.kind === 'ai') return
     tab.view.webContents.loadURL(completeURL(url))
   })
   ipcMain.on('ez-browser:select', (_e, tabId) => selectTab(tabId))
   ipcMain.on('ez-browser:close', (_e, tabId) => closeTab(tabId))
-  /* 地址栏刷新钮：与 navigate 同规则，AI 操作中不抢页面 */
+  /* 地址栏刷新钮：与 navigate 同规则，AI 持有时不抢页面 */
   ipcMain.on('ez-browser:reload', (_e, tabId) => {
     const tab = tabs.get(tabId)
-    if (!tab || tab.agentBusy) return
+    if (!tab || tab.holder?.kind === 'ai') return
     tab.view.webContents.reload()
   })
   /* Ctrl+滚轮：preload 在页面里捕获后转发（sender 就是该标签的 webContents） */
