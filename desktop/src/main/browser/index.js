@@ -8,7 +8,10 @@ const { attachInspectMenu } = require('../inspect')
 const devtools = require('./devtools')
 const acorn = require('../../vendor/acorn')
 
-let getBase = () => 'http://127.0.0.1:5260'
+/* core 地址由壳注入。默认返回空串而不是写死 5260：写死的话，装配完成前
+   任何一次连接尝试都会打到 5260——那里可能是另一个实例（开发版与安装版并存）。
+   空串时 connectBridge 直接等下一轮，不做任何连接。 */
+let getBase = () => ''
 let getToken = () => ''
 let getParentWindow = null
 let bridge = null          // WebSocket → core
@@ -1016,13 +1019,26 @@ function delay(ms) {
 /* ── core 桥客户端 ── */
 
 /* bridgeURL 由本机 core 地址推出（跟随 server.json，重连即生效）。 */
+/* bridgeURL 由当前 core 地址推出；地址还没就绪时返回空串（调用方跳过本轮）。 */
 function bridgeURL() {
-  const u = new URL(getBase())
+  const base = getBase()
+  if (!base) return ''
+  const u = new URL(base)
   return `${u.protocol === 'https:' ? 'wss:' : 'ws:'}//${u.host}/api/browser/bridge`
 }
 
 function connectBridge() {
   if (bridge) return
+  if (!bridgeURL()) {
+    /* core 地址还没就绪：稍后再试，绝不猜测端口 */
+    if (!bridgeReconnectTimer) {
+      bridgeReconnectTimer = setTimeout(() => {
+        bridgeReconnectTimer = null
+        connectBridge()
+      }, 500)
+    }
+    return
+  }
   const token = getToken()
   if (!token) {
     /* 未登录：等页面登录后令牌就位再试（保持轮询，登录完成即连上） */
@@ -1168,7 +1184,7 @@ function registerIpc() {
 /* startBrowserModule 壳装配入口。getBase 取值器：core 换端口或切服务器后
 重连即跟随。 */
 function startBrowserModule({ getBase: baseGetter, getToken: tokenGetter, getParentWindow: parent, findBrowserOwner }) {
-  getBase = baseGetter || (() => 'http://127.0.0.1:5260')
+  getBase = baseGetter || (() => '')
   getToken = tokenGetter || (() => '')
   getParentWindow = parent
   findOwner = findBrowserOwner || (() => null)

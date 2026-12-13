@@ -20,10 +20,15 @@ type AppController struct {
 Health 探活：前端在重启后轮询，boot 与 restart 响应一致即新代就绪。
 换端口重启时旧页面在新 origin 上轮询本端点，跨域响应需放行。
 */
+/*
+Health 是免鉴权探活。除版本与 boot 外还给出数据目录——客户端据此确认"端口上
+跑的是不是我的 core"：开发版与安装版可能同时运行，端口撞上时不能盲目附着到
+对方的 core 上（那样界面里看到的会是另一套数据）。
+*/
 func (c *AppController) Health(g *gin.Context) {
 	g.Header("Access-Control-Allow-Origin", "*")
 	st := c.Svc.Status()
-	g.JSON(http.StatusOK, gin.H{"ok": true, "boot": st.Boot, "version": st.Version})
+	g.JSON(http.StatusOK, gin.H{"ok": true, "boot": st.Boot, "version": st.Version, "dataDir": st.DataDir})
 }
 
 /* Config 返回设置页完整配置（端口/数据目录/路径清单/记忆三路径）。 */
