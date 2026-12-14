@@ -242,6 +242,17 @@ func (l *termLog) all() []string {
 	return out
 }
 
+/* lastLine 返回最后一行文本（含还没换行的当前行——提示符就住在这里）。 */
+func (l *termLog) lastLine() string {
+	if len(l.cur) > 0 {
+		return string(l.cur)
+	}
+	if len(l.lines) > 0 {
+		return l.lines[len(l.lines)-1]
+	}
+	return ""
+}
+
 /*
 slice 取 [from, from+n) 区间的行，返回内容、实际起始绝对行号。
 

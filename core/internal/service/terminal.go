@@ -50,8 +50,11 @@ type termResult struct {
 	Name   string `json:"name"`
 	Desc   string `json:"desc,omitempty"`
 	Exited bool   `json:"exited"`
-	Output string `json:"output,omitempty"`
-	Note   string `json:"note,omitempty"`
+	/* AtPrompt=true：静默期间最后一行像 shell 提示符——shell 已空闲，
+	   上一条命令已结束。模型靠它判断「不用再等/不用 sleep」 */
+	AtPrompt bool   `json:"atPrompt,omitempty"`
+	Output   string `json:"output,omitempty"`
+	Note     string `json:"note,omitempty"`
 	/* 分页视图：行号一律是日志的**绝对行号**，可直接拿来喂 read 的 from */
 	TotalLines int    `json:"totalLines,omitempty"` // 日志总行数
 	Range      string `json:"range,omitempty"`      // 本页行区间，如 "1201-1300/2000"（1 基、含两端）
@@ -85,6 +88,9 @@ const (
 	termSendWaitMs  = 1000
 	termSendWaitMax = 10000
 	termPollStep    = 25 * time.Millisecond
+
+	/* termPromptMax：提示符行的最大长度（太长的不当成提示符，宁漏不错） */
+	termPromptMax = 160
 )
 
 /* ── 环形缓冲 ── */
@@ -693,11 +699,57 @@ termResultJSON 组装 term_* 操作返回。text 已是屏幕还原好的多行�
 长度兜底(超 8000 字符留末尾并标注)与空输出说明。
 */
 func termResultJSON(info TermInfo, text, note string) string {
-	return termResultPagedProblems(info, text, note, 0, 0, 0, nil, 0)
+	return termResultPagedProblems(info, text, note, 0, 0, 0, nil, 0, false)
 }
 
-/* termResultPagedProblems 组装返回：正文 + 分页（绝对行号）+ 问题行。 */
-func termResultPagedProblems(info TermInfo, text, note string, total, from, to int, problems []problemHit, warns int) string {
+/*
+	looksLikePrompt 判断一行文本是否像 shell 提示符（shell 等输入、命令已结束）。
+
+保守的形状判断，宁漏不错：Windows cmd 的 `C:\path>`、PowerShell 的
+`PS C:\path>`、Unix 的 `$` / `%` / `#` 结尾。行太长或空不算。
+*/
+func looksLikePrompt(s string) bool {
+	t := strings.TrimRight(s, " \t")
+	if t == "" || len([]rune(t)) > termPromptMax {
+		return false
+	}
+	last := t[len(t)-1]
+	if last == '>' && len(t) >= 3 && t[1] == ':' {
+		c := t[0]
+		if (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') {
+			return true // cmd: C:\...\dir>
+		}
+	}
+	if strings.HasPrefix(t, "PS ") && last == '>' {
+		return true // PowerShell: PS C:\...>
+	}
+	if last == '$' || last == '%' || last == '#' {
+		return true
+	}
+	if last == '>' && strings.Contains(t, "@") {
+		return true // 部分自定义提示符 user@host dir>
+	}
+	return false
+}
+
+/*
+	atPromptLocked 判断 shell 是否正停在提示符上（没有命令在跑）。
+
+依据：未退出、未在 send 采集期、距最后一次输出已静默（≥ termSendQuiet），
+且日志最后一行像提示符。调用方必须持有 sess.mu。
+*/
+func (sess *TermSession) atPromptLocked() bool {
+	if sess.exited || sess.pty == nil {
+		return false
+	}
+	if time.Since(sess.lastOut) < termSendQuiet {
+		return false
+	}
+	return looksLikePrompt(sess.log.lastLine())
+}
+
+/* termResultPagedProblems 组装返回：正文 + 分页（绝对行号）+ 问题行 + 是否已回提示符。 */
+func termResultPagedProblems(info TermInfo, text, note string, total, from, to int, problems []problemHit, warns int, atPrompt bool) string {
 	text = strings.TrimRight(text, "\n")
 	if r := []rune(text); len(r) > termPageChars {
 		text = "…(本页输出过长,已保留尾部；用 from 往前翻)\n" + string(r[len(r)-termPageChars:])
@@ -705,8 +757,11 @@ func termResultPagedProblems(info TermInfo, text, note string, total, from, to i
 	if strings.TrimSpace(text) == "" {
 		text = "(无输出)"
 	}
+	if atPrompt {
+		note = joinNote(note, "shell 已回到提示符（终端空闲）：上一条命令已结束，不用再等")
+	}
 	res := termResult{ID: info.ID, Name: info.Name, Desc: info.Desc,
-		Exited: info.Exited, Output: text, Note: note, Warnings: warns}
+		Exited: info.Exited, AtPrompt: atPrompt, Output: text, Note: note, Warnings: warns}
 	if total > 0 && from > 0 && to >= from {
 		res.TotalLines = total
 		res.Range = fmt.Sprintf("%d-%d/%d", from, to, total)
@@ -761,6 +816,7 @@ func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset
 	写操作（send）仍然被拦，那才是真会抢输入的。 */
 	info := *sess.info()
 	total := sess.log.lastNo()
+	atPrompt := sess.atPromptLocked()
 	if from <= 0 {
 		// 从末尾往回数 offset 行，取它前面的 lines 行
 		end := total - offset
@@ -791,7 +847,7 @@ func (s *TerminalService) ReadTerm(ctx context.Context, id string, lines, offset
 		noteParts = append(noteParts, fmt.Sprintf("另 %d 行 warning", warns))
 	}
 	return termResultPagedProblems(info, strings.Join(page, "\n"), strings.Join(noteParts, "；"),
-		total, start, to, probs, warns), nil
+		total, start, to, probs, warns, atPrompt), nil
 }
 
 /* CloseTerm 关闭终端(杀进程树防子进程残留);幂等,返回 closed JSON。 */
