@@ -17,6 +17,7 @@ type ModelEntry struct {
 	Enabled       bool              `json:"enabled"`                 // 每槽至多一条启用
 	Disabled      bool              `json:"disabled,omitempty"`      // 关闭：不可被 model_call/task 选用,也不进可用模型清单
 	Vision        bool              `json:"vision,omitempty"`        // 支持多模态视觉输入；false 时带图请求主动剥图（防 VLM 400 卡死会话）
+	ComputerUse   bool              `json:"computerUse,omitempty"`   // 支持电脑操作（computer use）工具：false 时 computer 工具返回「当前不支持 compute use」
 	InTokens      int               `json:"inTokens,omitempty"`      // 累计输入 tokens（含缓存命中，对齐 openai 口径）
 	OutTokens     int               `json:"outTokens,omitempty"`     // 累计输出 tokens
 	CacheTokens   int               `json:"cacheTokens,omitempty"`   // 累计缓存命中 tokens（输入子集）

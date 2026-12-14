@@ -96,14 +96,19 @@ func cuaGateBlocked(reason string) string {
 		"用户同意后本会话即获得该应用权限，再重试本次 computer 调用。用户不同意或任务不依赖桌面操作时，请直接告诉用户并改用其他办法；不要绕过拦截反复重试。"
 }
 
+/* cuaUnsupported 是能力不可用时的统一工具结果：平台/模型不支持时让模型如实告知用户，
+而不抛错、不重试（与 media 的「当前无 xxx 能力」同构）。 */
+const cuaUnsupportedMsg = "当前不支持 compute use。请如实告知用户，不要重试或改用其他方式硬凑。"
+
 /*
 	Computer 返回电脑操作两工具（c 为 nil 或平台不支持时返回 nil）。
 
 	prefs 实时读本会话偏好（ComputerUse / CuaApps）；allowed 读全局白名单；
-	grant 在用户同意后把应用写入本会话（打开总开关 + 加白名单）并落盘，
-	返回给模型的工具结果文案。
+	modelOK 判定当前主模型是否支持电脑操作（未勾选「支持电脑操作」的模型
+	调用时返回「当前不支持 compute use」）；grant 在用户同意后把应用写入
+	本会话（打开总开关 + 加白名单）并落盘，返回给模型的工具结果文案。
 */
-func Computer(c CuaIO, prefs func() hooks.Prefs, allowed func() []string, grant func(app string) (string, error)) []types.Tool {
+func Computer(c CuaIO, prefs func() hooks.Prefs, allowed func() []string, modelOK func() bool, grant func(app string) (string, error)) []types.Tool {
 	if c == nil {
 		return nil
 	}
@@ -119,7 +124,10 @@ func Computer(c CuaIO, prefs func() hooks.Prefs, allowed func() []string, grant 
 			"权限：本会话未开启电脑操作、或 app 不在允许列表（全局白名单+本会话已授权）时调用会被拦并返回提示——按提示调用 request_compute_use 申请，用户在确认卡同意后再重试。",
 		func(ctx context.Context, in *computerArgs) (string, error) {
 			if !c.Supported() {
-				return "", errors.New("当前平台暂不支持电脑操作（当前仅 Windows 实现）")
+				return cuaUnsupportedMsg + "（当前平台不支持，仅 Windows 实现了电脑操作）", nil
+			}
+			if modelOK != nil && !modelOK() {
+				return cuaUnsupportedMsg + "（当前主模型未启用电脑操作能力：到「设置 · 模型」编辑主模型勾选「支持电脑操作」，或切换到支持 computer use 的模型如 deepseek-flash 新版）", nil
 			}
 			action := strings.TrimSpace(in.Action)
 			if action == "" {
@@ -166,7 +174,10 @@ func Computer(c CuaIO, prefs func() hooks.Prefs, allowed func() []string, grant 
 			"app 填目标应用 exe 名（如 notepad.exe，可先用 computer action=list_windows 查）；purpose 一句话说明为什么需要；steps 写打算做什么（1-8 条，展示给用户核对）。",
 		func(ctx context.Context, in *cuaRequestArgs) (string, error) {
 			if !c.Supported() {
-				return "", errors.New("当前平台暂不支持电脑操作（当前仅 Windows 实现）")
+				return cuaUnsupportedMsg + "（当前平台不支持，仅 Windows 实现了电脑操作）", nil
+			}
+			if modelOK != nil && !modelOK() {
+				return cuaUnsupportedMsg + "（当前主模型未启用电脑操作能力：到「设置 · 模型」编辑主模型勾选「支持电脑操作」，或切换到支持 computer use 的模型如 deepseek-flash 新版）", nil
 			}
 			app := NormalizeCuaApp(in.App)
 			if app == "" {

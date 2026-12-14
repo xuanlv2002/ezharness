@@ -319,6 +319,7 @@ export interface ModelEntry {
   enabled: boolean
   disabled?: boolean // 关闭：不可被 model_call/task 选用,也不进可用模型清单
   vision?: boolean // 支持多模态视觉输入；false 时带图请求自动省略图片
+  computerUse?: boolean // 支持电脑操作（computer use）；未勾选时 computer 工具返回「当前不支持 compute use」
   inTokens?: number // 累计输入 tokens（含缓存命中）
   outTokens?: number // 累计输出 tokens
   cacheTokens?: number // 累计缓存命中 tokens（输入子集）

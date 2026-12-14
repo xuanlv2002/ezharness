@@ -54,7 +54,7 @@ func TestComputerGate(t *testing.T) {
 	var prefs hooks.Prefs
 	allowed := []string{"notepad.exe"}
 	var granted string
-	tools := Computer(f, func() hooks.Prefs { return prefs }, func() []string { return allowed },
+	tools := Computer(f, func() hooks.Prefs { return prefs }, func() []string { return allowed }, func() bool { return true },
 		func(app string) (string, error) { granted = app; return "granted " + app, nil })
 	computer, request := tools[0], tools[1]
 
@@ -96,5 +96,28 @@ func TestComputerGate(t *testing.T) {
 	}
 	if _, err := request.Invoke(context.Background(), json.RawMessage(`{"app":"wechat.exe"}`)); err == nil {
 		t.Fatal("缺 purpose 应报错")
+	}
+}
+
+/* TestComputerModelUnsupported：主模型未启用电脑操作能力时，两个工具都返回
+「当前不支持 compute use」而不弹确认卡/不操作。 */
+func TestComputerModelUnsupported(t *testing.T) {
+	f := &fakeCua{}
+	prefs := hooks.Prefs{ComputerUse: true}
+	granted := false
+	tools := Computer(f, func() hooks.Prefs { return prefs }, func() []string { return []string{"notepad.exe"} }, func() bool { return false },
+		func(app string) (string, error) { granted = true; return "granted", nil })
+	for i, args := range []string{
+		`{"action":"list_windows"}`,
+		`{"action":"click","app":"notepad.exe","x":1,"y":1}`,
+	} {
+		out, err := tools[0].Invoke(context.Background(), json.RawMessage(args))
+		if err != nil || !strings.Contains(out, "当前不支持 compute use") || f.clicked != 0 {
+			t.Fatalf("computer[%d] = %q err=%v clicked=%d", i, out, err, f.clicked)
+		}
+	}
+	out, err := tools[1].Invoke(context.Background(), json.RawMessage(`{"app":"notepad.exe","purpose":"写笔记"}`))
+	if err != nil || !strings.Contains(out, "当前不支持 compute use") || granted {
+		t.Fatalf("request = %q err=%v granted=%v", out, err, granted)
 	}
 }

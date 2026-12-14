@@ -373,11 +373,17 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		a.Browser.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
 	}
 	// 电脑操作（computer use）：会话绑定权限（总开关 + 应用白名单）
+	// 模型能力同样实时判断：换模型后立即生效（未勾选「支持电脑操作」的模型调 computer 返回「当前不支持 compute use」）
 	if a.Cua != nil {
 		a.Cua.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
+		mainCua := func() bool {
+			m := a.Hub.ModelsSnapshot().ResolveMain(s.Sess.Prefs().ActiveModel)
+			return m != nil && m.ComputerUse
+		}
 		agentTools = append(agentTools, tools.Computer(a.Cua,
 			s.Sess.Prefs,
 			func() []string { return a.Hub.SettingsSnapshot().CuaAllowedApps },
+			mainCua,
 			func(app string) (string, error) {
 				// 用户在确认卡上同意后：打开本会话总开关 + 把应用写入本会话白名单并落盘
 				p := s.Sess.Prefs()
