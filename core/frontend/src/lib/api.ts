@@ -371,7 +371,8 @@ export interface Status {
   reasoningEffort: ReasoningEffort // 本会话思考档位（''=默认）
   approveMode: '' | 'off' | 'strict' // 本会话审批档位（''=跟随安全配置）
   cuaApps?: string[] // 本会话已授权的电脑操作应用（exe 名）
-  cuaWhite?: string[] // 安全页电脑操作白名单应用（computer 规则为白名单档时的名单）
+  cuaLevel?: ApproveLevel // 电脑操作规则档位
+  cuaList?: string[] // 电脑操作规则名单（白名单/黑名单档时的应用 exe 名）
   sessionId: string
   sessionMsgs: number
   busy: boolean

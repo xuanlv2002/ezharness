@@ -16,9 +16,9 @@
   }
   const listMeta: Record<ListKind, { label: string; ph: string }> = {
     command: { label: '命令词（白名单=前缀放行，黑名单=包含拦审）', ph: 'git status' },
-    path: { label: '路径前缀（命中即免问）', ph: 'C:/Users/me/projects' },
+    path: { label: '路径前缀', ph: 'C:/Users/me/projects' },
     mcpTool: { label: 'server 或 server.tool', ph: 'github.create_issue' },
-    cuaApp: { label: '应用 exe 名（白名单=名单内免确认，黑名单=名单内每次确认）', ph: 'notepad.exe' },
+    cuaApp: { label: '应用 exe 名', ph: 'notepad.exe' },
   }
 
   /* 档位可用集与名单类型都来自接口给的配置项定义（listKind），不在前端按 key
@@ -44,7 +44,7 @@
     { key: 'file', label: '文件工具', desc: '读写与编辑本机文件' },
     { key: 'term', label: '终端工具', desc: '一次性命令与共享终端' },
     { key: 'browser', label: '浏览器工具', desc: '共享浏览器操控' },
-    { key: 'cua', label: '电脑操作（独立）', desc: 'computer use：桌面应用截图 / 点击 / 输入——单独一套允许访问配置，不参与会话审批与普通工具审批表' },
+    { key: 'cua', label: '电脑操作', desc: 'computer use：桌面应用截图 / 点击 / 输入——单独一套允许访问配置，不参与会话审批与普通工具审批表' },
     { key: 'media', label: '多媒体工具', desc: '图片 / 语音 / 视频生成与任务查询' },
     { key: 'mcp', label: 'MCP 工具', desc: '外部 MCP server 提供的工具' },
     { key: 'system', label: '系统自带工具', desc: '分身 / 快应用等内置能力' },
@@ -300,10 +300,7 @@
   <div class="rule-wrap" class:sub>
     <div class="rule">
       <div class="info">
-        <span class="name">{label}</span>
-        {#if r.desc}
-          <span class="desc">{r.desc}</span>
-        {/if}
+        <span class="name" title={r.desc || undefined}>{label}</span>
       </div>
       <div class="seg" role="radiogroup" aria-label={r.key}>
         {#each levelsOf(r.listKind) as lv (lv)}
@@ -323,11 +320,7 @@
   <section>
     <div class="section-head">
       <div>
-        <h2
-          title="允许访问：决定 agent 的操作哪些可以直接执行、哪些每次都要先征得同意（弹确认卡）。多数工具两档：每次询问 / 免审。终端命令与 MCP 可配黑白名单；写文件可配路径前缀白名单；电脑操作单独一套：应用名单 + 四档（白名单=名单内免确认、黑名单=名单内每次确认，不受会话审批三档影响）。合并式工具（term_action、browser_action）可展开逐 action 单独配档。变更自动保存。"
-          >允许访问</h2
-        >
-        <p class="section-desc">决定 agent 的操作哪些可以直接执行、哪些要先征得同意；改动即时保存。</p>
+        <h2>允许访问</h2>
       </div>
       {#if saving}
         <span class="saving">保存中…</span>
@@ -344,7 +337,6 @@
           <div class="group">
             <div class="group-head">
               <h3 title={g.desc}>{g.label}</h3>
-              <span class="group-desc">{g.desc}</span>
             </div>
             <div class="list">
               {#each sectionsOf(groupRules) as sec (sec.simple ? `one:${sec.base}` : `actions:${sec.base}`)}
