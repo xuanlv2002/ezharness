@@ -26,6 +26,7 @@ func TestToolRulesCoverActions(t *testing.T) {
 		"media":          MediaActions,
 		"callback":       CallbackActions,
 		"plan":           PlanActions,
+		"computer":       ComputerActions,
 	}
 	/* mcp_router 的 action 在 ezloop 里，这里照抄它声明的枚举 */
 	actioned["mcp_router"] = []string{"mcp_list", "tool_list", "tool_call"}

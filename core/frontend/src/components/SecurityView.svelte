@@ -18,14 +18,14 @@
     command: { label: '命令词（白名单=前缀放行，黑名单=包含拦审）', ph: 'git status' },
     path: { label: '路径前缀（命中即免审）', ph: 'C:/Users/me/projects' },
     mcpTool: { label: 'server 或 server.tool', ph: 'github.create_issue' },
-    cuaApp: { label: '应用 exe 名（白名单=名单内应用免审，黑名单=名单内审批）', ph: 'notepad.exe' },
+    cuaApp: { label: '允许白名单（应用 exe 名，名单内应用免确认卡）', ph: 'notepad.exe' },
   }
 
   /* 档位可用集与名单类型都来自接口给的配置项定义（listKind），不在前端按 key
      硬编码——否则新增工具/动作时这里漏一个，它在安全页上就配不了对应档位。 */
   function levelsOf(kind: ListKind | undefined): Level[] {
     if (kind === 'path') return ['ask', 'white', 'auto']
-    if (kind === 'command' || kind === 'mcpTool' || kind === 'cuaApp') return ['ask', 'black', 'white', 'auto']
+    if (kind === 'command' || kind === 'mcpTool') return ['ask', 'black', 'white', 'auto']
     return ['ask', 'auto']
   }
   const baseOf = (key: string) => key.split(':')[0]
@@ -295,7 +295,7 @@
   </div>
 {/snippet}
 
-<!-- 一条策略行（sub = 折叠在工具行下的逐 action 行） -->
+<!-- 一条策略行（sub = 折叠在工具行下的逐 action 行；cuaApp = 电脑操作允许白名单，只有名单没有档位） -->
 {#snippet ruleRow(r: RuleRow, label: string, sub: boolean)}
   <div class="rule-wrap" class:sub>
     <div class="rule">
@@ -305,13 +305,15 @@
           <span class="desc">{r.desc}</span>
         {/if}
       </div>
-      <div class="seg" role="radiogroup" aria-label={r.key}>
-        {#each levelsOf(r.listKind) as lv (lv)}
-          <button class="seg-btn" class:active={r.level === lv} onclick={() => setRule(r, lv)} title={FULL[lv]}>{LABELS[lv]}</button>
-        {/each}
-      </div>
+      {#if r.listKind !== 'cuaApp'}
+        <div class="seg" role="radiogroup" aria-label={r.key}>
+          {#each levelsOf(r.listKind) as lv (lv)}
+            <button class="seg-btn" class:active={r.level === lv} onclick={() => setRule(r, lv)} title={FULL[lv]}>{LABELS[lv]}</button>
+          {/each}
+        </div>
+      {/if}
     </div>
-    {#if r.listKind && hasList(r.level)}
+    {#if r.listKind && (r.listKind === 'cuaApp' || hasList(r.level))}
       {@render listEditor(r)}
     {/if}
   </div>

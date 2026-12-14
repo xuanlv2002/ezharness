@@ -605,38 +605,36 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 /*
 	cuaNeedsApprove 判定一次 computer 调用（非 list_windows）是否需弹确认卡。
 
-	只看两样，不参与会话审批三档（无审批/跟随/严格）：
+	安全页上电脑操作是两类独立配置，判定时叠两层（不涉及会话审批三档）：
 	  1. 应用已在本会话已授权列表（cuaApps）→ 免审（同应用同意过一次后不再弹）；
-	  2. 安全页 computer 规则：auto 免审、ask 审批；white/black 按应用 exe 名匹配
-	     （白名单=名单内免审，黑名单=名单内审批）。
+	  2. 逐 action 配置 computer:<action>：免审 → 放行；审批 → 再看允许白名单；
+	  3. 允许白名单（key=computer 的名单，应用 exe 名）：名单内应用免确认卡，名单外弹卡。
 */
 func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
 	p := s.Sess.Prefs()
 	if app != "" && tools.CuaAppInList(app, p.CuaApps) {
 		return false
 	}
-	rule := findRule(a.Hub.ToolRulesSnapshot(), "computer", "")
-	if rule == nil {
-		return true
+	rules := a.Hub.ToolRulesSnapshot()
+	var actRule *domain.ToolRule
+	var whitelist []string
+	for i := range rules {
+		switch rules[i].Key {
+		case "computer:" + action:
+			actRule = &rules[i]
+		case "computer":
+			whitelist = rules[i].List
+		}
 	}
-	switch rule.Level {
-	case domain.LevelAuto:
+	if actRule != nil && actRule.Level == domain.LevelAuto {
 		return false
-	case domain.LevelAsk:
-		return true
-	case domain.LevelWhite:
-		return !tools.CuaAppInList(app, rule.List)
-	case domain.LevelBlack:
-		return tools.CuaAppInList(app, rule.List)
 	}
-	return true
+	return !tools.CuaAppInList(app, whitelist)
 }
 
 /*
-	addCuaWhitelist 把应用加入安全页 computer 规则的全局白名单并落盘：
-	规则变为白名单档，名单里加入该应用（原本就是白名单则在原名单后追加；
-	原本是黑名单/审批/免审则重新以该应用为白名单起步）。改完即时生效
-	（cuagate 每次调用读规则快照）。
+	addCuaWhitelist 把应用加入安全页的「允许白名单」并落盘（key=computer 的名单）。
+	改完即时生效（cuagate 每次调用读规则快照）。
 */
 func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
 	if app == "" {
@@ -651,9 +649,6 @@ func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
 			continue
 		}
 		found = true
-		if out[i].Level != domain.LevelWhite {
-			out[i].List = nil // 黑名单/无名单档切到白名单：旧名单语义不同，不沿用
-		}
 		out[i].Level = domain.LevelWhite
 		if !tools.CuaAppInList(app, out[i].List) {
 			out[i].List = append(append([]string{}, out[i].List...), app)

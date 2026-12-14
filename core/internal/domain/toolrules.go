@@ -89,11 +89,22 @@ func DefaultToolRules() []ToolRule {
 		{Key: "callback:disable", Level: LevelAsk},
 		{Key: "callback:run", Level: LevelAsk},
 		{Key: "sleep", Level: LevelAuto},
-		/* 电脑操作（computer use）：真实鼠标/键盘/截图。名单能力按应用 exe 名——
-		白名单=名单内应用免审（名单外弹确认卡，同意后记入本会话已授权），
-		黑名单=名单内审批；其余档位同其他工具。审批三档（无审批/跟随/严格）
-		对其同样生效（由 cuagate hook 统一处理）。 */
+		/* 电脑操作（computer use）拆成两类配置：
+		   1) 「允许白名单」——key=computer（无 action），名单是应用 exe 名：
+		      名单内应用在需审批的动作上免确认卡；名单外的应用弹确认卡，
+		      同意后记入本会话已授权列表（同应用本会话内免卡）。
+		   2) 「逐 action」——key=computer:<action>，两档：审批 / 免审。
+		      免审=不弹卡直接执行；审批=看应用是否在允许白名单（或本会话已授权）。
+		   会话审批三档（无审批/跟随/严格）对 computer 不生效，由 cuagate hook 单独判定。 */
 		{Key: "computer", Level: LevelWhite, List: defaultCuaWhite},
+		{Key: "computer:list_windows", Level: LevelAuto},
+		{Key: "computer:activate", Level: LevelAsk},
+		{Key: "computer:screenshot", Level: LevelAsk},
+		{Key: "computer:click", Level: LevelAsk},
+		{Key: "computer:drag", Level: LevelAsk},
+		{Key: "computer:scroll", Level: LevelAsk},
+		{Key: "computer:type", Level: LevelAsk},
+		{Key: "computer:key", Level: LevelAsk},
 		{Key: "memory", Level: LevelAuto},      // 提案本身即待审（用户在记忆页审阅），双重审批无意义
 		{Key: "plan:new", Level: LevelAuto},    // 新方案走计划确认卡（可编辑/反馈），不再叠一层审批
 		{Key: "plan:update", Level: LevelAuto}, // 进度同步免审
@@ -108,9 +119,9 @@ func DefaultToolRules() []ToolRule {
 
 /*
 ListKindOf 返回该 key 的名单类型：""=无名单能力（只有 审批/免审 两档）；
-"path"=文件路径前缀白名单；"command"=终端命令词；"cuaApp"=电脑操作
-应用 exe 名（四档全开；判定在 service.cuaNeedsApprove 里做）；"mcpTool"=
-server 或 server.tool。前端据此决定展示哪些档位与名单编辑框。
+"path"=文件路径前缀白名单；"command"=终端命令词；"cuaApp"=电脑操作的
+允许白名单（应用 exe 名，只有白名单一种形态）；"mcpTool"=server 或
+server.tool。前端据此决定展示哪些档位与名单编辑框。
 */
 func ListKindOf(key string) string {
 	switch key {
@@ -128,7 +139,8 @@ func ListKindOf(key string) string {
 
 /*
 ValidLevel 校验某 key 的档位是否合法：无名单能力只有 审批/免审；
-路径白名单只有 白名单（无黑名单）；命令/mcp 四档齐全。
+路径白名单只有 白名单（无黑名单）；电脑操作允许白名单固定白名单档；
+命令/mcp 四档齐全。
 */
 func ValidLevel(key string, lv Level) bool {
 	switch ListKindOf(key) {
@@ -136,6 +148,8 @@ func ValidLevel(key string, lv Level) bool {
 		return lv == LevelAsk || lv == LevelAuto
 	case "path":
 		return lv == LevelAsk || lv == LevelWhite || lv == LevelAuto
+	case "cuaApp":
+		return lv == LevelWhite
 	default:
 		return lv == LevelAsk || lv == LevelBlack || lv == LevelWhite || lv == LevelAuto
 	}
@@ -223,7 +237,15 @@ var ruleDescs = map[string]string{
 	"callback:disable":          "停用定时回调",
 	"callback:run":              "立即执行一次（不改变计划，可能有副作用）",
 	"sleep":                     "定时阻塞等待",
-	"computer":                  "电脑操作：截图 / 点击 / 输入本机应用（名单按应用 exe 名）",
+	"computer":                  "允许白名单：名单内应用在需审批的动作上免确认卡（exe 名；名单外弹确认卡，同意后本会话免卡）",
+	"computer:list_windows":     "列出可见窗口（只读）",
+	"computer:activate":         "把窗口切到前台",
+	"computer:screenshot":       "截图窗口并返回图片",
+	"computer:click":            "在窗口内点击",
+	"computer:drag":             "在窗口内拖拽",
+	"computer:scroll":           "在窗口内滚轮",
+	"computer:type":             "向窗口输入文本",
+	"computer:key":              "向窗口发送组合键",
 	"ask_user":                  "向用户提问收集信息",
 	"trim_context":              "模型整理压缩上下文",
 	"load_skill":                "加载技能指令集",
