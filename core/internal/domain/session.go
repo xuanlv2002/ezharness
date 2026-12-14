@@ -70,6 +70,7 @@ type Wiring struct {
 	ApproveCh chan<- approve.Decision
 	AnswerCh  chan<- askuser.Answer
 	PlanCh    chan<- hooks.PlanDecision
+	CuaCh     chan<- hooks.CuaDecision
 	McpAuthCh chan<- mcp.AuthDecision
 	ToolNames []string
 	Trace     *hooks.Trace // 调用链记录（Resume 切会话时同步切 trace）
@@ -391,6 +392,15 @@ func (s *Session) DecidePlan(d hooks.PlanDecision) {
 	sendDecision(s, w.PlanCh, d, d.CallID)
 }
 
+/* DecideCua 回传电脑操作授权决策（同意/拒绝）。 */
+func (s *Session) DecideCua(d hooks.CuaDecision) {
+	w := s.Wired()
+	if w == nil {
+		return
+	}
+	sendDecision(s, w.CuaCh, d, d.CallID)
+}
+
 /* DecideMcpAuth 回传 MCP 授权决策（授权完成后解除工具调用的阻塞）。 */
 func (s *Session) DecideMcpAuth(d mcp.AuthDecision) {
 	w := s.Wired()
@@ -465,7 +475,7 @@ func (s *Session) Publish(e Event) {
 	frame := Frame{Type: e.Type, Data: data}
 	s.mu.Lock()
 	if e.Type == "approve.request" || e.Type == "askuser.request" ||
-		e.Type == "plan.request" || e.Type == "mcp.auth.request" {
+		e.Type == "plan.request" || e.Type == "cua.request" || e.Type == "mcp.auth.request" {
 		var d struct {
 			ID string `json:"id"`
 		}
@@ -707,13 +717,15 @@ func (s *Session) PendingNotices() []PendingNotice {
 	out := make([]PendingNotice, 0, len(s.pending))
 	for _, e := range s.pending {
 		switch e.Type {
-		case "approve.request", "askuser.request", "plan.request":
+		case "approve.request", "askuser.request", "plan.request", "cua.request":
 			kind := "approve"
 			switch e.Type {
 			case "askuser.request":
 				kind = "ask"
 			case "plan.request":
 				kind = "plan"
+			case "cua.request":
+				kind = "cua"
 			}
 			var d ToolStartData
 			if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {

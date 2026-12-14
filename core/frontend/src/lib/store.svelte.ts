@@ -107,7 +107,7 @@ export interface ForkState {
 
 export interface DecisionData {
   id: string
-  dtype: 'approve' | 'ask' | 'plan' | 'mcp-auth'
+  dtype: 'approve' | 'ask' | 'plan' | 'mcp-auth' | 'cua'
   name: string
   args: string
   question: string
@@ -118,6 +118,10 @@ export interface DecisionData {
   design: string
   progress: PlanProgress[]
   verify: string
+  /* cua：电脑操作授权申请（应用 exe 名 / 目的 / 打算做的步骤） */
+  cuaApp?: string
+  purpose?: string
+  steps?: string[]
   forkId: string
   resolved: boolean
   resolution: string
@@ -128,7 +132,7 @@ export interface DecisionData {
 export interface NoticeData {
   id: string // 决策回传键（工具调用 ID）
   rootId: string // 所属分支根（跳转与决策端点路由键）
-  kind: 'approve' | 'ask' | 'plan' | 'info' | 'callback' | 'mcp_auth' | 'memory'
+  kind: 'approve' | 'ask' | 'plan' | 'info' | 'callback' | 'mcp_auth' | 'memory' | 'cua'
   source: string // 'agent'、分支名或 fork 标识
   forkId: string // 非空＝分身请求：跳转打开分身抽屉而非主时间线
   title: string
@@ -1527,6 +1531,19 @@ class AppStore {
     await api.decidePlan(this.activeId, block.id, action, fb).catch(() => {})
   }
 
+  /* decideCua 电脑操作审批卡：三选一——session 仅本会话生效（记入 cuaApps）、
+     whitelist 加入安全页全局白名单、deny 拒绝（可带理由回到模型）。先乐观结算卡片再回传 */
+  async decideCua(block: DecisionData, action: 'session' | 'whitelist' | 'deny', reason: string) {
+    if (!this.activeId) return
+    const r = reason.trim()
+    block.resolved = true
+    block.resolution =
+      action === 'session' ? '已同意（本会话生效）' : action === 'whitelist' ? '已同意并加入白名单' : r ? `已拒绝：${r}` : '已拒绝'
+    this.markToolDecision(block.id, block.resolution)
+    this.removeResolvedDecisions(block.id)
+    await api.decideCua(this.activeId, block.id, action, r).catch(() => {})
+  }
+
   /* ── MCP OAuth 授权（会话内 = 时间线里的决策卡，同 approve/ask） ── */
 
   private mcpAuthTimers: Record<string, ReturnType<typeof setInterval>> = {}
@@ -1682,7 +1699,7 @@ class AppStore {
           try {
             const a = it.args ? JSON.parse(it.args) : {}
             /* 计划通知用「目标」当摘要（计划参数里没有 question） */
-            question = a.question || (it.kind === 'plan' && typeof a.goal === 'string' ? a.goal : '')
+            question = a.question || (it.kind === 'plan' && typeof a.goal === 'string' ? a.goal : '') || (it.kind === 'cua' && typeof a.purpose === 'string' ? `${a.app || ''} · ${a.purpose}` : '')
             info = a.detail || ''
             jump = typeof a.target === 'string' ? a.target : ''
           } catch {
@@ -1695,7 +1712,7 @@ class AppStore {
             kind: it.kind,
             source: g.rootId === 'callbacks' ? '定时回调' : it.forkId ? '分身' : name || 'agent',
             forkId: it.forkId || '',
-            title: it.kind === 'plan' ? '任务计划待确认' : it.tool,
+            title: it.kind === 'plan' ? '任务计划待确认' : it.kind === 'cua' ? '电脑操作待确认' : it.tool,
             detail: done ? info : question,
             time: new Date(it.ts || Date.now()).toTimeString().slice(0, 5),
             status: done ? 'done' : 'pending',
@@ -1756,6 +1773,7 @@ class AppStore {
     try {
       if (n.kind === 'approve') await api.decideApprove(n.rootId, n.id, action === 'approve', '')
       else if (n.kind === 'plan') await api.decidePlan(n.rootId, n.id, 'confirm', '')
+      else if (n.kind === 'cua') await api.decideCua(n.rootId, n.id, action === 'whitelist' ? 'whitelist' : action === 'approve' ? 'session' : 'deny', '')
       else await api.decideAnswer(n.rootId, n.id, input ?? '')
     } catch {
       await this.refreshNotices()
@@ -2203,6 +2221,56 @@ class AppStore {
           design: '',
           progress: [],
           verify: '',
+          forkId: ev.forkId || '',
+          resolved: false,
+          resolution: '',
+        }
+        const ti = bs.findIndex((b) => b.kind === 'tool' && b.id === id)
+        if (ti >= 0) bs.splice(ti + 1, 0, card)
+        else bs.push(card)
+        void this.refreshNotices()
+        break
+      }
+      case 'cua.request': {
+        // 电脑操作审批：卡片展示应用 / 动作 / 目的（reason），同意后该应用记入本会话已授权
+        const d = ev.data || {}
+        const id = d.id || ''
+        let args = d.args
+        if (typeof args !== 'string') args = JSON.stringify(args ?? {})
+        const bs = ev.forkId ? this.getFork(ev.forkId).blocks : this.blocks
+        if (!id || bs.some((b) => b.kind === 'decision' && b.id === id)) break
+        if (!bs.some((b) => b.kind === 'tool' && b.id === id)) {
+          bs.push({ kind: 'tool', uid: this.nuid(), id, name: d.name || 'computer', args, result: '', err: '', state: 'running' })
+        }
+        let cuaApp = ''
+        let purpose = ''
+        let steps: string[] = []
+        try {
+          const a = typeof args === 'string' && args ? JSON.parse(args) : {}
+          cuaApp = typeof a.app === 'string' ? a.app : ''
+          purpose = typeof a.reason === 'string' ? a.reason : typeof a.purpose === 'string' ? a.purpose : ''
+          if (a.action === 'screenshot' && typeof a.note === 'string') purpose = purpose || a.note
+          if (typeof a.action === 'string') steps = [`动作：${a.action}`]
+        } catch {
+          /* 非法 JSON 忽略 */
+        }
+        const card: Block = {
+          kind: 'decision',
+          uid: this.nuid(),
+          id,
+          dtype: 'cua',
+          name: d.name || 'computer',
+          args,
+          question: '',
+          options: [],
+          goal: '',
+          context: '',
+          design: '',
+          progress: [],
+          verify: '',
+          cuaApp,
+          purpose,
+          steps,
           forkId: ev.forkId || '',
           resolved: false,
           resolution: '',

@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"ezharness/core/internal/domain"
+	"ezharness/core/internal/hooks"
+	"ezharness/core/internal/tools"
 
 	"github.com/xuanlv2002/ezloop/ext/fs"
 	"github.com/xuanlv2002/ezloop/ext/hook/offload"
@@ -181,6 +183,102 @@ func TestMatchRuleListCommandBlackContains(t *testing.T) {
 			t.Errorf("%s: got %v want %v", c.desc, got, c.want)
 		}
 	}
+}
+
+/*
+	cuaNeedsApprove 电脑操作审批判定：单独隔离，不看通用工具审批表与会话审批三档。
+	  1. 本会话已授权应用（cuaApps）→ 免确认卡；
+	  2. 安全页「电脑操作 · 允许访问」规则（名单=应用 exe 名）四档：
+	     white 名单内免确认 / 名单外确认；black 名单内确认 / 名单外免确认；
+	     ask（严格审批）全部确认；auto（免审）全部免确认。
+*/
+func TestCuaNeedsApprove(t *testing.T) {
+	chdirTemp(t)
+	sess := newTestHub().ActiveSession()
+	cases := []struct {
+		desc  string
+		rule  domain.ToolRule
+		prefs hooks.Prefs
+		app   string
+		want  bool
+	}{
+		{"白名单内免确认", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "Notepad.EXE", false},
+		{"白名单外需确认", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "wechat.exe", true},
+		{"黑名单内需确认", domain.ToolRule{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}, hooks.Prefs{}, "wechat.exe", true},
+		{"黑名单外免确认", domain.ToolRule{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}, hooks.Prefs{}, "notepad.exe", false},
+		{"严格审批（ask）全部确认", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{}, "notepad.exe", true},
+		{"免审（auto）全部免确认", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{}, "wechat.exe", false},
+		{"本会话已授权免确认", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{CuaApps: []string{"wechat.exe"}}, "wechat.exe", false},
+		{"会话严格档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "strict"}, "notepad.exe", false},
+		{"会话无审批档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", true},
+	}
+	for _, c := range cases {
+		a := newApproveService([]domain.ToolRule{c.rule})
+		sess.Sess.SetPrefs(c.prefs)
+		if got := cuaNeedsApprove(sess, a, "click", c.app); got != c.want {
+			t.Errorf("%s: got %v want %v", c.desc, got, c.want)
+		}
+	}
+	// 默认规则：允许名单含 notepad.exe，不再有 computer:<action> 逐动作键
+	def := domain.DefaultToolRules()
+	for _, r := range def {
+		if len(r.Key) > len("computer:") && r.Key[:len("computer:")] == "computer:" {
+			t.Errorf("默认规则不应再有逐 action 键：%s", r.Key)
+		}
+	}
+	if !tools.CuaAppInList("notepad.exe", def[toolRuleIndex(t, "computer")].List) {
+		t.Error("默认 computer 允许名单应含 notepad.exe")
+	}
+}
+
+/*
+	addCuaWhitelist：把应用加入「电脑操作 · 允许访问」白名单并落盘。
+	原本白名单 → 追加、去重；原本其它档位 → 置为白名单档并以该应用起步。
+*/
+func TestAddCuaWhitelist(t *testing.T) {
+	chdirTemp(t)
+	hub := newTestHub()
+	a := &AgentService{Hub: hub}
+	hub.ApplyToolRules([]domain.ToolRule{
+		{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}},
+	})
+	if err := addCuaWhitelist(a, hub.Fsys, "dingtalk.exe"); err != nil {
+		t.Fatalf("addCuaWhitelist: %v", err)
+	}
+	rule := findRule(hub.ToolRulesSnapshot(), "computer", "")
+	if rule == nil || rule.Level != domain.LevelWhite || len(rule.List) != 2 {
+		t.Fatalf("rule = %+v", rule)
+	}
+	if err := addCuaWhitelist(a, hub.Fsys, "DingTalk.EXE"); err != nil {
+		t.Fatal(err)
+	}
+	if rule = findRule(hub.ToolRulesSnapshot(), "computer", ""); len(rule.List) != 2 {
+		t.Fatalf("duplicate should not be added: %v", rule.List)
+	}
+	// 黑名单档 → 置白名单档，旧名单不沿用
+	hub.ApplyToolRules([]domain.ToolRule{{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}})
+	if err := addCuaWhitelist(a, hub.Fsys, "dingtalk.exe"); err != nil {
+		t.Fatal(err)
+	}
+	rule = findRule(hub.ToolRulesSnapshot(), "computer", "")
+	if rule.Level != domain.LevelWhite || len(rule.List) != 1 || rule.List[0] != "dingtalk.exe" {
+		t.Fatalf("black->white should reset list: %+v", rule)
+	}
+	// 落盘：重新加载仍生效
+	if reloaded := LoadToolRules(context.Background(), hub.Fsys); !tools.CuaAppInList("dingtalk.exe", findRule(reloaded, "computer", "").List) {
+		t.Fatalf("reloaded = %+v", reloaded)
+	}
+}
+
+func toolRuleIndex(t *testing.T, key string) int {
+	t.Helper()
+	for i, r := range domain.DefaultToolRules() {
+		if r.Key == key {
+			return i
+		}
+	}
+	t.Fatalf("默认规则缺少 %s", key)
+	return -1
 }
 
 // 启停链路：enabled=false 的 server 不进 Router 名单（mcp_list 查不到、无法调用）。

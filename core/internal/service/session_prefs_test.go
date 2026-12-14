@@ -50,10 +50,15 @@ func TestSessionPrefsPerSession(t *testing.T) {
 		t.Fatalf("status prefs = model %q effort %q approve %q", st.Model, st.ReasoningEffort, st.ApproveMode)
 	}
 
-	// 新线继承来源会话（不是全局设置）
+	// 先给来源会话加一个已授权的电脑操作应用，验证新线不继承它
+	cuaApps := []string{"notepad.exe"}
+	if _, err := svc.SetPrefs(ctx, src.RootID, SessionPrefsPatch{CuaApps: &cuaApps}); err != nil {
+		t.Fatalf("SetPrefs cuaApps: %v", err)
+	}
+	// 新线继承来源会话（不是全局设置）；电脑操作授权不继承（敏感权限不扩散）
 	nb := topics.NewBranch()
-	if nb.Sess.Prefs() != (hooks.Prefs{ReasoningEffort: "high", ApproveMode: "strict", ActiveModel: "m2"}) {
-		t.Fatalf("new branch prefs = %+v", nb.Sess.Prefs())
+	if np := nb.Sess.Prefs(); np.ReasoningEffort != "high" || np.ApproveMode != "strict" || np.ActiveModel != "m2" || len(np.CuaApps) != 0 {
+		t.Fatalf("new branch prefs = %+v", np)
 	}
 	if st := svc.Snapshot(ctx); st.Model != "m2" || st.ReasoningEffort != "high" {
 		t.Fatalf("new branch status = %+v", st)
@@ -65,7 +70,7 @@ func TestSessionPrefsPerSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	restored := hub.LoadBranch("fk1", snap)
-	if restored.Sess.Prefs() != (hooks.Prefs{ReasoningEffort: "low", ApproveMode: "off", ActiveModel: "m2"}) {
+	if restored.Sess.Prefs().ReasoningEffort != "low" || restored.Sess.Prefs().ApproveMode != "off" || restored.Sess.Prefs().ActiveModel != "m2" {
 		t.Fatalf("restored prefs = %+v", restored.Sess.Prefs())
 	}
 

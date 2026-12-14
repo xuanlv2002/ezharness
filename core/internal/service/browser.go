@@ -443,13 +443,22 @@ func (s *BrowserService) saveShots(tabID string, images []string, shotNote, note
 	   ——曾共用 image_loaded，模型看到工具结果里的标记会以为自己已经拿到了图。 */
 	markers := make([]string, 0, len(paths))
 	for _, p := range paths {
-		if note != "" {
-			markers = append(markers, `<image_loading path="`+p+`" note="`+note+`"/>`)
-			continue
-		}
-		markers = append(markers, `<image_loading path="`+p+`"/>`)
+		markers = append(markers, imageLoadingMarker(p, note))
 	}
 	return head + "\n" + strings.Join(markers, "\n"), nil
+}
+
+/*
+	imageLoadingMarker 生成工具结果里的“请求加载”标记，格式必须匹配 filetools
+	OnLoop 的正则：<image_loading path="..." note="..."/>（note 可省）。只能带
+	path 与 note 两个属性——写成 error= 之类的其他属性整条标记不会被识别，
+	图片就加载失败。
+*/
+func imageLoadingMarker(path, note string) string {
+	if n := imageNote(note); n != "" {
+		return `<image_loading path="` + path + `" note="` + n + `"/>`
+	}
+	return `<image_loading path="` + path + `"/>`
 }
 
 /*

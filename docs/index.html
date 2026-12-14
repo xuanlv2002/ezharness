@@ -341,7 +341,7 @@
       <div>
         <div class="eyebrow">Local-first desktop agent</div>
         <h1>一个不断沉淀个人资产的桌面端个人助手。</h1>
-        <p class="lede">在你的电脑上跑 agent：真实的终端、真实的浏览器、真实的文件。做出来的东西不随对话消失——小工具变成快应用，讲清的流程变成技能，确认过的偏好变成记忆，常做的事变成定时任务。</p>
+        <p class="lede">在你的电脑上跑 agent：真实的终端、真实的浏览器、真实的本机电脑应用、真实的文件。全方位支持——电脑终端、Web 浏览器、本机电脑应用。做出来的东西不随对话消失——小工具变成快应用，讲清的流程变成技能，确认过的偏好变成记忆，常做的事变成定时任务。</p>
         <div class="cta">
           <a class="btn primary" href="https://github.com/xuanlv2002/ezharness/releases">下载 ezharness</a>
           <a class="btn" href="#feature">看看它能做什么</a>
@@ -426,6 +426,11 @@
           <p>内嵌真实 Chromium，AI 操作的就是眼前这个页面；操作时上锁，闲时可接管。</p>
         </div>
         <div class="feature">
+          <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8M12 17v3"/></svg></div>
+          <h3>电脑操作（computer use）</h3>
+          <p>直接操作本机桌面应用：截图、点击、输入、滚动；并入安全页工具规则——应用白名单内免审，名单外弹确认卡、同意后本会话免卡。</p>
+        </div>
+        <div class="feature">
           <div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6.5C10.5 5 8.5 4.5 4.5 4.5v13c4 0 6 .5 7.5 2 1.5-1.5 3.5-2 7.5-2v-13c-4 0-6 .5-7.5 2z"/><path d="M12 6.5v13"/></svg></div>
           <h3>记忆</h3>
           <p>memory 工具提案、你确认后写入 user / soul / 项目记忆，常驻 system。</p>
@@ -494,12 +499,12 @@
       <div class="split">
         <div class="copy">
           <div class="kicker">协同</div>
-          <h3>人和 AI 共用同一个终端、同一个浏览器</h3>
-          <p>终端里它敲的命令随时能接；浏览器里直接点页面就是接管，不用先让它停手。</p>
+          <h3>终端、浏览器、本机应用，人和 AI 共用同一个桌面</h3>
+          <p>终端里它敲的命令随时能接；浏览器里直接点页面就是接管；本机电脑应用经会话授权后也能截图、点击、输入——不用先让它停手。</p>
           <ul>
             <li><b>可见</b>：每一步操作都在时间线里。</li>
             <li><b>可接管</b>：原生页面、同一个 PTY，没有模拟层。</li>
-            <li><b>可追责</b>：四档审批，决定权留在人手里。</li>
+            <li><b>可追责</b>：四档审批 + 电脑操作应用白名单，决定权留在人手里。</li>
             <li><b>资源页</b>：文本编辑保存、Git 对比、Word / PDF 预览、图片圈注回填。</li>
           </ul>
           <a class="more" href="#doc=共享工作区">读共享工作区</a>
@@ -596,7 +601,7 @@
       <div class="section-head">
         <div class="kicker">设计文档</div>
         <h2>每个机制的取舍与边界</h2>
-        <p>十四篇文档按主题拆开，需要时再深入；设计理念已在上方。</p>
+        <p>十五篇文档按主题拆开，需要时再深入；设计理念已在上方。</p>
       </div>
       <div class="doc-grid">
         <a class="doc-card" href="#doc=架构"><span class="n">01</span><span class="body"><div class="t">架构</div><div class="d">一个 core、三个入口、两面 API、数据目录</div></span></a>
@@ -613,6 +618,7 @@
         <a class="doc-card" href="#doc=工具速查"><span class="n">12</span><span class="body"><div class="t">工具速查</div><div class="d">20+ 工具的边界与默认审批</div></span></a>
         <a class="doc-card" href="#doc=认证与OpenAPI"><span class="n">13</span><span class="body"><div class="t">认证与 OpenAPI</div><div class="d">两枚令牌、路由两面与 SDK</div></span></a>
         <a class="doc-card" href="#doc=计划"><span class="n">14</span><span class="body"><div class="t">计划</div><div class="d">五段方案、确认流程与上下文注入</div></span></a>
+        <a class="doc-card" href="#doc=电脑操作"><span class="n">15</span><span class="body"><div class="t">电脑操作</div><div class="d">computer use：应用白名单、确认卡、本会话授权</div></span></a>
       </div>
     </div>
   </section>
@@ -647,6 +653,7 @@
       <a href="#doc=工具速查" data-doc="工具速查">工具速查</a>
       <a href="#doc=认证与OpenAPI" data-doc="认证与OpenAPI">认证与 OpenAPI</a>
       <a href="#doc=计划" data-doc="计划">计划</a>
+      <a href="#doc=电脑操作" data-doc="电脑操作">电脑操作</a>
     </nav>
     <div class="dochead">
       <a class="back" href="#overview">← 返回主页</a>
@@ -676,6 +683,7 @@
     工具速查: { n: '12', title: '工具速查' },
     认证与OpenAPI: { n: '13', title: '认证与 OpenAPI' },
     计划: { n: '14', title: '计划' },
+    电脑操作: { n: '15', title: '电脑操作' },
   };
 
   const homeEl = document.getElementById('home');

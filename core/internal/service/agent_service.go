@@ -63,6 +63,7 @@ type AgentService struct {
 	Callbacks *CallbackService // 定时回调中心，可空：不装配 callback 工具
 	Media     *MediaService    // 生成类模型（image/audio/video），可空：不装配生成工具
 	Openapi   *OpenapiStore    // OpenAPI 令牌（agent 自建令牌调 /api/open/*），可空
+	Cua       *CuaService      // 电脑操作（computer use），可空：不装配 computer 工具
 }
 
 /*
@@ -232,6 +233,9 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 
 	// 审批三档（本会话，实时读取即改即生效）：off 全放行 / strict 全审 / '' 跟随安全配置
 	approver, approveCh := approve.New(func(c *types.ToolCall) bool {
+		if c.Name == "computer" {
+			return false // 电脑操作不走通用审批：由 cuagate hook 按安全页 computer 规则单独判定（与控制台三档无关）
+		}
 		switch s.Sess.Prefs().ApproveMode {
 		case "off":
 			return false
@@ -242,6 +246,22 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
+	// 电脑操作权限闸：未加白/需审批 → 弹确认卡阻塞；
+	// 同意后按选择：仅本会话生效（记入 cuaApps）或加入安全页全局白名单
+	cuaGate, cuaCh := hooks.NewCuaGate(
+		func(action, app string) bool { return cuaNeedsApprove(s, a, action, app) },
+		func(app string, whitelist bool) {
+			if whitelist {
+				_ = addCuaWhitelist(a, s.Fsys, app)
+				return
+			}
+			p := s.Sess.Prefs()
+			if !tools.CuaAppInList(app, p.CuaApps) {
+				p.CuaApps = append(append([]string{}, p.CuaApps...), app)
+				s.Sess.SetPrefs(p)
+				_ = hooks.SavePrefs(context.Background(), s.Fsys, s.ID, p)
+			}
+		})
 
 	window := main.ContextWindow
 	if window <= 0 {
@@ -370,6 +390,12 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if a.Browser != nil {
 		a.Browser.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
 	}
+	// 电脑操作（computer use）：工具能力（平台支持即可用）；
+	// 权限与审批由 cuagate hook 处理，工具本身只管执行
+	if a.Cua != nil {
+		a.Cua.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
+		agentTools = append(agentTools, tools.Computer(a.Cua)...)
+	}
 	toolNames := []string{
 		"read_file", "grep", "write_file", "edit_file", "terminal", "save_app", "sleep",
 		askuser.ToolName, task.ToolName,
@@ -390,6 +416,9 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if a.Callbacks != nil {
 		toolNames = append(toolNames, "callback")
 	}
+	if a.Cua != nil {
+		toolNames = append(toolNames, "computer")
+	}
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
 	agent := core.NewAgent(provider,
 		core.WithModelWarp(modelWarps...),
@@ -403,6 +432,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			hooks.NewGuide("guide-plan", tools.PlanGuide()),         // 计划的启用条件与收尾时机
 			hooks.NewGuide("guide-callback", tools.CallbackGuide()), // 定时回调的启用时机
 			hooks.NewGuide("guide-media", tools.MediaGuide()),       // 何时该想到生成图片/语音/视频
+			hooks.NewGuide("guide-cua", tools.CuaGuide()),           // 电脑操作：何时用、审批卡与授权怎么走
 			traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
 			hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
 			contextfix.New(),
@@ -414,6 +444,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			approver,
 			asker,
 			planner, // 计划确认排在审批之后：用户给 plan 开了审批就先弹审批，拒绝即短路，计划卡不出现
+			cuaGate, // 电脑操作权限闸：需审批的 computer 调用弹确认卡并阻塞，同意后记入本会话授权
 			task.New(task.WithModelFactory(modelFactoryOf(a.Hub)),
 				// 子会话存档地址随结果回传，主模型可按需 read_file 回查过程
 				task.WithSessionRef(func(forkID string) string {
@@ -452,6 +483,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		ApproveCh: approveCh,
 		AnswerCh:  answerCh,
 		PlanCh:    planCh,
+		CuaCh:     cuaCh,
 		McpAuthCh: mcpAuthCh,
 		Trace:     traceHook,
 		ToolNames: toolNames,
@@ -568,6 +600,80 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 		return hit
 	}
 	return true
+}
+
+/*
+	cuaNeedsApprove 判定一次 computer 调用（非 list_windows）是否需弹确认卡。
+
+	电脑操作单独隔离，不看通用工具审批表，也不看会话审批三档；只看两样：
+	  1. 应用已在本会话已授权列表（cuaApps）→ 免确认卡（同应用同意过一次后不再弹）；
+	  2. 安全页「电脑操作 · 允许访问」规则的档位（名单=应用 exe 名）：
+	     white = 名单内免确认 / 名单外确认；black = 名单内确认 / 名单外免确认；
+	     ask（严格审批）= 所有应用都确认；auto（免审）= 全部免确认。
+*/
+func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
+	p := s.Sess.Prefs()
+	if app != "" && tools.CuaAppInList(app, p.CuaApps) {
+		return false
+	}
+	var rule *domain.ToolRule
+	for _, r := range a.Hub.ToolRulesSnapshot() {
+		if r.Key == "computer" {
+			rr := r
+			rule = &rr
+			break
+		}
+	}
+	if rule == nil {
+		return true
+	}
+	switch rule.Level {
+	case domain.LevelAuto:
+		return false
+	case domain.LevelAsk:
+		return true
+	case domain.LevelWhite:
+		return !tools.CuaAppInList(app, rule.List)
+	case domain.LevelBlack:
+		return tools.CuaAppInList(app, rule.List)
+	}
+	return true
+}
+
+/*
+	addCuaWhitelist 把应用加入安全页「电脑操作 · 允许访问」的白名单并落盘（key=computer）。
+	原本就是白名单：名单内追加；原本是黑名单/严格审批/免审：置为白名单档，
+	名单以该应用起步（旧名单语义不同，不沿用）。改完即时生效。
+*/
+func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
+	if app == "" {
+		return nil
+	}
+	rules := a.Hub.ToolRulesSnapshot()
+	out := make([]domain.ToolRule, len(rules))
+	copy(out, rules)
+	found := false
+	for i := range out {
+		if out[i].Key != "computer" {
+			continue
+		}
+		found = true
+		if out[i].Level != domain.LevelWhite {
+			out[i].List = nil
+		}
+		out[i].Level = domain.LevelWhite
+		if !tools.CuaAppInList(app, out[i].List) {
+			out[i].List = append(append([]string{}, out[i].List...), app)
+		}
+	}
+	if !found {
+		out = append(out, domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{app}})
+	}
+	if err := SaveToolRules(context.Background(), fsys, out); err != nil {
+		return err
+	}
+	a.Hub.ApplyToolRules(out)
+	return nil
 }
 
 /*

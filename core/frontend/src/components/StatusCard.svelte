@@ -27,7 +27,17 @@
   )
   const context = $derived(ctx > 0 ? (win > 0 ? `${fmtK(ctx)}/${fmtK(win)}` : fmtK(ctx)) : '-')
   const hit = $derived(s && s.promptTokens > 0 ? `${(s.cacheHitRate * 100).toFixed(0)}%` : '-')
-  const tools = $derived(s?.tools ?? [])
+  const tools = $derived((s?.tools ?? []).filter((t) => t !== 'computer'))
+  const hasCua = $derived((s?.tools ?? []).includes('computer'))
+  const cuaLevel = $derived(s?.cuaLevel ?? 'white')
+  const cuaList = $derived(s?.cuaList ?? [])
+  const CUA_LABELS: Record<string, string> = { white: '白名单', black: '黑名单', ask: '每次询问', auto: '免审' }
+  const CUA_TIPS: Record<string, string> = {
+    white: '白名单：名单内应用免确认卡，名单外每次确认',
+    black: '黑名单：名单内应用每次确认，名单外免确认卡',
+    ask: '每次询问：所有应用每次都要确认',
+    auto: '免审：所有应用都免确认卡',
+  }
   const mcp = $derived(s?.mcpServers ?? [])
   const skills = $derived(s?.skills ?? [])
   const callbacks = $derived(s?.callbacks ?? [])
@@ -85,6 +95,19 @@
       <div class="chips">{#each tools as t (t)}<i class="chip">{t}</i>{/each}</div>
     {:else}<span class="none">-</span>{/if}
   </div>
+  {#if hasCua}
+    <div class="caps">
+      <span class="label">电脑操作</span>
+      <div class="chips">
+        <i class="chip cua-level" class:white={cuaLevel === 'white'} class:black={cuaLevel === 'black'} title={CUA_TIPS[cuaLevel] ?? ''}>{CUA_LABELS[cuaLevel] ?? cuaLevel}</i>
+        {#if (cuaLevel === 'white' || cuaLevel === 'black') && cuaList.length}
+          {#each cuaList as app (app)}
+            <i class="chip cua-app" title={cuaLevel === 'white' ? '免确认卡' : '每次确认'}>{app}</i>
+          {/each}
+        {/if}
+      </div>
+    </div>
+  {/if}
   <div class="caps">
     <span class="label">MCP</span>
     {#if mcp.length}
@@ -250,5 +273,18 @@
   }
   .chip.off {
     opacity: 0.55;
+  }
+  .chip.cua-app {
+    color: #3fb950;
+  }
+  .chip.cua-level {
+    font-weight: 600;
+    color: var(--muted);
+  }
+  .chip.cua-level.white {
+    color: #3fb950;
+  }
+  .chip.cua-level.black {
+    color: #d29922;
   }
 </style>

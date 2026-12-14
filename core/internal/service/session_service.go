@@ -26,19 +26,21 @@ type SessionService struct {
 
 /* SessionPrefsPatch 是会话偏好的局部更新（nil = 不改）。 */
 type SessionPrefsPatch struct {
-	ReasoningEffort *string `json:"reasoningEffort"`
-	ApproveMode     *string `json:"approveMode"`
-	Model           *string `json:"model"`
+	ReasoningEffort *string   `json:"reasoningEffort"`
+	ApproveMode     *string   `json:"approveMode"`
+	Model           *string   `json:"model"`
+	CuaApps         *[]string `json:"cuaApps"` // 本会话已授权的电脑操作应用（exe 名）
 }
 
 /* SessionPrefsView 是更新后的会话偏好与解析出的主模型。 */
 type SessionPrefsView struct {
-	OK              bool   `json:"ok"`
-	ReasoningEffort string `json:"reasoningEffort"`
-	ApproveMode     string `json:"approveMode"`
-	Model           string `json:"model"`
-	ModelVision     bool   `json:"modelVision"`
-	ContextWindow   int    `json:"contextWindow"`
+	OK              bool     `json:"ok"`
+	ReasoningEffort string   `json:"reasoningEffort"`
+	ApproveMode     string   `json:"approveMode"`
+	Model           string   `json:"model"`
+	ModelVision     bool     `json:"modelVision"`
+	ContextWindow   int      `json:"contextWindow"`
+	CuaApps         []string `json:"cuaApps"`
 }
 
 /*
@@ -65,6 +67,9 @@ func (s *SessionService) SetPrefs(ctx context.Context, rootID string, patch Sess
 			return SessionPrefsView{}, fmt.Errorf("审批档位取值非法（空/off/strict）")
 		}
 		p.ApproveMode = *patch.ApproveMode
+	}
+	if patch.CuaApps != nil {
+		p.CuaApps = normalizeCuaApps(*patch.CuaApps)
 	}
 	if patch.Model != nil {
 		name := strings.TrimSpace(*patch.Model)
@@ -96,7 +101,8 @@ func (s *SessionService) SetPrefs(ctx context.Context, rootID string, patch Sess
 		s.Agents.Assemble(sess, s.Hub.SettingsSnapshot())
 	}
 	main := s.Hub.ModelsSnapshot().ResolveMain(p.ActiveModel)
-	out := SessionPrefsView{OK: true, ReasoningEffort: p.ReasoningEffort, ApproveMode: p.ApproveMode}
+	out := SessionPrefsView{OK: true, ReasoningEffort: p.ReasoningEffort, ApproveMode: p.ApproveMode,
+		CuaApps: nonNilStrings(p.CuaApps)}
 	if main != nil {
 		out.Model, out.ModelVision, out.ContextWindow = main.Name, main.Vision, main.ContextWindow
 	}
@@ -154,6 +160,9 @@ type Status struct {
 	ModelVision     bool            `json:"modelVision"`     // 主模型是否支持视觉输入（false 时带图发送前端提示省略）
 	ReasoningEffort string          `json:"reasoningEffort"` // 本会话思考档位（''=默认）
 	ApproveMode     string          `json:"approveMode"`     // 本会话审批档位（''=跟随安全配置）
+	CuaApps         []string        `json:"cuaApps"`         // 本会话已授权的电脑操作应用（exe 名）
+	CuaLevel        string          `json:"cuaLevel"`        // 电脑操作规则档位（ask/black/white/auto）
+	CuaList         []string        `json:"cuaList"`         // 电脑操作规则名单（白名单/黑名单档时的应用 exe 名）
 	SessionID       string          `json:"sessionId"`
 	RootID          string          `json:"rootId"`
 	SessionMsgs     int             `json:"sessionMsgs"`
@@ -221,11 +230,23 @@ func (s *SessionService) Snapshot(ctx context.Context) Status {
 	if s.Callbacks != nil {
 		callbacks = s.Callbacks.Brief(sess.CurrentID())
 	}
+	cuaLevel := string(domain.LevelWhite)
+	cuaList := []string{}
+	for _, r := range s.Hub.ToolRulesSnapshot() {
+		if r.Key == "computer" {
+			cuaLevel = string(r.Level)
+			cuaList = nonNilStrings(r.List)
+			break
+		}
+	}
 	return Status{
 		Model:           modelName,
 		ModelVision:     vision,
 		ReasoningEffort: prefs.ReasoningEffort,
 		ApproveMode:     prefs.ApproveMode,
+		CuaApps:         nonNilStrings(prefs.CuaApps),
+		CuaLevel:        cuaLevel,
+		CuaList:         cuaList,
 		SessionID:       sess.ID,
 		RootID:          sess.RootID,
 		SessionMsgs:     len(sess.History()),

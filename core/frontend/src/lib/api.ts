@@ -339,12 +339,14 @@ export interface SessionPrefs {
   model: string
   modelVision: boolean
   contextWindow?: number
+  cuaApps?: string[] // 本会话已授权的电脑操作应用（exe 名）
 }
 
 export interface SessionPrefsPatch {
   reasoningEffort?: ReasoningEffort
   approveMode?: '' | 'off' | 'strict'
   model?: string
+  cuaApps?: string[]
 }
 
 /* 多媒体生成模型配置（media.json，与语言模型分离）：三类各自独立列表 */
@@ -368,6 +370,9 @@ export interface Status {
   modelVision: boolean
   reasoningEffort: ReasoningEffort // 本会话思考档位（''=默认）
   approveMode: '' | 'off' | 'strict' // 本会话审批档位（''=跟随安全配置）
+  cuaApps?: string[] // 本会话已授权的电脑操作应用（exe 名）
+  cuaLevel?: ApproveLevel // 电脑操作规则档位
+  cuaList?: string[] // 电脑操作规则名单（白名单/黑名单档时的应用 exe 名）
   sessionId: string
   sessionMsgs: number
   busy: boolean
@@ -408,7 +413,7 @@ export interface TopicEntry {
    通知栏轮询数据源；kind=info 是完成通知，非待处理） */
 export interface NotificationGroup {
   rootId: string
-  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
+  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'cua' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
 }
 
 /* 分支面板条目（GET /api/topics 响应，含运行态合成） */
@@ -753,6 +758,10 @@ export const api = {
   /* 计划确认：confirm 放行落盘；feedback 带意见（走工具结果回模型） */
   decidePlan: (id: string, callId: string, action: 'confirm' | 'feedback', feedback: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/plan`, { callId, action, feedback }),
+
+  /* 电脑操作审批卡：session=同意（本会话生效）/ whitelist=同意并加入全局白名单 / deny=拒绝 */
+  decideCua: (id: string, callId: string, action: 'session' | 'whitelist' | 'deny', reason: string) =>
+    post<{ ok: boolean }>(`/api/sessions/${id}/decisions/cua`, { callId, action, reason }),
 
   decideMcpAuth: (id: string, callId: string, ok: boolean, reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/mcp-auth`, { callId, ok, reason }),

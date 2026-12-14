@@ -26,6 +26,7 @@
     callback: { label: '回调', icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>' },
     mcp_auth: { label: '认证', icon: '<circle cx="8" cy="15" r="4"/><path d="M11 12l7-7M16 5l2 2M14 7l2 2"/>' },
     memory: { label: '记忆', icon: '<path d="M12 3a4 4 0 0 0-4 4c0 1.1.45 2.1 1.17 2.83L12 12l2.83-2.17A4 4 0 0 0 12 3z"/><path d="M5 8h14l1 12H4L5 8z"/>' },
+    cua: { label: '电脑操作', icon: '<rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 20h8M12 17v3"/>' },
   }
 
   /* 记忆待确认：点击行展开详情全文（确认前查看完整内容） */
@@ -127,6 +128,10 @@
                 <button class="btn no" onclick={() => onResolve?.(n.id, 'reject')}>拒绝</button>
               {:else if n.kind === 'plan'}
                 <button class="btn ok" onclick={() => onResolve?.(n.id, 'confirm')}>确认</button>
+              {:else if n.kind === 'cua'}
+                <button class="btn ok" onclick={() => onResolve?.(n.id, 'approve')} title="同意本次操作，该应用在本会话内后续免卡">仅本会话</button>
+                <button class="btn ok" onclick={() => onResolve?.(n.id, 'whitelist')} title="同意并把该应用加入安全页全局白名单">加入白名单</button>
+                <button class="btn no" onclick={() => onResolve?.(n.id, 'reject')}>拒绝</button>
               {:else if n.kind === 'ask'}
                 <input
                   type="text"

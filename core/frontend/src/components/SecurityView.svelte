@@ -3,28 +3,29 @@
   import { api, type ApproveLevel, type AuthSession, type OpenapiAuditEntry, type OpenapiToken } from '../lib/api'
   import { store } from '../lib/store.svelte'
 
-  /* 安全：agent 操作管控（一行一策略，键=工具名或"工具名:action"；三类名单 + 档位），保存即时生效 */
+  /* 安全：agent 操作管控（一行一策略，键=工具名或"工具名:action"；名单 + 档位），保存即时生效 */
   type Level = ApproveLevel
-  type ListKind = 'command' | 'path' | 'mcpTool'
+  type ListKind = 'command' | 'path' | 'mcpTool' | 'cuaApp'
 
-  const LABELS: Record<Level, string> = { ask: '审批', black: '黑名单', white: '白名单', auto: '免审' }
+  const LABELS: Record<Level, string> = { ask: '每次询问', black: '黑名单', white: '白名单', auto: '免审' }
   const FULL: Record<Level, string> = {
-    ask: '每次审批',
-    black: '黑名单审批：名单外的操作直接放行',
-    white: '白名单免审：仅名单内的操作放行',
-    auto: '全部免审',
+    ask: '每次询问：每次执行前都先征得同意',
+    black: '黑名单：名单内的操作每次询问，名单外直接放行',
+    white: '白名单：名单内直接放行，名单外每次询问',
+    auto: '免审：不询问，直接执行',
   }
   const listMeta: Record<ListKind, { label: string; ph: string }> = {
     command: { label: '命令词（白名单=前缀放行，黑名单=包含拦审）', ph: 'git status' },
-    path: { label: '路径前缀（命中即免审）', ph: 'C:/Users/me/projects' },
+    path: { label: '路径前缀', ph: 'C:/Users/me/projects' },
     mcpTool: { label: 'server 或 server.tool', ph: 'github.create_issue' },
+    cuaApp: { label: '应用 exe 名', ph: 'notepad.exe' },
   }
 
   /* 档位可用集与名单类型都来自接口给的配置项定义（listKind），不在前端按 key
      硬编码——否则新增工具/动作时这里漏一个，它在安全页上就配不了对应档位。 */
   function levelsOf(kind: ListKind | undefined): Level[] {
     if (kind === 'path') return ['ask', 'white', 'auto']
-    if (kind === 'command' || kind === 'mcpTool') return ['ask', 'black', 'white', 'auto']
+    if (kind === 'command' || kind === 'mcpTool' || kind === 'cuaApp') return ['ask', 'black', 'white', 'auto']
     return ['ask', 'auto']
   }
   const baseOf = (key: string) => key.split(':')[0]
@@ -38,11 +39,12 @@
     list: string[]
   }
 
-  /* 分组展示：文件 / 终端 / 浏览器 / MCP / 系统自带（未知工具归系统自带） */
+  /* 分组展示：文件 / 终端 / 浏览器 / 电脑操作 / MCP / 系统自带（未知工具归系统自带） */
   const GROUPS: { key: string; label: string; desc: string }[] = [
     { key: 'file', label: '文件工具', desc: '读写与编辑本机文件' },
     { key: 'term', label: '终端工具', desc: '一次性命令与共享终端' },
     { key: 'browser', label: '浏览器工具', desc: '共享浏览器操控' },
+    { key: 'cua', label: '电脑操作', desc: 'computer use：桌面应用截图 / 点击 / 输入——单独一套允许访问配置，不参与会话审批与普通工具审批表' },
     { key: 'media', label: '多媒体工具', desc: '图片 / 语音 / 视频生成与任务查询' },
     { key: 'mcp', label: 'MCP 工具', desc: '外部 MCP server 提供的工具' },
     { key: 'system', label: '系统自带工具', desc: '分身 / 快应用等内置能力' },
@@ -53,6 +55,7 @@
     if (base === 'grep' || /^(read|write|edit)_file$/.test(base)) return 'file'
     if (base === 'terminal' || base.startsWith('term_')) return 'term'
     if (base.startsWith('browser_')) return 'browser'
+    if (base === 'computer') return 'cua'
     if (base === 'media') return 'media'
     if (base.startsWith('mcp')) return 'mcp'
     return 'system'
@@ -261,7 +264,7 @@
   {@const kind = r.listKind ?? 'command'}
   <div
     class="list-edit"
-    title={`${r.level === 'black' ? '黑名单' : '白名单'}（${listMeta[kind].label}）——${r.level === 'black' ? '命中才审批' : '命中即放行'}`}
+    title={`${r.level === 'black' ? '黑名单' : '白名单'}（${listMeta[kind].label}）——${r.level === 'black' ? '名单内每次询问' : '名单内直接放行'}`}
   >
     <div class="chips">
       {#each r.list as entry (entry)}
@@ -297,10 +300,7 @@
   <div class="rule-wrap" class:sub>
     <div class="rule">
       <div class="info">
-        <span class="name">{label}</span>
-        {#if r.desc}
-          <span class="desc">{r.desc}</span>
-        {/if}
+        <span class="name" title={r.desc || undefined}>{label}</span>
       </div>
       <div class="seg" role="radiogroup" aria-label={r.key}>
         {#each levelsOf(r.listKind) as lv (lv)}
@@ -320,11 +320,7 @@
   <section>
     <div class="section-head">
       <div>
-        <h2
-          title="多数工具两档：每次审批 / 全部免审。终端命令与 MCP 可配黑白名单（白名单按前缀命中放行，黑名单按包含命中拦下审批）；写文件可配路径前缀白名单。合并式工具（term_action、browser_action）先展开逐 action 单独配档，也可以直接用工具行右边的「全部审批 / 全部免审」一键定。变更自动保存。"
-          >工具审批策略</h2
-        >
-        <p class="section-desc">决定 agent 哪些操作要先征得同意；改动即时保存。</p>
+        <h2>允许访问</h2>
       </div>
       {#if saving}
         <span class="saving">保存中…</span>
@@ -333,7 +329,7 @@
     {#if !loaded}
       <p class="hint">加载中…</p>
     {:else if !rules.length}
-      <p class="hint">策略为空（后端将按内置默认执行：未配置工具一律审批）。</p>
+      <p class="hint">策略为空（后端将按内置默认执行：未配置工具一律询问）。</p>
     {:else}
       {#each GROUPS as g (g.key)}
         {@const groupRules = rules.filter((r) => groupOf(r.key) === g.key)}
@@ -341,7 +337,6 @@
           <div class="group">
             <div class="group-head">
               <h3 title={g.desc}>{g.label}</h3>
-              <span class="group-desc">{g.desc}</span>
             </div>
             <div class="list">
               {#each sectionsOf(groupRules) as sec (sec.simple ? `one:${sec.base}` : `actions:${sec.base}`)}
@@ -358,7 +353,7 @@
                         </button>
                         <div class="labels">
                           <span class="name">{sec.base}</span>
-                          <span class="desc">{rows.length} 个动作{shared === 'ask' ? ' · 全部审批' : shared === 'auto' ? ' · 全部免审' : ' · 逐项'}</span>
+                          <span class="desc">{rows.length} 个动作{shared === 'ask' ? ' · 全部每次询问' : shared === 'auto' ? ' · 全部免审' : ' · 逐项'}</span>
                         </div>
                       </div>
                       <div class="seg" role="radiogroup" aria-label={`${sec.base} 全部动作`}>

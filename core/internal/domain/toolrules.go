@@ -36,6 +36,9 @@ var defaultCommandWhite = []string{
 	"git status", "git diff", "git log", "go test",
 }
 
+/* 内置默认白名单：电脑操作允许的应用（exe 名，无害的演示应用）。 */
+var defaultCuaWhite = []string{"notepad.exe", "mspaint.exe"}
+
 /*
 	DefaultToolRules 内置默认。
 
@@ -86,6 +89,13 @@ func DefaultToolRules() []ToolRule {
 		{Key: "callback:disable", Level: LevelAsk},
 		{Key: "callback:run", Level: LevelAsk},
 		{Key: "sleep", Level: LevelAuto},
+		/* 电脑操作（computer use）：单独隔离于普通工具审批之外的一类「允许访问」配置，
+		不区分具体 action。名单是应用 exe 名（cuaApp），四档：
+		  white（默认）= 名单内应用免确认卡，名单外弹确认卡；
+		  black = 名单内应用每次都要确认，名单外免确认卡；
+		  ask = 所有应用都要确认；auto = 全部免确认卡。
+		会话审批三档（无审批/跟随/严格）对 computer 不生效，由 cuagate hook 单独判定。 */
+		{Key: "computer", Level: LevelWhite, List: defaultCuaWhite},
 		{Key: "memory", Level: LevelAuto},      // 提案本身即待审（用户在记忆页审阅），双重审批无意义
 		{Key: "plan:new", Level: LevelAuto},    // 新方案走计划确认卡（可编辑/反馈），不再叠一层审批
 		{Key: "plan:update", Level: LevelAuto}, // 进度同步免审
@@ -99,9 +109,10 @@ func DefaultToolRules() []ToolRule {
 }
 
 /*
-ListKindOf 返回该 key 的名单类型：""=无名单能力（只有 审批/免审 两档）；
-"path"=文件路径前缀白名单；"command"=终端命令词；"mcpTool"=server 或
-server.tool。前端据此决定展示哪些档位与名单编辑框。
+ListKindOf 返回该 key 的名单类型：""=无名单能力（只有 询问/免审 两档）；
+"path"=文件路径前缀白名单；"command"=终端命令词；"cuaApp"=电脑操作的
+应用名单（exe 名，四档齐全）；"mcpTool"=server 或 server.tool。
+前端据此决定展示哪些档位与名单编辑框。
 */
 func ListKindOf(key string) string {
 	switch key {
@@ -109,6 +120,8 @@ func ListKindOf(key string) string {
 		return "path"
 	case "terminal", "term_action:send":
 		return "command"
+	case "computer":
+		return "cuaApp"
 	case "mcp.*":
 		return "mcpTool"
 	}
@@ -116,8 +129,8 @@ func ListKindOf(key string) string {
 }
 
 /*
-ValidLevel 校验某 key 的档位是否合法：无名单能力只有 审批/免审；
-路径白名单只有 白名单（无黑名单）；命令/mcp 四档齐全。
+ValidLevel 校验某 key 的档位是否合法：无名单能力只有 询问/免审；
+路径白名单只有 白名单（无黑名单）；命令/mcp/电脑操作四档齐全。
 */
 func ValidLevel(key string, lv Level) bool {
 	switch ListKindOf(key) {
@@ -212,6 +225,7 @@ var ruleDescs = map[string]string{
 	"callback:disable":          "停用定时回调",
 	"callback:run":              "立即执行一次（不改变计划，可能有副作用）",
 	"sleep":                     "定时阻塞等待",
+	"computer":                  "电脑操作：允许访问的应用名单（exe 名；白名单=名单内免确认、黑名单=名单内每次确认）",
 	"ask_user":                  "向用户提问收集信息",
 	"trim_context":              "模型整理压缩上下文",
 	"load_skill":                "加载技能指令集",
