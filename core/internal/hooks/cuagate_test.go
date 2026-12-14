@@ -42,27 +42,45 @@ func runGateCall(t *testing.T, h *CuaGate, ch chan<- CuaDecision, call *types.To
 	}
 }
 
-/* TestCuaGateApprove：需要批准 → 阻塞等决策；同意放行并记授权（应用名归一）。 */
-func TestCuaGateApprove(t *testing.T) {
+/* TestCuaGateApproveSession：本会话同意 → 放行，记授权时 whitelist=false（应用名归一）。 */
+func TestCuaGateApproveSession(t *testing.T) {
 	var granted []string
-	h, ch := NewCuaGate(func(action, app string) bool { return true }, func(app string) { granted = append(granted, app) })
-	act, err := runGateCall(t, h, ch, cuaCall("c1", "click", "NotePad.exe"), CuaDecision{CallID: "c1", Approve: true})
+	var wl bool
+	h, ch := NewCuaGate(func(action, app string) bool { return true }, func(app string, whitelist bool) { granted = append(granted, app); wl = whitelist })
+	act, err := runGateCall(t, h, ch, cuaCall("c1", "click", "NotePad.exe"), CuaDecision{CallID: "c1", Action: CuaActionSession})
 	if err != nil {
 		t.Fatalf("OnToolStart: %v", err)
 	}
 	if act.Kind != hook.KindProceed {
 		t.Fatalf("expect proceed, got %v", act.Kind)
 	}
-	if len(granted) != 1 || granted[0] != "notepad.exe" {
-		t.Fatalf("granted = %v", granted)
+	if len(granted) != 1 || granted[0] != "notepad.exe" || wl {
+		t.Fatalf("granted = %v whitelist=%v", granted, wl)
+	}
+}
+
+/* TestCuaGateApproveWhitelist：加入白名单并同意 → 放行，记授权时 whitelist=true。 */
+func TestCuaGateApproveWhitelist(t *testing.T) {
+	var granted []string
+	var wl bool
+	h, ch := NewCuaGate(func(action, app string) bool { return true }, func(app string, whitelist bool) { granted = append(granted, app); wl = whitelist })
+	act, err := runGateCall(t, h, ch, cuaCall("c1b", "click", "wechat.exe"), CuaDecision{CallID: "c1b", Action: CuaActionWhitelist})
+	if err != nil {
+		t.Fatalf("OnToolStart: %v", err)
+	}
+	if act.Kind != hook.KindProceed {
+		t.Fatalf("expect proceed, got %v", act.Kind)
+	}
+	if len(granted) != 1 || granted[0] != "wechat.exe" || !wl {
+		t.Fatalf("granted = %v whitelist=%v", granted, wl)
 	}
 }
 
 /* TestCuaGateReject：拒绝短路调用，理由进工具结果，不记授权。 */
 func TestCuaGateReject(t *testing.T) {
 	granted := false
-	h, ch := NewCuaGate(func(action, app string) bool { return true }, func(app string) { granted = true })
-	act, err := runGateCall(t, h, ch, cuaCall("c2", "click", "wechat.exe"), CuaDecision{CallID: "c2", Approve: false, Reason: "别动微信"})
+	h, ch := NewCuaGate(func(action, app string) bool { return true }, func(app string, whitelist bool) { granted = true })
+	act, err := runGateCall(t, h, ch, cuaCall("c2", "click", "wechat.exe"), CuaDecision{CallID: "c2", Action: CuaActionDeny, Reason: "别动微信"})
 	if err != nil {
 		t.Fatalf("OnToolStart: %v", err)
 	}

@@ -220,18 +220,27 @@ func (c *ChatController) DecidePlan(g *gin.Context) {
 	g.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
-/* DecideCua POST /api/sessions/:id/decisions/cua（:id=分支根 ID）：电脑操作授权申请。 */
+/*
+DecideCua POST /api/sessions/:id/decisions/cua（:id=分支根 ID）：电脑操作审批卡。
+action 三选一：session（同意，本会话生效）/ whitelist（同意并加入全局白名单）/ deny（拒绝）。
+*/
 func (c *ChatController) DecideCua(g *gin.Context) {
 	var body struct {
-		CallID  string `json:"callId" binding:"required"`
-		Approve bool   `json:"approve"`
-		Reason  string `json:"reason"`
+		CallID string `json:"callId" binding:"required"`
+		Action string `json:"action" binding:"required"`
+		Reason string `json:"reason"`
 	}
 	if err := g.ShouldBindJSON(&body); err != nil {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	c.Svc.DecideCua(g.Param("id"), body.CallID, body.Approve, body.Reason)
+	switch body.Action {
+	case hooks.CuaActionSession, hooks.CuaActionWhitelist, hooks.CuaActionDeny:
+	default:
+		g.JSON(http.StatusBadRequest, gin.H{"error": "action 需为 session / whitelist / deny"})
+		return
+	}
+	c.Svc.DecideCua(g.Param("id"), body.CallID, body.Action, body.Reason)
 	g.JSON(http.StatusOK, gin.H{"ok": true})
 }
 

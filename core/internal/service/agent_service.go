@@ -234,7 +234,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	// 审批三档（本会话，实时读取即改即生效）：off 全放行 / strict 全审 / '' 跟随安全配置
 	approver, approveCh := approve.New(func(c *types.ToolCall) bool {
 		if c.Name == "computer" {
-			return false // 电脑操作由 cuagate hook 统一审批（含三档与安全页 computer 规则），不叠通用审批卡
+			return false // 电脑操作不走通用审批：由 cuagate hook 按安全页 computer 规则单独判定（与控制台三档无关）
 		}
 		switch s.Sess.Prefs().ApproveMode {
 		case "off":
@@ -246,10 +246,15 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
-	// 电脑操作权限闸：未加白/需审批 → 弹确认卡阻塞；同意把应用记入本会话已授权并落盘
+	// 电脑操作权限闸：未加白/需审批 → 弹确认卡阻塞；
+	// 同意后按选择：仅本会话生效（记入 cuaApps）或加入安全页全局白名单
 	cuaGate, cuaCh := hooks.NewCuaGate(
 		func(action, app string) bool { return cuaNeedsApprove(s, a, action, app) },
-		func(app string) {
+		func(app string, whitelist bool) {
+			if whitelist {
+				_ = addCuaWhitelist(a, s.Fsys, app)
+				return
+			}
 			p := s.Sess.Prefs()
 			if !tools.CuaAppInList(app, p.CuaApps) {
 				p.CuaApps = append(append([]string{}, p.CuaApps...), app)
@@ -600,22 +605,15 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 /*
 	cuaNeedsApprove 判定一次 computer 调用（非 list_windows）是否需弹确认卡。
 
-	与会话审批三档、安全页 computer 规则联动：
+	只看两样，不参与会话审批三档（无审批/跟随/严格）：
 	  1. 应用已在本会话已授权列表（cuaApps）→ 免审（同应用同意过一次后不再弹）；
-	  2. 审批档位：off 全放行 / strict 全审 / '' 跟随安全页 computer 规则；
-	  3. 安全页规则：auto 免审、ask 审批；white/black 按应用 exe 名匹配
+	  2. 安全页 computer 规则：auto 免审、ask 审批；white/black 按应用 exe 名匹配
 	     （白名单=名单内免审，黑名单=名单内审批）。
 */
 func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
 	p := s.Sess.Prefs()
 	if app != "" && tools.CuaAppInList(app, p.CuaApps) {
 		return false
-	}
-	switch p.ApproveMode {
-	case "off":
-		return false
-	case "strict":
-		return true
 	}
 	rule := findRule(a.Hub.ToolRulesSnapshot(), "computer", "")
 	if rule == nil {
@@ -632,6 +630,43 @@ func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) boo
 		return tools.CuaAppInList(app, rule.List)
 	}
 	return true
+}
+
+/*
+	addCuaWhitelist 把应用加入安全页 computer 规则的全局白名单并落盘：
+	规则变为白名单档，名单里加入该应用（原本就是白名单则在原名单后追加；
+	原本是黑名单/审批/免审则重新以该应用为白名单起步）。改完即时生效
+	（cuagate 每次调用读规则快照）。
+*/
+func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
+	if app == "" {
+		return nil
+	}
+	rules := a.Hub.ToolRulesSnapshot()
+	out := make([]domain.ToolRule, len(rules))
+	copy(out, rules)
+	found := false
+	for i := range out {
+		if out[i].Key != "computer" {
+			continue
+		}
+		found = true
+		if out[i].Level != domain.LevelWhite {
+			out[i].List = nil // 黑名单/无名单档切到白名单：旧名单语义不同，不沿用
+		}
+		out[i].Level = domain.LevelWhite
+		if !tools.CuaAppInList(app, out[i].List) {
+			out[i].List = append(append([]string{}, out[i].List...), app)
+		}
+	}
+	if !found {
+		out = append(out, domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{app}})
+	}
+	if err := SaveToolRules(context.Background(), fsys, out); err != nil {
+		return err
+	}
+	a.Hub.ApplyToolRules(out)
+	return nil
 }
 
 /*

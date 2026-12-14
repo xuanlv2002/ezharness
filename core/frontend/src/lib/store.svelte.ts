@@ -1531,16 +1531,17 @@ class AppStore {
     await api.decidePlan(this.activeId, block.id, action, fb).catch(() => {})
   }
 
-  /* decideCua 电脑操作授权申请卡：同意 → 本会话开启并写入该应用白名单；
-     拒绝可带理由（回到模型）。先乐观结算卡片再回传，失败静默 */
-  async decideCua(block: DecisionData, approve: boolean, reason: string) {
+  /* decideCua 电脑操作审批卡：三选一——session 仅本会话生效（记入 cuaApps）、
+     whitelist 加入安全页全局白名单、deny 拒绝（可带理由回到模型）。先乐观结算卡片再回传 */
+  async decideCua(block: DecisionData, action: 'session' | 'whitelist' | 'deny', reason: string) {
     if (!this.activeId) return
     const r = reason.trim()
     block.resolved = true
-    block.resolution = approve ? '已同意' : r ? `已拒绝：${r}` : '已拒绝'
+    block.resolution =
+      action === 'session' ? '已同意（本会话生效）' : action === 'whitelist' ? '已同意并加入白名单' : r ? `已拒绝：${r}` : '已拒绝'
     this.markToolDecision(block.id, block.resolution)
     this.removeResolvedDecisions(block.id)
-    await api.decideCua(this.activeId, block.id, approve, r).catch(() => {})
+    await api.decideCua(this.activeId, block.id, action, r).catch(() => {})
   }
 
   /* ── MCP OAuth 授权（会话内 = 时间线里的决策卡，同 approve/ask） ── */
@@ -1772,7 +1773,7 @@ class AppStore {
     try {
       if (n.kind === 'approve') await api.decideApprove(n.rootId, n.id, action === 'approve', '')
       else if (n.kind === 'plan') await api.decidePlan(n.rootId, n.id, 'confirm', '')
-      else if (n.kind === 'cua') await api.decideCua(n.rootId, n.id, action === 'approve', '')
+      else if (n.kind === 'cua') await api.decideCua(n.rootId, n.id, action === 'whitelist' ? 'whitelist' : action === 'approve' ? 'session' : 'deny', '')
       else await api.decideAnswer(n.rootId, n.id, input ?? '')
     } catch {
       await this.refreshNotices()

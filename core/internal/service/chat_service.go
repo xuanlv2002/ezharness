@@ -214,23 +214,28 @@ func (c *ChatService) DecidePlan(rootID, callID, action, feedback string) {
 }
 
 /*
-DecideCua 回传电脑操作授权决策：同意 → 解除阻塞（工具随后写本会话权限并
-返回已开启）；拒绝 → 理由交回模型。两种都记一条决策回执。
+DecideCua 回传电脑操作审批决策：session → 同意（仅本会话生效，应用记入 cuaApps）；
+whitelist → 同意并加入安全页全局白名单；deny → 拒绝，理由交回模型。三选一都记一条决策回执。
 */
-func (c *ChatService) DecideCua(rootID, callID string, ok bool, reason string) {
+func (c *ChatService) DecideCua(rootID, callID, action, reason string) {
 	s := c.resolve(rootID)
 	if s == nil {
 		return
 	}
-	res := "已同意开启电脑操作"
-	if !ok {
-		res = "已拒绝"
+	res := "已拒绝"
+	switch action {
+	case hooks.CuaActionSession:
+		res = "已同意（本会话生效）"
+	case hooks.CuaActionWhitelist:
+		res = "已同意并加入白名单"
+	default:
+		action = hooks.CuaActionDeny
 		if reason != "" {
 			res = "已拒绝：" + reason
 		}
 	}
 	c.recordDecision(s, "cua", callID, res)
-	s.DecideCua(hooks.CuaDecision{CallID: callID, Approve: ok, Reason: reason})
+	s.DecideCua(hooks.CuaDecision{CallID: callID, Action: action, Reason: reason})
 }
 
 /* DecideMcpAuth 回传 MCP 授权决策（授权完成后解除工具调用的阻塞并重试）。 */

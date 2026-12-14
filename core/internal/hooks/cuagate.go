@@ -28,19 +28,28 @@ const EventCuaRequest = event.EventType("cua.request")
 /* CuaToolName 是电脑操作工具名（tools 包依赖 hooks，这里不能反向引用）。 */
 const CuaToolName = "computer"
 
-/* CuaDecision 是对一次电脑操作授权请求的回应。CallID 留空视为回应当前请求。 */
+/* CuaDecision 是对一次电脑操作授权请求的回应。CallID 留空视为回应当前请求。
+Action 三选一：CuaActionSession（同意，仅本会话生效）/ CuaActionWhitelist
+（同意，并把应用加入安全页全局白名单）/ CuaActionDeny（拒绝）。 */
 type CuaDecision struct {
-	CallID  string
-	Approve bool
-	Reason  string // 拒绝时的理由（原样交回模型）
+	CallID string
+	Action string
+	Reason string // 拒绝时的理由（原样交回模型）
 }
+
+/* 电脑操作审批卡的三个处置动作。 */
+const (
+	CuaActionSession   = "session"   // 同意，本会话生效（应用记入 cuaApps，同应用本会话下次免卡）
+	CuaActionWhitelist = "whitelist" // 同意，并加入安全页全局白名单（computer 规则变白名单 + 该应用）
+	CuaActionDeny      = "deny"      // 拒绝，理由交回模型
+)
 
 /* CuaGate 是电脑操作权限闸 hook。 */
 type CuaGate struct {
 	mu        sync.Mutex
 	waiters   map[string]chan CuaDecision
-	needs     func(action, app string) bool // 该调用是否需用户批准（装配层注入，实时读取三档与安全规则）
-	onApprove func(app string)             // 同意后记录本会话授权（写 prefs.cuaApps 并落盘）
+	needs     func(action, app string) bool      // 该调用是否需用户批准（装配层注入，实时读安全页规则）
+	onApprove func(app string, whitelist bool) // 同意后记授权：whitelist=true 加全局白名单，false 仅本会话
 }
 
 /*
@@ -48,7 +57,7 @@ NewCuaGate 创建 hook 并返回决策 channel 的发送端。
 决策必须从其他 goroutine 发送（与 approve.New 同理），同步发送会死锁。
 needs 为 nil 时全部放行；onApprove 为 nil 时只放行不记授权。
 */
-func NewCuaGate(needs func(action, app string) bool, onApprove func(app string)) (*CuaGate, chan<- CuaDecision) {
+func NewCuaGate(needs func(action, app string) bool, onApprove func(app string, whitelist bool)) (*CuaGate, chan<- CuaDecision) {
 	ch := make(chan CuaDecision)
 	h := &CuaGate{waiters: map[string]chan CuaDecision{}, needs: needs, onApprove: onApprove}
 	go h.route(ch)
@@ -80,9 +89,10 @@ func (h *CuaGate) OnToolStart(ctx context.Context, state *types.LoopState, call 
 	if !ok {
 		return hook.Skip(""), ctx.Err()
 	}
-	if d.Approve {
+	switch d.Action {
+	case CuaActionSession, CuaActionWhitelist:
 		if h.onApprove != nil && app != "" {
-			h.onApprove(app)
+			h.onApprove(app, d.Action == CuaActionWhitelist)
 		}
 		return hook.Proceed, nil
 	}

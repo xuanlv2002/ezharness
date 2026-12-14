@@ -186,9 +186,9 @@ func TestMatchRuleListCommandBlackContains(t *testing.T) {
 }
 
 /*
-	cuaNeedsApprove 电脑操作审批判定：会话已授权应用免审；审批三档（off 全放行 /
-	strict 全审 / '' 跟随安全页 computer 规则）；规则四档（auto / ask / white / black，
-	名单按应用 exe 名匹配）。
+	cuaNeedsApprove 电脑操作审批判定：只看两样——本会话已授权应用（cuaApps）
+	免审；否则按安全页 computer 规则（auto / ask / white / black，名单按应用
+	exe 名匹配）。会话审批三档（无审批/跟随/严格）不参与。
 */
 func TestCuaNeedsApprove(t *testing.T) {
 	chdirTemp(t)
@@ -207,8 +207,8 @@ func TestCuaNeedsApprove(t *testing.T) {
 		{"ask 恒审批", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{}, "notepad.exe", true},
 		{"auto 恒免审", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{}, "wechat.exe", false},
 		{"本会话已授权免审", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{CuaApps: []string{"wechat.exe"}}, "wechat.exe", false},
-		{"严格档全审", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{ApproveMode: "strict"}, "notepad.exe", true},
-		{"无审批档放行", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", false},
+		{"严格档不影响电脑操作（仍按白名单免审）", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "strict"}, "notepad.exe", false},
+		{"无审批档不影响电脑操作（白名单外仍需审批）", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", true},
 	}
 	for _, c := range cases {
 		a := newApproveService([]domain.ToolRule{c.rule})
@@ -220,6 +220,45 @@ func TestCuaNeedsApprove(t *testing.T) {
 	// 工具名/名单常量与安全页默认一致（默认白名单含 notepad.exe）
 	if !tools.CuaAppInList("notepad.exe", domain.DefaultToolRules()[toolRuleIndex(t, "computer")].List) {
 		t.Error("默认 computer 规则应含 notepad.exe 白名单")
+	}
+}
+
+/*
+	addCuaWhitelist：把应用写进安全页 computer 规则的白名单并落盘——原本白名单则追加；
+	原本黑名单/审批/免审则切换白名单并以该应用起步；改完规则快照即时生效。
+*/
+func TestAddCuaWhitelist(t *testing.T) {
+	chdirTemp(t)
+	hub := newTestHub()
+	a := &AgentService{Hub: hub}
+	hub.ApplyToolRules([]domain.ToolRule{
+		{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}},
+		{Key: "read_file", Level: domain.LevelAuto},
+	})
+	if err := addCuaWhitelist(a, hub.Fsys, "dingtalk.exe"); err != nil {
+		t.Fatalf("addCuaWhitelist: %v", err)
+	}
+	rule := findRule(hub.ToolRulesSnapshot(), "computer", "")
+	if rule == nil || rule.Level != domain.LevelWhite {
+		t.Fatalf("rule = %+v", rule)
+	}
+	if len(rule.List) != 1 || rule.List[0] != "dingtalk.exe" {
+		t.Fatalf("black 名单不应沿用到白名单: %v", rule.List)
+	}
+	// 追加：再白名单一个应用，已有项保留
+	if err := addCuaWhitelist(a, hub.Fsys, "notepad.exe"); err != nil {
+		t.Fatal(err)
+	}
+	if err := addCuaWhitelist(a, hub.Fsys, "DingTalk.EXE"); err != nil { // 重复（大小写/后缀不同）不重复加
+		t.Fatal(err)
+	}
+	rule = findRule(hub.ToolRulesSnapshot(), "computer", "")
+	if rule == nil || len(rule.List) != 2 {
+		t.Fatalf("rule list = %+v", rule)
+	}
+	// 落盘：重新加载仍生效
+	if reloaded := LoadToolRules(context.Background(), hub.Fsys); findRule(reloaded, "computer", "").Level != domain.LevelWhite {
+		t.Fatalf("reloaded = %+v", reloaded)
 	}
 }
 

@@ -19,8 +19,8 @@
     void store.decideAnswer(data, input)
     input = ''
   }
-  function cua(yes: boolean) {
-    void store.decideCua(data, yes, yes ? '' : input)
+  function cua(action: 'session' | 'whitelist' | 'deny') {
+    void store.decideCua(data, action, action === 'deny' ? input : '')
     input = ''
   }
   /* 点选即提交：选项文本直接作为回答回传 */
@@ -97,7 +97,7 @@
           {/each}
         </ol>
       {/if}
-      <p class="cua-note">同意后：该应用记入本会话已授权列表（同应用下次免确认卡，新分支不继承）；拒绝可填写理由。</p>
+      <p class="cua-note">选「仅本会话」：该应用记入本会话已授权列表，同应用本会话内下次免卡（新分支不继承）。选「加入白名单」：同时把该应用写入安全页的 computer 白名单，所有会话都生效。</p>
     {:else if data.dtype === 'mcp-auth'}
       <p class="question">
         服务 <b>{data.name}</b> 需要 OAuth 授权才能调用。点「去授权」在浏览器中完成，完成后本次调用会自动继续。
@@ -143,7 +143,7 @@
         <button class="btn solid" onclick={() => approve(true)}>批准</button>
       </div>
     {:else if data.dtype === 'cua'}
-      <p class="hint">填写理由后按 Enter 拒绝；点「同意」开启并继续</p>
+      <p class="hint">填写理由后按 Enter 拒绝；同意请选下方两种方式之一</p>
       <div class="actions">
         <input
           type="text"
@@ -153,12 +153,13 @@
             e.stopPropagation()
             if (e.key === 'Enter' && !e.isComposing && input.trim()) {
               e.preventDefault()
-              cua(false)
+              cua('deny')
             }
           }}
         />
-        <button class="btn ghost" onclick={() => cua(false)}>拒绝</button>
-        <button class="btn solid" onclick={() => cua(true)}>同意</button>
+        <button class="btn ghost" onclick={() => cua('deny')}>拒绝</button>
+        <button class="btn ghost" onclick={() => cua('session')} title="同意本次操作；该应用在本会话内后续免确认卡（新分支不继承）">仅本会话</button>
+        <button class="btn solid" onclick={() => cua('whitelist')} title="同意本次操作；并把该应用加入安全页 computer 规则的白名单（全局生效）">加入白名单并同意</button>
       </div>
     {:else if data.dtype === 'mcp-auth'}
       <div class="actions right">
