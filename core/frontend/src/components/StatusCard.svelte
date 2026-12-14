@@ -31,6 +31,7 @@
   const mcp = $derived(s?.mcpServers ?? [])
   const skills = $derived(s?.skills ?? [])
   const callbacks = $derived(s?.callbacks ?? [])
+  const cuaWhite = $derived(s?.cuaWhite ?? [])
 
   /* 下次运行时间：今天只显示时刻，跨天带月-日 */
   function fmtTime(ts?: number): string {
@@ -82,7 +83,7 @@
   <div class="caps">
     <span class="label">工具</span>
     {#if tools.length}
-      <div class="chips">{#each tools as t (t)}<i class="chip">{t}</i>{/each}</div>
+      <div class="chips">{#each tools as t (t)}<i class="chip">{t}</i>{#if t === 'computer'}{#each cuaWhite as app (app)}<i class="chip cua-app" title="电脑操作白名单应用（免确认卡）">{app}</i>{/each}{/if}{/each}</div>
     {:else}<span class="none">-</span>{/if}
   </div>
   <div class="caps">
@@ -250,5 +251,9 @@
   }
   .chip.off {
     opacity: 0.55;
+  }
+  .chip.cua-app {
+    color: #3fb950;
+    background: rgb(63 185 80 / 12%);
   }
 </style>

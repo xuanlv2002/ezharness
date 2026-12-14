@@ -161,6 +161,7 @@ type Status struct {
 	ReasoningEffort string          `json:"reasoningEffort"` // 本会话思考档位（''=默认）
 	ApproveMode     string          `json:"approveMode"`     // 本会话审批档位（''=跟随安全配置）
 	CuaApps         []string        `json:"cuaApps"`         // 本会话已授权的电脑操作应用（exe 名）
+	CuaWhite        []string        `json:"cuaWhite"`        // 安全页电脑操作白名单应用（computer 规则为白名单档时的名单）
 	SessionID       string          `json:"sessionId"`
 	RootID          string          `json:"rootId"`
 	SessionMsgs     int             `json:"sessionMsgs"`
@@ -228,12 +229,20 @@ func (s *SessionService) Snapshot(ctx context.Context) Status {
 	if s.Callbacks != nil {
 		callbacks = s.Callbacks.Brief(sess.CurrentID())
 	}
+	cuaWhite := []string{}
+	for _, r := range s.Hub.ToolRulesSnapshot() {
+		if r.Key == "computer" && r.Level == domain.LevelWhite {
+			cuaWhite = nonNilStrings(r.List)
+			break
+		}
+	}
 	return Status{
 		Model:           modelName,
 		ModelVision:     vision,
 		ReasoningEffort: prefs.ReasoningEffort,
 		ApproveMode:     prefs.ApproveMode,
 		CuaApps:         nonNilStrings(prefs.CuaApps),
+		CuaWhite:        cuaWhite,
 		SessionID:       sess.ID,
 		RootID:          sess.RootID,
 		SessionMsgs:     len(sess.History()),
