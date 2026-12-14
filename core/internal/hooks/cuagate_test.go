@@ -102,6 +102,7 @@ func TestCuaGateBypass(t *testing.T) {
 	state := newTestState(nil)
 	for _, c := range []*types.ToolCall{
 		cuaCall("c3", "list_windows", ""),
+		cuaCall("c3b", "clipboard_get", ""),
 		{ID: "c4", Name: "terminal", Args: json.RawMessage(`{"command":"ls"}`)},
 	} {
 		act, err := h.OnToolStart(context.Background(), state, c)

@@ -60,6 +60,9 @@ var (
 	procMapWindowPoints          = user32.NewProc("MapWindowPoints")
 	procGetGUIThreadInfo         = user32.NewProc("GetGUIThreadInfo")
 	procRealChildWindowFromPoint = user32.NewProc("RealChildWindowFromPoint")
+	procGetWindow                = user32.NewProc("GetWindow")
+	procWindowFromPoint          = user32.NewProc("WindowFromPoint")
+	procGetAncestor              = user32.NewProc("GetAncestor")
 
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
@@ -93,6 +96,8 @@ type Window struct {
 	Height     int    `json:"h"`
 	Foreground bool   `json:"foreground,omitempty"`
 	Minimized  bool   `json:"minimized,omitempty"`
+	Dialog     bool   `json:"dialog,omitempty"` // 同进程模态/被拥有的子窗口（另存为等）
+	Class      string `json:"class,omitempty"`
 
 	hwnd uintptr
 }
@@ -129,6 +134,8 @@ const (
 	mkRButton           = 0x0002
 	mkMButton           = 0x0010
 	gwChild             = 5
+	gwOwner             = 4
+	gaRoot              = 2
 )
 
 /* guiThreadInfo 是 Win32 GUITHREADINFO（GetGUIThreadInfo 取线程的焦点窗口）。 */
@@ -176,14 +183,27 @@ func ListWindows() []Window {
 			return 1
 		}
 		mn, _, _ := procIsIconic.Call(hwnd)
+		cls := windowClass(hwnd)
 		out = append(out, Window{
 			App: app, Title: title, PID: pid,
 			X: int(r.Left), Y: int(r.Top), Width: w, Height: h,
-			Foreground: hwnd == fg, Minimized: mn != 0, hwnd: hwnd,
+			Foreground: hwnd == fg, Minimized: mn != 0, Dialog: isDialog(hwnd, cls), Class: cls, hwnd: hwnd,
 		})
 		return 1
 	})
 	procEnumWindows.Call(cb, 0)
+	// 过滤幽灵重复窗口：同 App+标题+几何的只保留最上层（枚举顺序靠前）那一个
+	seen := map[string]bool{}
+	dedup := out[:0]
+	for _, w := range out {
+		key := fmt.Sprintf("%s|%s|%d,%d,%d,%d", w.App, w.Title, w.X, w.Y, w.Width, w.Height)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		dedup = append(dedup, w)
+	}
+	out = dedup
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Foreground != out[j].Foreground {
 			return out[i].Foreground
@@ -235,7 +255,7 @@ func normalizeApp(s string) string {
 
 /*
 FindWindow 按应用 exe 名（可省 .exe）与可选的标题子串找目标窗口。
-同名多窗时：前台优先，其次面积最大。
+同名多窗时：标题完全相等优先，其次前台优先，再其次面积最大。
 */
 func FindWindow(app, title string) (Window, error) {
 	want := normalizeApp(app)
@@ -244,6 +264,9 @@ func FindWindow(app, title string) (Window, error) {
 	}
 	wantNoExt := strings.TrimSuffix(want, ".exe")
 	wantTitle := strings.ToLower(strings.TrimSpace(title))
+	exact := func(w *Window) bool {
+		return strings.ToLower(strings.TrimSpace(w.Title)) == wantTitle
+	}
 	wins := ListWindows()
 	var best *Window
 	for i := range wins {
@@ -255,14 +278,35 @@ func FindWindow(app, title string) (Window, error) {
 		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
 			continue
 		}
-		if best == nil || (w.Foreground && !best.Foreground) ||
-			(w.Foreground == best.Foreground && w.Width*w.Height > best.Width*best.Height) {
+		if best == nil || (wantTitle != "" && exact(w) != exact(best) && exact(w)) ||
+			(exact(w) == exact(best) && w.Foreground && !best.Foreground) ||
+			(exact(w) == exact(best) && w.Foreground == best.Foreground && w.Width*w.Height > best.Width*best.Height) {
 			best = w
 			continue
 		}
 	}
 	if best == nil {
 		return Window{}, fmt.Errorf("没找到应用 %s 的可见窗口（可先 computer action=list_windows 查看当前窗口与应用名）", app)
+	}
+	// 同进程有模态/被拥有的子窗口（如「另存为」对话框）时优先它：
+	// 模态对话框打开时主窗口已不可交互，截图与动作都应指向对话框，
+	// 否则截图看到对话框、点击却按主窗口坐标换算，必然错位。
+	var dlg *Window
+	for i := range wins {
+		w := &wins[i]
+		if w.hwnd == best.hwnd || w.PID != best.PID || !w.Dialog {
+			continue
+		}
+		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
+			continue
+		}
+		if dlg == nil || (wantTitle != "" && exact(w) && !exact(dlg)) ||
+			(exact(w) == exact(dlg) && w.Foreground && !dlg.Foreground) {
+			dlg = w
+		}
+	}
+	if dlg != nil {
+		return *dlg, nil
 	}
 	return *best, nil
 }
@@ -300,6 +344,70 @@ Screenshot 截窗口当前内容。background=true 时用 PrintWindow 让窗口�
 返回 PNG、窗口几何、是否用了后台渲染。
 */
 func Screenshot(app, title string, background bool) ([]byte, Window, bool, error) {
+	return Capture(app, title, background)
+}
+
+/* PeekWin 按已解析的窗口句柄离屏抓图（不重新按标题找窗口——动作后对话框可能已关闭或变化）。 */
+func PeekWin(w Window) (*image.RGBA, error) {
+	initDPI()
+	var r rect
+	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
+	w.X, w.Y = int(r.Left), int(r.Top)
+	w.Width, w.Height = int(r.Right-r.Left), int(r.Bottom-r.Top)
+	img, ok := captureImage(w, false)
+	if !ok {
+		return nil, errors.New("后台离屏抓图失败（窗口不支持 PrintWindow 或已最小化）")
+	}
+	return img, nil
+}
+
+/* CaptureWin 按已解析的窗口句柄抓图（PNG）；background=true 离屏失败时回退前台抓屏。 */
+func CaptureWin(w Window, background bool) ([]byte, Window, bool, error) {
+	initDPI()
+	var r rect
+	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
+	w.X, w.Y = int(r.Left), int(r.Top)
+	w.Width, w.Height = int(r.Right-r.Left), int(r.Bottom-r.Top)
+	if background {
+		if png, ok := captureWindow(w, false); ok {
+			return png, w, true, nil
+		}
+	}
+	w = activate(w)
+	if w.Width <= 0 || w.Height <= 0 {
+		return nil, w, false, errors.New("窗口尺寸为 0（可能被最小化或已关闭）")
+	}
+	png, ok := captureWindow(w, true)
+	if !ok {
+		return nil, w, false, errors.New("截图失败（BitBlt 抓屏失败）")
+	}
+	return png, w, false, nil
+}
+
+/* HitTestWin 按已解析的窗口句柄做坐标命中测试。 */
+func HitTestWin(w Window, x, y int) HitInfo {
+	sx, sy := w.X+x, w.Y+y
+	ptVal := uintptr(uint32(int32(sx))) | uintptr(uint32(int32(sy)))<<32
+	child, _, _ := procWindowFromPoint.Call(ptVal)
+	if child == 0 {
+		return HitInfo{TopApp: w.App, TopTitle: w.Title, SameWindow: true}
+	}
+	root, _, _ := procGetAncestor.Call(child, gaRoot)
+	if root == 0 {
+		root = child
+	}
+	pid := windowPID(root)
+	return HitInfo{
+		TopApp:     processExe(pid),
+		TopTitle:   windowText(root),
+		TopClass:   windowClass(root),
+		ChildClass: windowClass(child),
+		SameWindow: root == w.hwnd || pid == windowPID(w.hwnd),
+	}
+}
+
+/* Capture 与 Screenshot 同义：抓取目标窗口当前画面（PNG 字节），不落盘。 */
+func Capture(app, title string, background bool) ([]byte, Window, bool, error) {
 	initDPI()
 	w, err := FindWindow(app, title)
 	if err != nil {
@@ -322,16 +430,29 @@ func Screenshot(app, title string, background bool) ([]byte, Window, bool, error
 }
 
 /*
-	captureWindow 抓窗口区域并编码 PNG（含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
+	captureImage 抓窗口画面（RGBA，含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
 
 false 用 PrintWindow 离屏渲染（不抢焦点）；离屏结果全黑视为失败。
 */
-func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
+func captureImage(w Window, fromScreen bool) (*image.RGBA, bool) {
 	img, ok := grabWindow(w, fromScreen)
 	if !ok {
 		return nil, false
 	}
 	compositePopups(w, img, fromScreen)
+	return img, true
+}
+
+/*
+	captureWindow 抓窗口区域并编码 PNG（含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
+
+false 用 PrintWindow 离屏渲染（不抢焦点）；离屏结果全黑视为失败。
+*/
+func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
+	img, ok := captureImage(w, fromScreen)
+	if !ok {
+		return nil, false
+	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {
 		return nil, false
@@ -340,8 +461,58 @@ func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
 }
 
 /*
-	grabWindow 抓一个窗口的像素（fromScreen=true 从屏幕 BitBlt；false 用 PrintWindow 离屏）。
-	返回 RGBA；离屏渲染全黑视为失败。
+Peek 纯后台离屏抓图（PrintWindow，不激活窗口、不抢焦点）。
+与 Capture 不同：离屏失败直接报错，不回退前台（用于动作前后像素对比，
+不能因为抓图而改变窗口焦点）。
+*/
+func Peek(app, title string) (*image.RGBA, Window, error) {
+	initDPI()
+	w, err := FindWindow(app, title)
+	if err != nil {
+		return nil, Window{}, err
+	}
+	img, ok := captureImage(w, false)
+	if !ok {
+		return nil, w, errors.New("后台离屏抓图失败（窗口不支持 PrintWindow 或已最小化）")
+	}
+	return img, w, nil
+}
+
+/* Snapshot 抓图并返回 RGBA（background=true 离屏渲染失败时回退前台抓屏，与 Capture 同）。 */
+func Snapshot(app, title string, background bool) (*image.RGBA, Window, bool, error) {
+	initDPI()
+	w, err := FindWindow(app, title)
+	if err != nil {
+		return nil, Window{}, false, err
+	}
+	if background {
+		if img, ok := captureImage(w, false); ok {
+			return img, w, true, nil
+		}
+	}
+	w = activate(w)
+	if w.Width <= 0 || w.Height <= 0 {
+		return nil, w, false, errors.New("窗口尺寸为 0（可能被最小化或已关闭）")
+	}
+	img, ok := captureImage(w, true)
+	if !ok {
+		return nil, w, false, errors.New("截图失败（BitBlt 抓屏失败）")
+	}
+	return img, w, false, nil
+}
+
+/* EncodePNG 把 RGBA 画面编码成 PNG 字节。 */
+func EncodePNG(img *image.RGBA) ([]byte, error) {
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+/*
+grabWindow 抓一个窗口的像素（fromScreen=true 从屏幕 BitBlt；false 用 PrintWindow 离屏）。
+返回 RGBA；离屏渲染全黑视为失败。
 */
 func grabWindow(w Window, fromScreen bool) (*image.RGBA, bool) {
 	ww, hh := w.Width, w.Height
@@ -403,6 +574,17 @@ func grabWindow(w Window, fromScreen bool) (*image.RGBA, bool) {
 }
 
 /* windowClass 返回窗口类名（如菜单 #32768、对话框 #32770）。 */
+/* isDialog 判断窗口是否是被拥有的子窗口/标准对话框（#32770）。 */
+func isDialog(hwnd uintptr, cls string) bool {
+	if cls == "#32770" {
+		return true
+	}
+	if owner, _, _ := procGetWindow.Call(hwnd, gwOwner); owner != 0 {
+		return true
+	}
+	return false
+}
+
 func windowClass(hwnd uintptr) string {
 	buf := make([]uint16, 256)
 	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
@@ -413,9 +595,9 @@ func windowClass(hwnd uintptr) string {
 }
 
 /*
-	compositePopups 把同进程的弹出层（下拉菜单 #32768 / XAML flyout / tooltip 等，
-	都是独立顶层窗口，PrintWindow 截主窗口时看不到它们）按屏幕位置叠到主窗口截图上，
-	使点开的下拉/菜单在截图里可见。只叠与主窗口矩形相交的；对话框 #32770 不叠。
+compositePopups 把同进程的弹出层（下拉菜单 #32768 / XAML flyout / tooltip 等，
+都是独立顶层窗口，PrintWindow 截主窗口时看不到它们）按屏幕位置叠到主窗口截图上，
+使点开的下拉/菜单在截图里可见。只叠与主窗口矩形相交的；对话框 #32770 不叠。
 */
 func compositePopups(w Window, base *image.RGBA, fromScreen bool) {
 	mainPID := windowPID(w.hwnd)
@@ -640,7 +822,7 @@ func Click(app, title string, x, y int, button string, count int, background boo
 	}
 	w = activate(w)
 	sx, sy := w.X+x, w.Y+y
-	procSetCursorPos.Call(uintptr(sx), uintptr(sy))
+	sendMouseMoveAbs(sx, sy)
 	time.Sleep(40 * time.Millisecond)
 	for i := 0; i < count; i++ {
 		sendMouse(down, 0)
@@ -687,7 +869,7 @@ func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool)
 		return err
 	}
 	w = activate(w)
-	procSetCursorPos.Call(uintptr(w.X+x1), uintptr(w.Y+y1))
+	sendMouseMoveAbs(w.X+x1, w.Y+y1)
 	time.Sleep(60 * time.Millisecond)
 	sendMouse(down, 0)
 	time.Sleep(60 * time.Millisecond)
@@ -695,7 +877,7 @@ func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool)
 	for i := 1; i <= steps; i++ {
 		x := w.X + x1 + (x2-x1)*i/steps
 		y := w.Y + y1 + (y2-y1)*i/steps
-		procSetCursorPos.Call(uintptr(x), uintptr(y))
+		sendMouseMoveAbs(x, y)
 		time.Sleep(15 * time.Millisecond)
 	}
 	time.Sleep(60 * time.Millisecond)
@@ -735,7 +917,7 @@ func Scroll(app, title string, x, y, amount int, background bool) error {
 	}
 	w = activate(w)
 	if x >= 0 && y >= 0 {
-		procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
+		sendMouseMoveAbs(w.X+x, w.Y+y)
 		time.Sleep(30 * time.Millisecond)
 	}
 	for i := 0; i < amount; i++ {
