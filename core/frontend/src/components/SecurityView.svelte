@@ -7,25 +7,25 @@
   type Level = ApproveLevel
   type ListKind = 'command' | 'path' | 'mcpTool' | 'cuaApp'
 
-  const LABELS: Record<Level, string> = { ask: '审批', black: '黑名单', white: '白名单', auto: '免审' }
+  const LABELS: Record<Level, string> = { ask: '每次询问', black: '黑名单', white: '白名单', auto: '免审' }
   const FULL: Record<Level, string> = {
-    ask: '每次审批',
-    black: '黑名单审批：名单外的操作直接放行',
-    white: '白名单免审：仅名单内的操作放行',
-    auto: '全部免审',
+    ask: '每次询问：每次执行前都先征得同意',
+    black: '黑名单：名单内的操作每次询问，名单外直接放行',
+    white: '白名单：名单内直接放行，名单外每次询问',
+    auto: '免审：不询问，直接执行',
   }
   const listMeta: Record<ListKind, { label: string; ph: string }> = {
     command: { label: '命令词（白名单=前缀放行，黑名单=包含拦审）', ph: 'git status' },
-    path: { label: '路径前缀（命中即免审）', ph: 'C:/Users/me/projects' },
+    path: { label: '路径前缀（命中即免问）', ph: 'C:/Users/me/projects' },
     mcpTool: { label: 'server 或 server.tool', ph: 'github.create_issue' },
-    cuaApp: { label: '允许白名单（应用 exe 名，名单内应用免确认卡）', ph: 'notepad.exe' },
+    cuaApp: { label: '应用 exe 名（白名单=名单内免确认，黑名单=名单内每次确认）', ph: 'notepad.exe' },
   }
 
   /* 档位可用集与名单类型都来自接口给的配置项定义（listKind），不在前端按 key
      硬编码——否则新增工具/动作时这里漏一个，它在安全页上就配不了对应档位。 */
   function levelsOf(kind: ListKind | undefined): Level[] {
     if (kind === 'path') return ['ask', 'white', 'auto']
-    if (kind === 'command' || kind === 'mcpTool') return ['ask', 'black', 'white', 'auto']
+    if (kind === 'command' || kind === 'mcpTool' || kind === 'cuaApp') return ['ask', 'black', 'white', 'auto']
     return ['ask', 'auto']
   }
   const baseOf = (key: string) => key.split(':')[0]
@@ -44,7 +44,7 @@
     { key: 'file', label: '文件工具', desc: '读写与编辑本机文件' },
     { key: 'term', label: '终端工具', desc: '一次性命令与共享终端' },
     { key: 'browser', label: '浏览器工具', desc: '共享浏览器操控' },
-    { key: 'cua', label: '电脑操作', desc: 'computer use：桌面应用截图 / 点击 / 输入' },
+    { key: 'cua', label: '电脑操作（独立）', desc: 'computer use：桌面应用截图 / 点击 / 输入——单独一套允许访问配置，不参与会话审批与普通工具审批表' },
     { key: 'media', label: '多媒体工具', desc: '图片 / 语音 / 视频生成与任务查询' },
     { key: 'mcp', label: 'MCP 工具', desc: '外部 MCP server 提供的工具' },
     { key: 'system', label: '系统自带工具', desc: '分身 / 快应用等内置能力' },
@@ -264,7 +264,7 @@
   {@const kind = r.listKind ?? 'command'}
   <div
     class="list-edit"
-    title={`${r.level === 'black' ? '黑名单' : '白名单'}（${listMeta[kind].label}）——${r.level === 'black' ? '命中才审批' : '命中即放行'}`}
+    title={`${r.level === 'black' ? '黑名单' : '白名单'}（${listMeta[kind].label}）——${r.level === 'black' ? '名单内每次询问' : '名单内直接放行'}`}
   >
     <div class="chips">
       {#each r.list as entry (entry)}
@@ -295,7 +295,7 @@
   </div>
 {/snippet}
 
-<!-- 一条策略行（sub = 折叠在工具行下的逐 action 行；cuaApp = 电脑操作允许白名单，只有名单没有档位） -->
+<!-- 一条策略行（sub = 折叠在工具行下的逐 action 行） -->
 {#snippet ruleRow(r: RuleRow, label: string, sub: boolean)}
   <div class="rule-wrap" class:sub>
     <div class="rule">
@@ -305,15 +305,13 @@
           <span class="desc">{r.desc}</span>
         {/if}
       </div>
-      {#if r.listKind !== 'cuaApp'}
-        <div class="seg" role="radiogroup" aria-label={r.key}>
-          {#each levelsOf(r.listKind) as lv (lv)}
-            <button class="seg-btn" class:active={r.level === lv} onclick={() => setRule(r, lv)} title={FULL[lv]}>{LABELS[lv]}</button>
-          {/each}
-        </div>
-      {/if}
+      <div class="seg" role="radiogroup" aria-label={r.key}>
+        {#each levelsOf(r.listKind) as lv (lv)}
+          <button class="seg-btn" class:active={r.level === lv} onclick={() => setRule(r, lv)} title={FULL[lv]}>{LABELS[lv]}</button>
+        {/each}
+      </div>
     </div>
-    {#if r.listKind && (r.listKind === 'cuaApp' || hasList(r.level))}
+    {#if r.listKind && hasList(r.level)}
       {@render listEditor(r)}
     {/if}
   </div>
@@ -326,10 +324,10 @@
     <div class="section-head">
       <div>
         <h2
-          title="多数工具两档：每次审批 / 全部免审。终端命令与 MCP 可配黑白名单（白名单按前缀命中放行，黑名单按包含命中拦下审批）；写文件可配路径前缀白名单。合并式工具（term_action、browser_action）先展开逐 action 单独配档，也可以直接用工具行右边的「全部审批 / 全部免审」一键定。变更自动保存。"
-          >工具审批策略</h2
+          title="允许访问：决定 agent 的操作哪些可以直接执行、哪些每次都要先征得同意（弹确认卡）。多数工具两档：每次询问 / 免审。终端命令与 MCP 可配黑白名单；写文件可配路径前缀白名单；电脑操作单独一套：应用名单 + 四档（白名单=名单内免确认、黑名单=名单内每次确认，不受会话审批三档影响）。合并式工具（term_action、browser_action）可展开逐 action 单独配档。变更自动保存。"
+          >允许访问</h2
         >
-        <p class="section-desc">决定 agent 哪些操作要先征得同意；改动即时保存。</p>
+        <p class="section-desc">决定 agent 的操作哪些可以直接执行、哪些要先征得同意；改动即时保存。</p>
       </div>
       {#if saving}
         <span class="saving">保存中…</span>
@@ -338,7 +336,7 @@
     {#if !loaded}
       <p class="hint">加载中…</p>
     {:else if !rules.length}
-      <p class="hint">策略为空（后端将按内置默认执行：未配置工具一律审批）。</p>
+      <p class="hint">策略为空（后端将按内置默认执行：未配置工具一律询问）。</p>
     {:else}
       {#each GROUPS as g (g.key)}
         {@const groupRules = rules.filter((r) => groupOf(r.key) === g.key)}
@@ -363,7 +361,7 @@
                         </button>
                         <div class="labels">
                           <span class="name">{sec.base}</span>
-                          <span class="desc">{rows.length} 个动作{shared === 'ask' ? ' · 全部审批' : shared === 'auto' ? ' · 全部免审' : ' · 逐项'}</span>
+                          <span class="desc">{rows.length} 个动作{shared === 'ask' ? ' · 全部每次询问' : shared === 'auto' ? ' · 全部免审' : ' · 逐项'}</span>
                         </div>
                       </div>
                       <div class="seg" role="radiogroup" aria-label={`${sec.base} 全部动作`}>

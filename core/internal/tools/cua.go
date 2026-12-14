@@ -105,7 +105,7 @@ func Computer(c CuaIO) []types.Tool {
 	}
 	computer := types.NewTool("computer",
 		"操作用户桌面上的应用（截图/点击/输入/滚动）。"+
-			"action：list_windows=列出可见窗口（app 进程名 + 标题 + 位置尺寸 + 是否前台，免审批）；activate=把窗口切到前台；"+
+			"action：list_windows=列出可见窗口（app 进程名 + 标题 + 位置尺寸 + 是否前台，恒免确认）；activate=把窗口切到前台；"+
 			"screenshot=截窗口（返回 image_loading，模型直接看图；note 必填：这次看图要确认什么）；"+
 			"click=点击（x/y 是截图图片上的像素坐标，左上角 0,0；button=left/right/middle；count 次）；"+
 			"drag=从 (x,y) 拖到 (x2,y2)；scroll=在 (x,y) 滚轮（amount 格，正=向上）；"+
@@ -114,7 +114,7 @@ func Computer(c CuaIO) []types.Tool {
 			"除 list_windows 外都要 app（exe 名，如 notepad.exe）。reason 可选：一句话说明这步操作的目的（展示在审批确认卡上）。"+
 			"background 默认 true=后台操作（不切前台/不动鼠标）：screenshot 离屏渲染、其余动作发窗口消息；"+
 			"对 Chromium/Electron 等自绘应用或带修饰键的 key 可能无效——操作后截图对比没变化就改 background=false（切前台 + 真实鼠标键盘）重试。"+
-			"权限：安全页 computer 配置（逐 action 的 审批/免审 + 允许白名单按应用 exe 名），会话内同意过的应用免卡——需审批时会弹确认卡并阻塞，用户可选「仅本会话」或「加入白名单并同意」或拒绝；被拒时理由会作为工具结果返回。",
+			"权限：安全页「电脑操作 · 允许访问」按应用 exe 名的名单 + 四档（白名单=名单内免确认、黑名单=名单内每次确认、每次询问=全部确认、免审=全部免确认），不区分 action；本会话同意过的应用记入已授权列表免卡——需确认时会弹确认卡并阻塞，用户可选「仅本会话」「加入白名单并同意」或「拒绝」；被拒时理由会作为工具结果返回。",
 		func(ctx context.Context, in *computerArgs) (string, error) {
 			if !c.Supported() {
 				return cuaUnsupportedMsg + "（当前平台不支持，仅 Windows 实现了电脑操作）", nil
@@ -162,7 +162,7 @@ func CuaGuide() string {
 		"- 标准流程：screenshot（看清当前画面、确定坐标）→ 动作（click/type/key/scroll…）→ 再 screenshot 确认结果（「操作后截图」是验证，不是多余）。\n" +
 		"- 坐标以 screenshot 图片像素为准（左上角 0,0）；窗口被移动/改大小/切前台后旧坐标失效，要重新截图。screenshot 的 note 写清这次要看什么。\n" +
 		"- 后台优先：background 默认 true，不切前台、不动鼠标、不抢用户焦点——screenshot 离屏渲染，其余动作发窗口消息。对自绘输入的应用（Chromium/Electron 类）或带修饰键的组合键（ctrl+a 等）后台可能不生效：操作后 screenshot 对比没变化，就改 background=false 用前台模式（激活窗口 + 真实鼠标键盘）重试一次，不要反复盲试。activate 动作本身就是切前台。\n" +
-		"- 权限：安全页 computer 配置（逐 action 审批/免审 + 允许白名单，按 exe 名匹配）。需审批时会弹确认卡并阻塞等待用户——等待是正常流程，不要为躲避审批改用其他工具变相完成同一操作。用户同意后该应用记入本会话已授权列表，同应用下次免卡；被拒绝时理由作为工具结果返回，读理由后停手或换方案，不要原样重试、不要绕过拦截。\n" +
+		"- 权限：安全页「电脑操作 · 允许访问」（按应用 exe 名匹配，不区分 action；白名单=名单内免确认、黑名单=名单内每次确认、每次询问=全部确认、免审=全部免确认）。需确认时会弹确认卡并阻塞等待用户——等待是正常流程，不要为躲避确认改用其他工具变相完成同一操作。用户同意后该应用记入本会话已授权列表，同应用下次免卡；被拒绝时理由作为工具结果返回，读理由后停手或换方案，不要原样重试、不要绕过拦截。\n" +
 		"- 每次动作带 reason（一句话说明这一步的目的）；一次只做一步，确认结果后再做下一步，不要连发多个盲操作。\n" +
 		"- 平台不支持时调用返回「当前不支持 compute use」，如实告知用户即可。\n" +
 		"</tool-guide>"

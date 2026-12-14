@@ -605,36 +605,45 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 /*
 	cuaNeedsApprove 判定一次 computer 调用（非 list_windows）是否需弹确认卡。
 
-	安全页上电脑操作是两类独立配置，判定时叠两层（不涉及会话审批三档）：
-	  1. 应用已在本会话已授权列表（cuaApps）→ 免审（同应用同意过一次后不再弹）；
-	  2. 逐 action 配置 computer:<action>：免审 → 放行；审批 → 再看允许白名单；
-	  3. 允许白名单（key=computer 的名单，应用 exe 名）：名单内应用免确认卡，名单外弹卡。
+	电脑操作单独隔离，不看通用工具审批表，也不看会话审批三档；只看两样：
+	  1. 应用已在本会话已授权列表（cuaApps）→ 免确认卡（同应用同意过一次后不再弹）；
+	  2. 安全页「电脑操作 · 允许访问」规则的档位（名单=应用 exe 名）：
+	     white = 名单内免确认 / 名单外确认；black = 名单内确认 / 名单外免确认；
+	     ask（严格审批）= 所有应用都确认；auto（免审）= 全部免确认。
 */
 func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
 	p := s.Sess.Prefs()
 	if app != "" && tools.CuaAppInList(app, p.CuaApps) {
 		return false
 	}
-	rules := a.Hub.ToolRulesSnapshot()
-	var actRule *domain.ToolRule
-	var whitelist []string
-	for i := range rules {
-		switch rules[i].Key {
-		case "computer:" + action:
-			actRule = &rules[i]
-		case "computer":
-			whitelist = rules[i].List
+	var rule *domain.ToolRule
+	for _, r := range a.Hub.ToolRulesSnapshot() {
+		if r.Key == "computer" {
+			rr := r
+			rule = &rr
+			break
 		}
 	}
-	if actRule != nil && actRule.Level == domain.LevelAuto {
-		return false
+	if rule == nil {
+		return true
 	}
-	return !tools.CuaAppInList(app, whitelist)
+	switch rule.Level {
+	case domain.LevelAuto:
+		return false
+	case domain.LevelAsk:
+		return true
+	case domain.LevelWhite:
+		return !tools.CuaAppInList(app, rule.List)
+	case domain.LevelBlack:
+		return tools.CuaAppInList(app, rule.List)
+	}
+	return true
 }
 
 /*
-	addCuaWhitelist 把应用加入安全页的「允许白名单」并落盘（key=computer 的名单）。
-	改完即时生效（cuagate 每次调用读规则快照）。
+	addCuaWhitelist 把应用加入安全页「电脑操作 · 允许访问」的白名单并落盘（key=computer）。
+	原本就是白名单：名单内追加；原本是黑名单/严格审批/免审：置为白名单档，
+	名单以该应用起步（旧名单语义不同，不沿用）。改完即时生效。
 */
 func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
 	if app == "" {
@@ -649,6 +658,9 @@ func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
 			continue
 		}
 		found = true
+		if out[i].Level != domain.LevelWhite {
+			out[i].List = nil
+		}
 		out[i].Level = domain.LevelWhite
 		if !tools.CuaAppInList(app, out[i].List) {
 			out[i].List = append(append([]string{}, out[i].List...), app)

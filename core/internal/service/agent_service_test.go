@@ -186,58 +186,54 @@ func TestMatchRuleListCommandBlackContains(t *testing.T) {
 }
 
 /*
-	cuaNeedsApprove 电脑操作审批判定：叠三层，不涉及会话审批三档（无审批/跟随/严格）：
-	  1. 本会话已授权应用（cuaApps）→ 免审；
-	  2. 逐 action 配置 computer:<action>：免审 → 放行；审批 → 看允许白名单；
-	  3. 允许白名单（key=computer 的名单，按应用 exe 名）→ 名单内免确认卡，名单外弹卡。
+	cuaNeedsApprove 电脑操作审批判定：单独隔离，不看通用工具审批表与会话审批三档。
+	  1. 本会话已授权应用（cuaApps）→ 免确认卡；
+	  2. 安全页「电脑操作 · 允许访问」规则（名单=应用 exe 名）四档：
+	     white 名单内免确认 / 名单外确认；black 名单内确认 / 名单外免确认；
+	     ask（严格审批）全部确认；auto（免审）全部免确认。
 */
 func TestCuaNeedsApprove(t *testing.T) {
 	chdirTemp(t)
 	sess := newTestHub().ActiveSession()
-	base := []domain.ToolRule{
-		{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}},
-		{Key: "computer:click", Level: domain.LevelAsk},
-		{Key: "computer:screenshot", Level: domain.LevelAuto},
-		{Key: "computer:activate", Level: domain.LevelAsk},
-	}
 	cases := []struct {
-		desc   string
-		rules  []domain.ToolRule
-		prefs  hooks.Prefs
-		action string
-		app    string
-		want   bool
+		desc  string
+		rule  domain.ToolRule
+		prefs hooks.Prefs
+		app   string
+		want  bool
 	}{
-		{"白名单内应用：审批动作也免卡", base, hooks.Prefs{}, "click", "Notepad.EXE", false},
-		{"白名单外应用：审批动作弹卡", base, hooks.Prefs{}, "click", "wechat.exe", true},
-		{"action 免审：不看应用白名单", base, hooks.Prefs{}, "screenshot", "wechat.exe", false},
-		{"本会话已授权免审", base, hooks.Prefs{CuaApps: []string{"wechat.exe"}}, "click", "wechat.exe", false},
-		{"未配 action 默认按审批（看白名单）", []domain.ToolRule{{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}}, hooks.Prefs{}, "key", "wechat.exe", true},
-		{"严格档不影响电脑操作", base, hooks.Prefs{ApproveMode: "strict"}, "click", "notepad.exe", false},
-		{"无审批档不影响电脑操作", base, hooks.Prefs{ApproveMode: "off"}, "click", "wechat.exe", true},
+		{"白名单内免确认", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "Notepad.EXE", false},
+		{"白名单外需确认", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "wechat.exe", true},
+		{"黑名单内需确认", domain.ToolRule{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}, hooks.Prefs{}, "wechat.exe", true},
+		{"黑名单外免确认", domain.ToolRule{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}, hooks.Prefs{}, "notepad.exe", false},
+		{"严格审批（ask）全部确认", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{}, "notepad.exe", true},
+		{"免审（auto）全部免确认", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{}, "wechat.exe", false},
+		{"本会话已授权免确认", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{CuaApps: []string{"wechat.exe"}}, "wechat.exe", false},
+		{"会话严格档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "strict"}, "notepad.exe", false},
+		{"会话无审批档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", true},
 	}
 	for _, c := range cases {
-		a := newApproveService(c.rules)
+		a := newApproveService([]domain.ToolRule{c.rule})
 		sess.Sess.SetPrefs(c.prefs)
-		if got := cuaNeedsApprove(sess, a, c.action, c.app); got != c.want {
+		if got := cuaNeedsApprove(sess, a, "click", c.app); got != c.want {
 			t.Errorf("%s: got %v want %v", c.desc, got, c.want)
 		}
 	}
-	// 默认规则：允许白名单含 notepad.exe，逐 action 配置齐全
+	// 默认规则：允许名单含 notepad.exe，不再有 computer:<action> 逐动作键
 	def := domain.DefaultToolRules()
-	if !tools.CuaAppInList("notepad.exe", def[toolRuleIndex(t, "computer")].List) {
-		t.Error("默认 computer 允许白名单应含 notepad.exe")
-	}
-	for _, action := range tools.ComputerActions {
-		if def[toolRuleIndex(t, "computer:"+action)].Key == "" {
-			t.Errorf("默认规则缺少 computer:%s", action)
+	for _, r := range def {
+		if len(r.Key) > len("computer:") && r.Key[:len("computer:")] == "computer:" {
+			t.Errorf("默认规则不应再有逐 action 键：%s", r.Key)
 		}
+	}
+	if !tools.CuaAppInList("notepad.exe", def[toolRuleIndex(t, "computer")].List) {
+		t.Error("默认 computer 允许名单应含 notepad.exe")
 	}
 }
 
 /*
-	addCuaWhitelist：把应用追加进安全页「允许白名单」（key=computer）并落盘；
-	重复（大小写/后缀不同）不重复加；改完规则快照即时生效。
+	addCuaWhitelist：把应用加入「电脑操作 · 允许访问」白名单并落盘。
+	原本白名单 → 追加、去重；原本其它档位 → 置为白名单档并以该应用起步。
 */
 func TestAddCuaWhitelist(t *testing.T) {
 	chdirTemp(t)
@@ -245,7 +241,6 @@ func TestAddCuaWhitelist(t *testing.T) {
 	a := &AgentService{Hub: hub}
 	hub.ApplyToolRules([]domain.ToolRule{
 		{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}},
-		{Key: "computer:click", Level: domain.LevelAsk},
 	})
 	if err := addCuaWhitelist(a, hub.Fsys, "dingtalk.exe"); err != nil {
 		t.Fatalf("addCuaWhitelist: %v", err)
@@ -254,15 +249,20 @@ func TestAddCuaWhitelist(t *testing.T) {
 	if rule == nil || rule.Level != domain.LevelWhite || len(rule.List) != 2 {
 		t.Fatalf("rule = %+v", rule)
 	}
-	if !tools.CuaAppInList("dingtalk.exe", rule.List) || !tools.CuaAppInList("notepad.exe", rule.List) {
-		t.Fatalf("rule list = %v", rule.List)
+	if err := addCuaWhitelist(a, hub.Fsys, "DingTalk.EXE"); err != nil {
+		t.Fatal(err)
 	}
-	if err := addCuaWhitelist(a, hub.Fsys, "DingTalk.EXE"); err != nil { // 大小写/后缀不同不重复加
+	if rule = findRule(hub.ToolRulesSnapshot(), "computer", ""); len(rule.List) != 2 {
+		t.Fatalf("duplicate should not be added: %v", rule.List)
+	}
+	// 黑名单档 → 置白名单档，旧名单不沿用
+	hub.ApplyToolRules([]domain.ToolRule{{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}})
+	if err := addCuaWhitelist(a, hub.Fsys, "dingtalk.exe"); err != nil {
 		t.Fatal(err)
 	}
 	rule = findRule(hub.ToolRulesSnapshot(), "computer", "")
-	if len(rule.List) != 2 {
-		t.Fatalf("rule list = %v", rule.List)
+	if rule.Level != domain.LevelWhite || len(rule.List) != 1 || rule.List[0] != "dingtalk.exe" {
+		t.Fatalf("black->white should reset list: %+v", rule)
 	}
 	// 落盘：重新加载仍生效
 	if reloaded := LoadToolRules(context.Background(), hub.Fsys); !tools.CuaAppInList("dingtalk.exe", findRule(reloaded, "computer", "").List) {
