@@ -25,6 +25,8 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
 
 ## What it does
 
+**Full coverage: the computer terminal, the web browser, and native desktop apps.** Command-line work happens in the shared terminal, web pages in the shared browser, and real desktop apps through computer use — all three in the same session, visible and interruptible by you at any time.
+
 <br>
 
 <img src="docs/assets/协同-终端.gif" width="46%" align="right" alt="Shared terminal">
@@ -44,6 +46,14 @@ Long-running work doesn't block: the command returns a job id immediately, you w
 An embedded Chromium. While the agent drives the page the UI locks and mirrors it to you; between actions you can take the mouse back.
 
 For styles and element lookups it prefers `eval` with computed values over guessing from screenshots; when a screenshot is needed it captures just the element you care about, auto-zoomed until it's legible.
+
+<br clear="right">
+
+**Desktop apps (computer use)**
+
+Real application windows on your machine. Once authorized, it can screenshot a window, click, drag, scroll, type text and send key combos — look before acting, then take another screenshot to confirm.
+
+Permission is session-bound: there is a computer-use toggle on the right of the input bar, and a global allowed-apps list on the Security page. When the model wants an app that is not on the list, it first shows a confirmation card with the purpose and steps; approving it adds the app to this session's allowlist, rejecting stops it. New branches do not inherit the permission.
 
 <br clear="right">
 
@@ -142,7 +152,7 @@ Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More in
 
 **2. Add a model** — open the desktop app, pick a preset under **Models** in the sidebar (Zhipu GLM / DeepSeek / SiliconFlow) or fill in an apiKey, and mark it default.
 
-**3. Use it** — go back to chat and just say it. Approval and tool cards appear in the timeline; commands it runs show on the **Terminal** tab, pages it opens on the **Browser** tab.
+**3. Use it** — go back to chat and just say it. Approval and tool cards appear in the timeline; commands it runs show on the **Terminal** tab, pages it opens on the **Browser** tab; to operate desktop apps, flip the computer-use toggle on the right of the input bar or approve the authorization card it raises.
 
 **4. CLI**
 
@@ -197,6 +207,7 @@ One resident core holds every capability, with the frontend embedded once; the d
 | Chat | Timeline with tool cards; approval / question / plan-review cards decided in place; parallel `task` forks |
 | Shared terminal | One real PTY per tab; you and the agent write to the same shell |
 | Shared browser | Embedded real Chromium; locked while the agent works, yours to click when idle |
+| Computer use | Screenshot / click / type / scroll native desktop apps; session toggle + app allowlist, unknown apps go through a confirmation card |
 | Resources | Edit and save text / Markdown / HTML, diff against Git; Word / PDF / Excel / PPT preview; annotate images and send back |
 | Pinboard | Free-form sticky notes with due dates, pictures and linked sessions, archived by day; a dedicated desktop window |
 | Scheduled callbacks | `once` / `interval` / `cron`: message a session, hit a quick-app endpoint, run a script |
@@ -211,7 +222,7 @@ One resident core holds every capability, with the frontend embedded once; the d
 
 ## Documentation
 
-The **[docs site](https://xuanlv2002.github.io/ezharness/)** (design notes in Chinese): [Architecture](https://xuanlv2002.github.io/ezharness/#doc=架构) · [Context](https://xuanlv2002.github.io/ezharness/#doc=上下文) · [Session tree](https://xuanlv2002.github.io/ezharness/#doc=会话树) · [Quick apps](https://xuanlv2002.github.io/ezharness/#doc=快应用) · [Skills](https://xuanlv2002.github.io/ezharness/#doc=技能) · [Memory](https://xuanlv2002.github.io/ezharness/#doc=记忆) · [Callbacks](https://xuanlv2002.github.io/ezharness/#doc=定时回调) · [Workspace](https://xuanlv2002.github.io/ezharness/#doc=共享工作区) · [Media](https://xuanlv2002.github.io/ezharness/#doc=多媒体) · [MCP](https://xuanlv2002.github.io/ezharness/#doc=MCP) · [Models](https://xuanlv2002.github.io/ezharness/#doc=模型) · [Tools](https://xuanlv2002.github.io/ezharness/#doc=工具速查) · [Auth & OpenAPI](https://xuanlv2002.github.io/ezharness/#doc=认证与OpenAPI) · [Plan](https://xuanlv2002.github.io/ezharness/#doc=计划)
+The **[docs site](https://xuanlv2002.github.io/ezharness/)** (design notes in Chinese): [Architecture](https://xuanlv2002.github.io/ezharness/#doc=架构) · [Context](https://xuanlv2002.github.io/ezharness/#doc=上下文) · [Session tree](https://xuanlv2002.github.io/ezharness/#doc=会话树) · [Quick apps](https://xuanlv2002.github.io/ezharness/#doc=快应用) · [Skills](https://xuanlv2002.github.io/ezharness/#doc=技能) · [Memory](https://xuanlv2002.github.io/ezharness/#doc=记忆) · [Callbacks](https://xuanlv2002.github.io/ezharness/#doc=定时回调) · [Workspace](https://xuanlv2002.github.io/ezharness/#doc=共享工作区) · [Media](https://xuanlv2002.github.io/ezharness/#doc=多媒体) · [MCP](https://xuanlv2002.github.io/ezharness/#doc=MCP) · [Models](https://xuanlv2002.github.io/ezharness/#doc=模型) · [Tools](https://xuanlv2002.github.io/ezharness/#doc=工具速查) · [Auth & OpenAPI](https://xuanlv2002.github.io/ezharness/#doc=认证与OpenAPI) · [Plan](https://xuanlv2002.github.io/ezharness/#doc=计划) · [Computer use](https://xuanlv2002.github.io/ezharness/#doc=电脑操作)
 
 The agent engine comes from [ezloop](https://github.com/xuanlv2002/ezloop).
 

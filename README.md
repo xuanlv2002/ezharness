@@ -25,6 +25,8 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
 
 ## 它能做什么
 
+**全方位支持：电脑终端、Web 浏览器、本机电脑应用。** 命令行的活在共享终端里干，网页在共享浏览器里操作，桌面上的真实应用用电脑操作（computer use）——三种动手方式都在同一个会话里，人随时能看见、能接管。
+
 <br>
 
 <img src="docs/assets/协同-终端.gif" width="46%" align="right" alt="共享终端">
@@ -44,6 +46,14 @@ https://github.com/user-attachments/assets/ab50b581-1844-48cb-ba0c-e5cacba3ab88
 内嵌 Chromium。它操作页面时界面锁定并同步给你看，操作间隙你可以随时接管鼠标。
 
 核样式、找元素它优先用 `eval` 读计算值，不靠反复截图猜；必须截图时只截你关心的那个元素，自动放大到看得清。
+
+<br clear="right">
+
+**电脑应用（computer use）**
+
+本机桌面上的真实应用窗口。经授权后它可以截图看窗口、点击、拖拽、滚动、输入文字和组合键——先看清再动手，操作完再截一张确认结果。
+
+权限是会话绑定的：输入框右侧有「电脑操作」开关，安全页可配全局允许的应用；模型想动名单外的应用时，会先弹确认卡说明目的和步骤，同意了才加入本会话的白名单，拒绝就停手。新开分支不继承这项权限。
 
 <br clear="right">
 
@@ -145,7 +155,7 @@ ad-hoc 签名，被系统拦下属正常：SmartScreen 点「更多信息 → �
 
 **2. 配模型** — 打开桌面端，左侧「模型」选预设或手填 apiKey，点亮默认。 这里非常推荐使用便宜且快速的deepseek-flash。
 
-**3. 用** — 回到对话直接说。审批卡和工具卡出现在时间线里；它跑的命令在右侧「终端」页，它开的网页在「浏览器」页。
+**3. 用** — 回到对话直接说。审批卡和工具卡出现在时间线里；它跑的命令在右侧「终端」页，它开的网页在「浏览器」页；要操作桌面应用时，在输入框右侧打开「电脑操作」开关或同意它弹出的授权卡。
 
 **4. CLI**
 
@@ -200,6 +210,7 @@ ezharness server --detach      # 纯服务端，浏览器开 127.0.0.1:5260
 | 对话 | 时间线、工具卡；审批 / 提问 / 计划确认卡就地决策；`task` 分身并行 |
 | 共享终端 | 每标签一个真实 PTY，人和 agent 写同一个 shell |
 | 共享浏览器 | 内嵌真实 Chromium；AI 操作时上锁，闲时直接接管 |
+| 电脑操作 | computer use：截图 / 点击 / 输入 / 滚动本机应用；会话总开关 + 应用白名单，名单外应用走申请确认卡 |
 | 资源页 | 文本 / Markdown / HTML 编辑保存、Git 对比；Word / PDF / Excel / PPT 预览；图片画板圈注回填 |
 | 便签 | 自由摆放的便签板：截止时间、贴图、关联会话、按天归档；桌面端独立小窗 |
 | 定时回调 | `once` / `interval` / `cron`：给会话发消息、触发快应用端点、跑脚本 |
@@ -214,7 +225,7 @@ ezharness server --detach      # 纯服务端，浏览器开 127.0.0.1:5260
 
 ## 文档
 
-[在线文档](https://xuanlv2002.github.io/ezharness/)：[架构](https://xuanlv2002.github.io/ezharness/#doc=架构) · [上下文](https://xuanlv2002.github.io/ezharness/#doc=上下文) · [会话树](https://xuanlv2002.github.io/ezharness/#doc=会话树) · [快应用](https://xuanlv2002.github.io/ezharness/#doc=快应用) · [技能](https://xuanlv2002.github.io/ezharness/#doc=技能) · [记忆](https://xuanlv2002.github.io/ezharness/#doc=记忆) · [定时回调](https://xuanlv2002.github.io/ezharness/#doc=定时回调) · [共享工作区](https://xuanlv2002.github.io/ezharness/#doc=共享工作区) · [多媒体](https://xuanlv2002.github.io/ezharness/#doc=多媒体) · [MCP](https://xuanlv2002.github.io/ezharness/#doc=MCP) · [模型](https://xuanlv2002.github.io/ezharness/#doc=模型) · [工具速查](https://xuanlv2002.github.io/ezharness/#doc=工具速查) · [认证与 OpenAPI](https://xuanlv2002.github.io/ezharness/#doc=认证与OpenAPI) · [计划](https://xuanlv2002.github.io/ezharness/#doc=计划)
+[在线文档](https://xuanlv2002.github.io/ezharness/)：[架构](https://xuanlv2002.github.io/ezharness/#doc=架构) · [上下文](https://xuanlv2002.github.io/ezharness/#doc=上下文) · [会话树](https://xuanlv2002.github.io/ezharness/#doc=会话树) · [快应用](https://xuanlv2002.github.io/ezharness/#doc=快应用) · [技能](https://xuanlv2002.github.io/ezharness/#doc=技能) · [记忆](https://xuanlv2002.github.io/ezharness/#doc=记忆) · [定时回调](https://xuanlv2002.github.io/ezharness/#doc=定时回调) · [共享工作区](https://xuanlv2002.github.io/ezharness/#doc=共享工作区) · [多媒体](https://xuanlv2002.github.io/ezharness/#doc=多媒体) · [MCP](https://xuanlv2002.github.io/ezharness/#doc=MCP) · [模型](https://xuanlv2002.github.io/ezharness/#doc=模型) · [工具速查](https://xuanlv2002.github.io/ezharness/#doc=工具速查) · [认证与 OpenAPI](https://xuanlv2002.github.io/ezharness/#doc=认证与OpenAPI) · [计划](https://xuanlv2002.github.io/ezharness/#doc=计划) · [电脑操作](https://xuanlv2002.github.io/ezharness/#doc=电脑操作)
 
 agent 引擎来自 [ezloop](https://github.com/xuanlv2002/ezloop)。
 
