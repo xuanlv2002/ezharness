@@ -746,7 +746,7 @@ func Click(app, title string, x, y int, button string, count int, background boo
 	}
 	w = activate(w)
 	sx, sy := w.X+x, w.Y+y
-	procSetCursorPos.Call(uintptr(sx), uintptr(sy))
+	sendMouseMoveAbs(sx, sy)
 	time.Sleep(40 * time.Millisecond)
 	for i := 0; i < count; i++ {
 		sendMouse(down, 0)
@@ -793,7 +793,7 @@ func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool)
 		return err
 	}
 	w = activate(w)
-	procSetCursorPos.Call(uintptr(w.X+x1), uintptr(w.Y+y1))
+	sendMouseMoveAbs(w.X+x1, w.Y+y1)
 	time.Sleep(60 * time.Millisecond)
 	sendMouse(down, 0)
 	time.Sleep(60 * time.Millisecond)
@@ -801,7 +801,7 @@ func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool)
 	for i := 1; i <= steps; i++ {
 		x := w.X + x1 + (x2-x1)*i/steps
 		y := w.Y + y1 + (y2-y1)*i/steps
-		procSetCursorPos.Call(uintptr(x), uintptr(y))
+		sendMouseMoveAbs(x, y)
 		time.Sleep(15 * time.Millisecond)
 	}
 	time.Sleep(60 * time.Millisecond)
@@ -841,7 +841,7 @@ func Scroll(app, title string, x, y, amount int, background bool) error {
 	}
 	w = activate(w)
 	if x >= 0 && y >= 0 {
-		procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
+		sendMouseMoveAbs(w.X+x, w.Y+y)
 		time.Sleep(30 * time.Millisecond)
 	}
 	for i := 0; i < amount; i++ {

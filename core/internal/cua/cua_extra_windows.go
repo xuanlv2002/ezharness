@@ -35,6 +35,7 @@ var (
 	procGlobalUnlock               = kernel32.NewProc("GlobalUnlock")
 	procIsClipboardFormatAvailable = user32.NewProc("IsClipboardFormatAvailable")
 	procGetCursorPos               = user32.NewProc("GetCursorPos")
+	procGetSystemMetrics           = user32.NewProc("GetSystemMetrics")
 )
 
 /* ── 鼠标原子动作与悬停 ── */
@@ -60,9 +61,7 @@ func Hover(app, title string, x, y int, background bool) error {
 		return nil
 	}
 	w = activate(w)
-	procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
-	// SetCursorPos 不一定触发 WM_MOUSEMOVE，补一条相对为 0 的移动事件
-	sendMouse(meMove, 0)
+	sendMouseMoveAbs(w.X+x, w.Y+y)
 	time.Sleep(80 * time.Millisecond)
 	return nil
 }
@@ -92,7 +91,7 @@ func MouseDown(app, title string, x, y int, button string, background bool) erro
 		return err
 	}
 	w = activate(w)
-	procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
+	sendMouseMoveAbs(w.X+x, w.Y+y)
 	time.Sleep(40 * time.Millisecond)
 	sendMouse(down, 0)
 	mouseState.Lock()
@@ -134,14 +133,15 @@ func MouseMove(app, title string, x, y int, button string, steps, durationMs int
 		}
 		return nil
 	}
-	// 前台：从当前光标位置线性移动到目标（按步长插值）
+	// 前台：逐步发送绝对坐标的 SendInput 移动事件（真实输入事件，WinUI/自绘应用
+	// 的按住绘制能收到 pointer 消息；SetCursorPos 只改光标位置，画图里画不出线）。
 	var cur point
 	procGetCursorPos.Call(uintptr(unsafe.Pointer(&cur)))
-	tx, ty := int32(w.X+x), int32(w.Y+y)
+	tx, ty := w.X+x, w.Y+y
 	for i := 1; i <= steps; i++ {
-		px := cur.X + (tx-cur.X)*int32(i)/int32(steps)
-		py := cur.Y + (ty-cur.Y)*int32(i)/int32(steps)
-		procSetCursorPos.Call(uintptr(px), uintptr(py))
+		px := int(cur.X) + (tx-int(cur.X))*i/steps
+		py := int(cur.Y) + (ty-int(cur.Y))*i/steps
+		sendMouseMoveAbs(px, py)
 		time.Sleep(delay)
 	}
 	return nil
@@ -181,7 +181,7 @@ func MouseUp(app, title string, x, y int, button string, background bool) error 
 	if err != nil {
 		return err
 	}
-	procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
+	sendMouseMoveAbs(w.X+x, w.Y+y)
 	time.Sleep(20 * time.Millisecond)
 	sendMouse(up, 0)
 	mouseState.Lock()
@@ -189,6 +189,25 @@ func MouseUp(app, title string, x, y int, button string, background bool) error 
 	mouseState.Unlock()
 	time.Sleep(60 * time.Millisecond)
 	return nil
+}
+
+const meAbsolute = 0x8000
+
+/* sendMouseMoveAbs 向系统发送绝对坐标的鼠标移动输入事件（屏幕物理像素）。 */
+func sendMouseMoveAbs(x, y int) {
+	sw, _, _ := procGetSystemMetrics.Call(0)
+	sh, _, _ := procGetSystemMetrics.Call(1)
+	if sw == 0 || sh == 0 {
+		procSetCursorPos.Call(uintptr(x), uintptr(y))
+		return
+	}
+	dx := int32(x * 65535 / int(sw))
+	dy := int32(y * 65535 / int(sh))
+	var in input
+	in.typ = inputMouse
+	in.mi.dx, in.mi.dy = dx, dy
+	in.mi.flags = meMove | meAbsolute
+	procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
 }
 
 /* DragEx 带步数与耗时的拖拽（内部复用 MouseDown/MouseMove/MouseUp）。 */
