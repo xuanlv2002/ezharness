@@ -53,7 +53,7 @@ For styles and element lookups it prefers `eval` with computed values over guess
 
 Real application windows on your machine. Once authorized, it can screenshot a window, click, drag, scroll, type text and send key combos — look before acting, then take another screenshot to confirm.
 
-Permission is session-bound: there is a computer-use toggle on the right of the input bar, and a global allowed-apps list on the Security page. When the model wants an app that is not on the list, it first shows a confirmation card with the purpose and steps; approving it adds the app to this session's allowlist, rejecting stops it. New branches do not inherit the permission.
+Permission follows the `computer` rule on the Security page: apps in the default allowlist (Notepad, Paint) run directly; anything else raises a confirmation card (app / action / purpose) first, and approving it adds the app to this session's authorized list — no second card for the same app in this session, and new branches do not inherit it.
 
 <br clear="right">
 
@@ -152,7 +152,7 @@ Ad-hoc signed; if the OS blocks it that is expected — SmartScreen → "More in
 
 **2. Add a model** — open the desktop app, pick a preset under **Models** in the sidebar (Zhipu GLM / DeepSeek / SiliconFlow) or fill in an apiKey, and mark it default.
 
-**3. Use it** — go back to chat and just say it. Approval and tool cards appear in the timeline; commands it runs show on the **Terminal** tab, pages it opens on the **Browser** tab; to operate desktop apps, flip the computer-use toggle on the right of the input bar or approve the authorization card it raises.
+**3. Use it** — go back to chat and just say it. Approval and tool cards appear in the timeline; commands it runs show on the **Terminal** tab, pages it opens on the **Browser** tab; to operate desktop apps, apps outside the allowlist raise a confirmation card and are free of prompts in this session once approved.
 
 **4. CLI**
 
@@ -207,7 +207,7 @@ One resident core holds every capability, with the frontend embedded once; the d
 | Chat | Timeline with tool cards; approval / question / plan-review cards decided in place; parallel `task` forks |
 | Shared terminal | One real PTY per tab; you and the agent write to the same shell |
 | Shared browser | Embedded real Chromium; locked while the agent works, yours to click when idle |
-| Computer use | Screenshot / click / type / scroll native desktop apps; session toggle + app allowlist, unknown apps go through a confirmation card |
+| Computer use | Screenshot / click / type / scroll native desktop apps; app allowlist/denylist on the Security page, unknown apps raise a confirmation card and are free in this session once approved |
 | Resources | Edit and save text / Markdown / HTML, diff against Git; Word / PDF / Excel / PPT preview; annotate images and send back |
 | Pinboard | Free-form sticky notes with due dates, pictures and linked sessions, archived by day; a dedicated desktop window |
 | Scheduled callbacks | `once` / `interval` / `cron`: message a session, hit a quick-app endpoint, run a script |

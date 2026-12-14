@@ -17,7 +17,6 @@ type ModelEntry struct {
 	Enabled       bool              `json:"enabled"`                 // 每槽至多一条启用
 	Disabled      bool              `json:"disabled,omitempty"`      // 关闭：不可被 model_call/task 选用,也不进可用模型清单
 	Vision        bool              `json:"vision,omitempty"`        // 支持多模态视觉输入；false 时带图请求主动剥图（防 VLM 400 卡死会话）
-	ComputerUse   bool              `json:"computerUse,omitempty"`   // 支持电脑操作（computer use）工具：false 时 computer 工具返回「当前不支持 compute use」
 	InTokens      int               `json:"inTokens,omitempty"`      // 累计输入 tokens（含缓存命中，对齐 openai 口径）
 	OutTokens     int               `json:"outTokens,omitempty"`     // 累计输出 tokens
 	CacheTokens   int               `json:"cacheTokens,omitempty"`   // 累计缓存命中 tokens（输入子集）
@@ -124,15 +123,6 @@ type Settings struct {
 	GenQuotaImage int `json:"genQuotaImage,omitempty"`
 	GenQuotaAudio int `json:"genQuotaAudio,omitempty"`
 	GenQuotaVideo int `json:"genQuotaVideo,omitempty"`
-	/* 电脑操作（computer use）的全局应用白名单（exe 名）：安全页可编辑。
-	会话总开关打开后，这些应用无需再经确认卡即可直接操作；其余应用要
-	模型调 request_compute_use 申请、用户同意后进本会话已授权列表 */
-	CuaAllowedApps []string `json:"cuaAllowedApps,omitempty"`
-}
-
-/* DefaultCuaAllowedApps 是电脑操作的出厂允许应用（记事本、画图——无害的演示应用）。 */
-func DefaultCuaAllowedApps() []string {
-	return []string{"notepad.exe", "mspaint.exe"}
 }
 
 /*
@@ -221,6 +211,5 @@ func DefaultSettings() Settings {
 		CloseToTray:      false,
 		PetEnabled:       true,
 		OffloadThreshold: DefaultOffloadThreshold,
-		CuaAllowedApps:   DefaultCuaAllowedApps(),
 	}
 }

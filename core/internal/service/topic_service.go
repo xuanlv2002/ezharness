@@ -161,7 +161,7 @@ func (t *TopicService) NewBranch() *domain.Session {
 	if src := t.Hub.ActiveSession(); src != nil {
 		prefs = src.Sess.Prefs()
 	}
-	prefs.ComputerUse, prefs.CuaApps = false, nil // 电脑操作权限不随分支继承：新线需各自申请或手动开启
+	prefs.CuaApps = nil // 电脑操作授权不随分支继承：新线需各自经审批卡授权
 	if prefs.ActiveModel == "" {
 		if m := t.Hub.ModelsSnapshot().ActiveMain(); m != nil {
 			prefs.ActiveModel = m.Name
@@ -208,7 +208,7 @@ func (t *TopicService) Fork(ctx context.Context, sourceID string, anchor int) (*
 	}
 	// 源没有显式模型时钉住当时生效的默认模型，分叉后与全局默认解耦
 	prefs, _ := hooks.LoadPrefs(ctx, t.Hub.Fsys, src.ID)
-	prefs.ComputerUse, prefs.CuaApps = false, nil // 电脑操作权限不随分叉继承
+	prefs.CuaApps = nil // 电脑操作授权不随分叉继承
 	if prefs.ActiveModel == "" {
 		if m := t.Hub.ModelsSnapshot().ActiveMain(); m != nil {
 			prefs.ActiveModel = m.Name

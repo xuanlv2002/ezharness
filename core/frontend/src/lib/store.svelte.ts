@@ -1168,24 +1168,6 @@ class AppStore {
   }
 
   /* 思考档位切换（本会话；请求侧实时读取，即改即生效） */
-  /* 电脑操作会话总开关（输入框右侧药丸按钮；session 绑定，立即落盘） */
-  async setComputerUse(on: boolean) {
-    const sid = this.activeId
-    if (!sid || !this.status || !!this.status.computerUse === on) return
-    const prev = !!this.status.computerUse
-    this.status = { ...this.status, computerUse: on }
-    try {
-      const r = await api.setSessionPrefs(sid, { computerUse: on })
-      if (this.activeId === sid && this.status) {
-        this.status.computerUse = !!r.computerUse
-        this.status.cuaApps = r.cuaApps ?? this.status.cuaApps ?? []
-      }
-    } catch (e) {
-      if (this.activeId === sid && this.status) this.status = { ...this.status, computerUse: prev }
-      this.showToast(`电脑操作开关切换失败：${(e as Error).message}`, 'err')
-    }
-  }
-
   async setReasoningEffort(effort: ReasoningEffort) {
     const sid = this.activeId
     if (!sid || !this.status || (this.status.reasoningEffort ?? '') === effort) return
@@ -1555,10 +1537,9 @@ class AppStore {
     if (!this.activeId) return
     const r = reason.trim()
     block.resolved = true
-    block.resolution = approve ? '已同意开启电脑操作' : r ? `已拒绝：${r}` : '已拒绝'
+    block.resolution = approve ? '已同意' : r ? `已拒绝：${r}` : '已拒绝'
     this.markToolDecision(block.id, block.resolution)
     this.removeResolvedDecisions(block.id)
-    if (approve && this.status) this.status = { ...this.status, computerUse: true }
     await api.decideCua(this.activeId, block.id, approve, r).catch(() => {})
   }
 
@@ -1730,7 +1711,7 @@ class AppStore {
             kind: it.kind,
             source: g.rootId === 'callbacks' ? '定时回调' : it.forkId ? '分身' : name || 'agent',
             forkId: it.forkId || '',
-            title: it.kind === 'plan' ? '任务计划待确认' : it.kind === 'cua' ? '电脑操作待授权' : it.tool,
+            title: it.kind === 'plan' ? '任务计划待确认' : it.kind === 'cua' ? '电脑操作待确认' : it.tool,
             detail: done ? info : question,
             time: new Date(it.ts || Date.now()).toTimeString().slice(0, 5),
             status: done ? 'done' : 'pending',
@@ -2250,7 +2231,7 @@ class AppStore {
         break
       }
       case 'cua.request': {
-        // 电脑操作授权申请：卡片展示应用 / 目的 / 步骤，同意后本会话开启
+        // 电脑操作审批：卡片展示应用 / 动作 / 目的（reason），同意后该应用记入本会话已授权
         const d = ev.data || {}
         const id = d.id || ''
         let args = d.args
@@ -2258,7 +2239,7 @@ class AppStore {
         const bs = ev.forkId ? this.getFork(ev.forkId).blocks : this.blocks
         if (!id || bs.some((b) => b.kind === 'decision' && b.id === id)) break
         if (!bs.some((b) => b.kind === 'tool' && b.id === id)) {
-          bs.push({ kind: 'tool', uid: this.nuid(), id, name: d.name || 'request_compute_use', args, result: '', err: '', state: 'running' })
+          bs.push({ kind: 'tool', uid: this.nuid(), id, name: d.name || 'computer', args, result: '', err: '', state: 'running' })
         }
         let cuaApp = ''
         let purpose = ''
@@ -2266,8 +2247,9 @@ class AppStore {
         try {
           const a = typeof args === 'string' && args ? JSON.parse(args) : {}
           cuaApp = typeof a.app === 'string' ? a.app : ''
-          purpose = typeof a.purpose === 'string' ? a.purpose : ''
-          if (Array.isArray(a.steps)) steps = a.steps.filter((s: unknown) => typeof s === 'string')
+          purpose = typeof a.reason === 'string' ? a.reason : typeof a.purpose === 'string' ? a.purpose : ''
+          if (a.action === 'screenshot' && typeof a.note === 'string') purpose = purpose || a.note
+          if (typeof a.action === 'string') steps = [`动作：${a.action}`]
         } catch {
           /* 非法 JSON 忽略 */
         }
@@ -2276,7 +2258,7 @@ class AppStore {
           uid: this.nuid(),
           id,
           dtype: 'cua',
-          name: d.name || 'request_compute_use',
+          name: d.name || 'computer',
           args,
           question: '',
           options: [],

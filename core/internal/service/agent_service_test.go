@@ -7,6 +7,8 @@ import (
 	"testing"
 
 	"ezharness/core/internal/domain"
+	"ezharness/core/internal/hooks"
+	"ezharness/core/internal/tools"
 
 	"github.com/xuanlv2002/ezloop/ext/fs"
 	"github.com/xuanlv2002/ezloop/ext/hook/offload"
@@ -181,6 +183,55 @@ func TestMatchRuleListCommandBlackContains(t *testing.T) {
 			t.Errorf("%s: got %v want %v", c.desc, got, c.want)
 		}
 	}
+}
+
+/*
+	cuaNeedsApprove 电脑操作审批判定：会话已授权应用免审；审批三档（off 全放行 /
+	strict 全审 / '' 跟随安全页 computer 规则）；规则四档（auto / ask / white / black，
+	名单按应用 exe 名匹配）。
+*/
+func TestCuaNeedsApprove(t *testing.T) {
+	chdirTemp(t)
+	sess := newTestHub().ActiveSession()
+	cases := []struct {
+		desc   string
+		rule   domain.ToolRule
+		prefs  hooks.Prefs
+		app    string
+		want   bool
+	}{
+		{"默认白名单内免审", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "Notepad.EXE", false},
+		{"白名单外需审批", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "wechat.exe", true},
+		{"黑名单内需审批", domain.ToolRule{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}, hooks.Prefs{}, "wechat.exe", true},
+		{"黑名单外放行", domain.ToolRule{Key: "computer", Level: domain.LevelBlack, List: []string{"wechat.exe"}}, hooks.Prefs{}, "notepad.exe", false},
+		{"ask 恒审批", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{}, "notepad.exe", true},
+		{"auto 恒免审", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{}, "wechat.exe", false},
+		{"本会话已授权免审", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{CuaApps: []string{"wechat.exe"}}, "wechat.exe", false},
+		{"严格档全审", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{ApproveMode: "strict"}, "notepad.exe", true},
+		{"无审批档放行", domain.ToolRule{Key: "computer", Level: domain.LevelAsk}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", false},
+	}
+	for _, c := range cases {
+		a := newApproveService([]domain.ToolRule{c.rule})
+		sess.Sess.SetPrefs(c.prefs)
+		if got := cuaNeedsApprove(sess, a, "click", c.app); got != c.want {
+			t.Errorf("%s: got %v want %v", c.desc, got, c.want)
+		}
+	}
+	// 工具名/名单常量与安全页默认一致（默认白名单含 notepad.exe）
+	if !tools.CuaAppInList("notepad.exe", domain.DefaultToolRules()[toolRuleIndex(t, "computer")].List) {
+		t.Error("默认 computer 规则应含 notepad.exe 白名单")
+	}
+}
+
+func toolRuleIndex(t *testing.T, key string) int {
+	t.Helper()
+	for i, r := range domain.DefaultToolRules() {
+		if r.Key == key {
+			return i
+		}
+	}
+	t.Fatalf("默认规则缺少 %s", key)
+	return -1
 }
 
 // 启停链路：enabled=false 的 server 不进 Router 名单（mcp_list 查不到、无法调用）。

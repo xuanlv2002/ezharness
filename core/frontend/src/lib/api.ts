@@ -319,7 +319,6 @@ export interface ModelEntry {
   enabled: boolean
   disabled?: boolean // 关闭：不可被 model_call/task 选用,也不进可用模型清单
   vision?: boolean // 支持多模态视觉输入；false 时带图请求自动省略图片
-  computerUse?: boolean // 支持电脑操作（computer use）；未勾选时 computer 工具返回「当前不支持 compute use」
   inTokens?: number // 累计输入 tokens（含缓存命中）
   outTokens?: number // 累计输出 tokens
   cacheTokens?: number // 累计缓存命中 tokens（输入子集）
@@ -340,15 +339,13 @@ export interface SessionPrefs {
   model: string
   modelVision: boolean
   contextWindow?: number
-  computerUse?: boolean // 电脑操作会话总开关（session 绑定）
-  cuaApps?: string[] // 本会话已授权的应用（exe 名）
+  cuaApps?: string[] // 本会话已授权的电脑操作应用（exe 名）
 }
 
 export interface SessionPrefsPatch {
   reasoningEffort?: ReasoningEffort
   approveMode?: '' | 'off' | 'strict'
   model?: string
-  computerUse?: boolean
   cuaApps?: string[]
 }
 
@@ -373,8 +370,7 @@ export interface Status {
   modelVision: boolean
   reasoningEffort: ReasoningEffort // 本会话思考档位（''=默认）
   approveMode: '' | 'off' | 'strict' // 本会话审批档位（''=跟随安全配置）
-  computerUse?: boolean // 本会话电脑操作总开关
-  cuaApps?: string[] // 本会话已授权的应用（exe 名）
+  cuaApps?: string[] // 本会话已授权的电脑操作应用（exe 名）
   sessionId: string
   sessionMsgs: number
   busy: boolean
@@ -566,8 +562,6 @@ export interface ToolRuleValue {
 export interface SecurityView {
   items: ToolRuleDef[]
   values: Record<string, ToolRuleValue>
-  /* 电脑操作（computer use）的全局应用白名单（exe 名） */
-  cuaAllowedApps?: string[]
 }
 
 /* 生成类模型产物（任务 done 时填充；磁盘是唯一真身） */
@@ -966,11 +960,8 @@ export const api = {
     return fetch(`/api/memory/tree${qs ? `?${qs}` : ''}`).then(json<SessionTreePage>)
   },
 
-  saveSecurity: (values: Record<string, ToolRuleValue>, cuaAllowedApps?: string[]) => {
-    const body: Record<string, unknown> = { values }
-    if (cuaAllowedApps) body.cuaAllowedApps = cuaAllowedApps
-    return post<{ ok: boolean; skipped?: string[] }>('/api/security', body)
-  },
+  saveSecurity: (values: Record<string, ToolRuleValue>) =>
+    post<{ ok: boolean; skipped?: string[] }>('/api/security', { values }),
 
   /* 长期记忆（条目式，与 memory 工具同层）：全量 / 条目整组保存 / 项目详情与增删 */
   getLongterm: () => fetch('/api/memory/longterm').then(json<LongtermMemory>),

@@ -3,9 +3,9 @@
   import { api, type ApproveLevel, type AuthSession, type OpenapiAuditEntry, type OpenapiToken } from '../lib/api'
   import { store } from '../lib/store.svelte'
 
-  /* 安全：agent 操作管控（一行一策略，键=工具名或"工具名:action"；三类名单 + 档位），保存即时生效 */
+  /* 安全：agent 操作管控（一行一策略，键=工具名或"工具名:action"；名单 + 档位），保存即时生效 */
   type Level = ApproveLevel
-  type ListKind = 'command' | 'path' | 'mcpTool'
+  type ListKind = 'command' | 'path' | 'mcpTool' | 'cuaApp'
 
   const LABELS: Record<Level, string> = { ask: '审批', black: '黑名单', white: '白名单', auto: '免审' }
   const FULL: Record<Level, string> = {
@@ -18,13 +18,14 @@
     command: { label: '命令词（白名单=前缀放行，黑名单=包含拦审）', ph: 'git status' },
     path: { label: '路径前缀（命中即免审）', ph: 'C:/Users/me/projects' },
     mcpTool: { label: 'server 或 server.tool', ph: 'github.create_issue' },
+    cuaApp: { label: '应用 exe 名（白名单=名单内应用免审，黑名单=名单内审批）', ph: 'notepad.exe' },
   }
 
   /* 档位可用集与名单类型都来自接口给的配置项定义（listKind），不在前端按 key
      硬编码——否则新增工具/动作时这里漏一个，它在安全页上就配不了对应档位。 */
   function levelsOf(kind: ListKind | undefined): Level[] {
     if (kind === 'path') return ['ask', 'white', 'auto']
-    if (kind === 'command' || kind === 'mcpTool') return ['ask', 'black', 'white', 'auto']
+    if (kind === 'command' || kind === 'mcpTool' || kind === 'cuaApp') return ['ask', 'black', 'white', 'auto']
     return ['ask', 'auto']
   }
   const baseOf = (key: string) => key.split(':')[0]
@@ -38,11 +39,12 @@
     list: string[]
   }
 
-  /* 分组展示：文件 / 终端 / 浏览器 / MCP / 系统自带（未知工具归系统自带） */
+  /* 分组展示：文件 / 终端 / 浏览器 / 电脑操作 / MCP / 系统自带（未知工具归系统自带） */
   const GROUPS: { key: string; label: string; desc: string }[] = [
     { key: 'file', label: '文件工具', desc: '读写与编辑本机文件' },
     { key: 'term', label: '终端工具', desc: '一次性命令与共享终端' },
     { key: 'browser', label: '浏览器工具', desc: '共享浏览器操控' },
+    { key: 'cua', label: '电脑操作', desc: 'computer use：桌面应用截图 / 点击 / 输入' },
     { key: 'media', label: '多媒体工具', desc: '图片 / 语音 / 视频生成与任务查询' },
     { key: 'mcp', label: 'MCP 工具', desc: '外部 MCP server 提供的工具' },
     { key: 'system', label: '系统自带工具', desc: '分身 / 快应用等内置能力' },
@@ -53,6 +55,7 @@
     if (base === 'grep' || /^(read|write|edit)_file$/.test(base)) return 'file'
     if (base === 'terminal' || base.startsWith('term_')) return 'term'
     if (base.startsWith('browser_')) return 'browser'
+    if (base === 'computer') return 'cua'
     if (base === 'media') return 'media'
     if (base.startsWith('mcp')) return 'mcp'
     return 'system'
@@ -62,10 +65,6 @@
   let loaded = $state(false)
   let saving = $state(false)
   let newList = $state<Record<string, string>>({})
-  /* 电脑操作（computer use）全局允许应用：会话总开关打开后，名单内的应用
-     无需确认卡即可操作；名单外的由模型调 request_compute_use 申请，同意后只进本会话白名单 */
-  let cuaApps = $state<string[]>([])
-  let newCuaApp = $state('')
 
   const hasList = (lv: Level) => lv === 'black' || lv === 'white'
 
@@ -78,7 +77,7 @@
     try {
       /* 配置项来自代码（接口给全集 + 默认值 + 顺序），值来自文件（只有改过的项）。
          老用户的文件里没有某个新项 → 它照样在这里出现，值是代码默认。 */
-      const { items, values, cuaAllowedApps } = await api.getSecurity()
+      const { items, values } = await api.getSecurity()
       rules = [...items]
         .sort((a, b) => a.order - b.order)
         .map((it) => {
@@ -91,7 +90,6 @@
             list: v?.list ?? it.defaultList ?? [],
           }
         })
-      cuaApps = [...(cuaAllowedApps ?? [])]
     } catch {
       store.showToast('策略加载失败（后端不可达）', 'err')
     }
@@ -185,7 +183,7 @@
       /* 只提交值：{"工具名[:动作]": {level, list}}。后端算出与默认的差异落盘 */
       const values: Record<string, { level: Level; list?: string[] }> = {}
       for (const { key, level, list } of rules) values[key] = list.length ? { level, list } : { level }
-      const res = await api.saveSecurity(values, cuaApps)
+      const res = await api.saveSecurity(values)
       /* skipped 非空 = 提交里有已不存在的项（旧页面/旧缓存）。保存本身已成功，
          但要告知用户那几项被跳过了，否则他以为改了、实际没存 */
       if (res.skipped?.length) {
@@ -257,18 +255,6 @@
 
   function removeEntry(r: RuleRow, entry: string) {
     r.list = r.list.filter((x) => x !== entry)
-    void save()
-  }
-
-  function addCuaApp() {
-    const v = newCuaApp.trim().toLowerCase()
-    if (v && !cuaApps.includes(v)) cuaApps = [...cuaApps, v]
-    newCuaApp = ''
-    void save()
-  }
-
-  function removeCuaApp(entry: string) {
-    cuaApps = cuaApps.filter((x) => x !== entry)
     void save()
   }
 </script>
@@ -398,42 +384,6 @@
           </div>
         {/if}
       {/each}
-      <div class="group">
-        <div class="group-head">
-          <h3 title="会话打开「电脑操作」开关后，这些应用无需确认卡即可直接操作">电脑操作允许的应用</h3>
-          <span class="group-desc">会话总开关打开后可直接操作的应用（exe 名）；其余应用由模型申请、确认卡同意后仅加入本会话白名单</span>
-        </div>
-        <div class="list">
-          <div class="list-edit cua-list">
-            <div class="chips">
-              {#each cuaApps as entry (entry)}
-                <span class="chip">
-                  {entry}
-                  <button class="chip-x" onclick={() => removeCuaApp(entry)} title="移除">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-                      <path d="M6 6l12 12M18 6L6 18" />
-                    </svg>
-                  </button>
-                </span>
-              {/each}
-              <span class="chip-add">
-                <input
-                  type="text"
-                  placeholder="notepad.exe"
-                  bind:value={newCuaApp}
-                  onkeydown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault()
-                      addCuaApp()
-                    }
-                  }}
-                />
-                <button class="add-btn" onclick={addCuaApp} disabled={!(newCuaApp || '').trim()}>添加</button>
-              </span>
-            </div>
-          </div>
-        </div>
-      </div>
     {/if}
   </section>
 
@@ -762,9 +712,6 @@
     flex-direction: column;
     gap: 8px;
     animation: expand var(--dur-fast) var(--ease-out) both;
-  }
-  .list-edit.cua-list {
-    padding: 12px 14px;
   }
   @keyframes expand {
     from {

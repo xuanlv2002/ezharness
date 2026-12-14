@@ -64,7 +64,7 @@
           <path d="M8 20h8M12 17v3" />
         </svg>
       </span>
-      <span class="title">电脑操作待授权</span>
+      <span class="title">电脑操作待确认</span>
     {:else}
       <span class="icon ask">?</span>
       <span class="title">ez 想问你</span>
@@ -85,7 +85,7 @@
   <div class="content">
     {#if data.dtype === 'cua'}
       <p class="question">
-        申请在本会话操作应用 <b>{data.cuaApp || data.args}</b>
+        申请在 <b>{data.cuaApp || data.args}</b>
       </p>
       {#if data.purpose}
         <p class="cua-purpose">{data.purpose}</p>
@@ -97,7 +97,7 @@
           {/each}
         </ol>
       {/if}
-      <p class="cua-note">同意后：本会话开启电脑操作，并把该应用加入本会话允许列表（不继承给其他会话/分支）。</p>
+      <p class="cua-note">同意后：该应用记入本会话已授权列表（同应用下次免确认卡，新分支不继承）；拒绝可填写理由。</p>
     {:else if data.dtype === 'mcp-auth'}
       <p class="question">
         服务 <b>{data.name}</b> 需要 OAuth 授权才能调用。点「去授权」在浏览器中完成，完成后本次调用会自动继续。

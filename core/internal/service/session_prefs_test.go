@@ -50,14 +50,14 @@ func TestSessionPrefsPerSession(t *testing.T) {
 		t.Fatalf("status prefs = model %q effort %q approve %q", st.Model, st.ReasoningEffort, st.ApproveMode)
 	}
 
-	// 先给来源会话开上电脑操作权限，验证新线不继承它
-	cu, cuaApps := true, []string{"notepad.exe"}
-	if _, err := svc.SetPrefs(ctx, src.RootID, SessionPrefsPatch{ComputerUse: &cu, CuaApps: &cuaApps}); err != nil {
-		t.Fatalf("SetPrefs computerUse: %v", err)
+	// 先给来源会话加一个已授权的电脑操作应用，验证新线不继承它
+	cuaApps := []string{"notepad.exe"}
+	if _, err := svc.SetPrefs(ctx, src.RootID, SessionPrefsPatch{CuaApps: &cuaApps}); err != nil {
+		t.Fatalf("SetPrefs cuaApps: %v", err)
 	}
-	// 新线继承来源会话（不是全局设置）；电脑操作权限不继承（敏感权限不扩散）
+	// 新线继承来源会话（不是全局设置）；电脑操作授权不继承（敏感权限不扩散）
 	nb := topics.NewBranch()
-	if np := nb.Sess.Prefs(); np.ReasoningEffort != "high" || np.ApproveMode != "strict" || np.ActiveModel != "m2" || np.ComputerUse || len(np.CuaApps) != 0 {
+	if np := nb.Sess.Prefs(); np.ReasoningEffort != "high" || np.ApproveMode != "strict" || np.ActiveModel != "m2" || len(np.CuaApps) != 0 {
 		t.Fatalf("new branch prefs = %+v", np)
 	}
 	if st := svc.Snapshot(ctx); st.Model != "m2" || st.ReasoningEffort != "high" {

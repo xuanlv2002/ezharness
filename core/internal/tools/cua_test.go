@@ -5,16 +5,15 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"ezharness/core/internal/hooks"
 )
 
 type fakeCua struct {
-	clicked int
-	lastApp string
+	unsupported bool
+	clicked     int
+	lastApp     string
 }
 
-func (f *fakeCua) Supported() bool { return true }
+func (f *fakeCua) Supported() bool { return !f.unsupported }
 func (f *fakeCua) ListWindows() (string, error) {
 	return `[{"app":"notepad.exe","title":"无标题 - 记事本"}]`, nil
 }
@@ -46,78 +45,57 @@ func invoke(t *testing.T, tool interface {
 }
 
 /*
-TestComputerGate：电脑操作会话绑定权限——未开总开关被拦、应用不在白名单
-被拦、全局白名单或本会话已授权放行；list_windows 恒放行。
+TestComputerDispatch：computer 工具动作分派（权限由 cuagate hook 前置拦截，
+工具本身不再判权限）；应用名归一；缺 app 报错。
 */
-func TestComputerGate(t *testing.T) {
+func TestComputerDispatch(t *testing.T) {
 	f := &fakeCua{}
-	var prefs hooks.Prefs
-	allowed := []string{"notepad.exe"}
-	var granted string
-	tools := Computer(f, func() hooks.Prefs { return prefs }, func() []string { return allowed }, func() bool { return true },
-		func(app string) (string, error) { granted = app; return "granted " + app, nil })
-	computer, request := tools[0], tools[1]
+	tools := Computer(f)
+	if len(tools) != 1 {
+		t.Fatalf("expect 1 tool, got %d", len(tools))
+	}
+	computer := tools[0]
 
-	// list_windows 无需权限
 	if out := invoke(t, computer, `{"action":"list_windows"}`); !strings.Contains(out, "notepad.exe") {
 		t.Fatalf("list_windows = %q", out)
 	}
-	if f.clicked != 0 {
-		t.Fatal("list_windows 不应触发操作")
-	}
-
-	// 总开关关闭：被拦，提示去申请
-	out := invoke(t, computer, `{"action":"click","app":"notepad.exe","x":1,"y":1}`)
-	if !strings.Contains(out, "⛔") || !strings.Contains(out, hooks.CuaRequestToolName) || f.clicked != 0 {
-		t.Fatalf("未开总开关应被拦: %q clicked=%d", out, f.clicked)
-	}
-
-	// 总开关开、白名单内：放行
-	prefs.ComputerUse = true
 	if out := invoke(t, computer, `{"action":"click","app":"NotePad.exe","x":1,"y":1}`); out != "clicked" || f.clicked != 1 || f.lastApp != "notepad.exe" {
-		t.Fatalf("白名单内应放行: %q clicked=%d app=%q", out, f.clicked, f.lastApp)
+		t.Fatalf("click = %q clicked=%d app=%q", out, f.clicked, f.lastApp)
 	}
-
-	// 总开关开、应用不在白名单：被拦
-	out = invoke(t, computer, `{"action":"click","app":"wechat.exe","x":1,"y":1}`)
-	if !strings.Contains(out, "⛔") || !strings.Contains(out, "wechat.exe") || f.clicked != 1 {
-		t.Fatalf("白名单外应被拦: %q clicked=%d", out, f.clicked)
+	if _, err := computer.Invoke(context.Background(), json.RawMessage(`{"action":"click","x":1,"y":1}`)); err == nil {
+		t.Fatal("缺 app 应报错")
 	}
-
-	// 本会话已授权后放行
-	prefs.CuaApps = []string{"wechat.exe"}
-	if out := invoke(t, computer, `{"action":"click","app":"wechat.exe","x":1,"y":1}`); out != "clicked" || f.clicked != 2 {
-		t.Fatalf("本会话已授权应放行: %q clicked=%d", out, f.clicked)
-	}
-
-	// 申请工具：归一应用名后走 grant，缺 purpose 报错
-	if out := invoke(t, request, `{"app":" WeChat.exe ","purpose":"发消息"}`); out != "granted wechat.exe" || granted != "wechat.exe" {
-		t.Fatalf("request grant = %q granted=%q", out, granted)
-	}
-	if _, err := request.Invoke(context.Background(), json.RawMessage(`{"app":"wechat.exe"}`)); err == nil {
-		t.Fatal("缺 purpose 应报错")
+	if _, err := computer.Invoke(context.Background(), json.RawMessage(`{"action":"bogus","app":"notepad.exe"}`)); err == nil {
+		t.Fatal("未知 action 应报错")
 	}
 }
 
-/* TestComputerModelUnsupported：主模型未启用电脑操作能力时，两个工具都返回
-「当前不支持 compute use」而不弹确认卡/不操作。 */
-func TestComputerModelUnsupported(t *testing.T) {
-	f := &fakeCua{}
-	prefs := hooks.Prefs{ComputerUse: true}
-	granted := false
-	tools := Computer(f, func() hooks.Prefs { return prefs }, func() []string { return []string{"notepad.exe"} }, func() bool { return false },
-		func(app string) (string, error) { granted = true; return "granted", nil })
-	for i, args := range []string{
+/* TestComputerUnsupported：平台不支持时返回「当前不支持 compute use」而非错误。 */
+func TestComputerUnsupported(t *testing.T) {
+	f := &fakeCua{unsupported: true}
+	computer := Computer(f)[0]
+	for _, args := range []string{
 		`{"action":"list_windows"}`,
 		`{"action":"click","app":"notepad.exe","x":1,"y":1}`,
 	} {
-		out, err := tools[0].Invoke(context.Background(), json.RawMessage(args))
+		out, err := computer.Invoke(context.Background(), json.RawMessage(args))
 		if err != nil || !strings.Contains(out, "当前不支持 compute use") || f.clicked != 0 {
-			t.Fatalf("computer[%d] = %q err=%v clicked=%d", i, out, err, f.clicked)
+			t.Fatalf("%s => %q err=%v clicked=%d", args, out, err, f.clicked)
 		}
 	}
-	out, err := tools[1].Invoke(context.Background(), json.RawMessage(`{"app":"notepad.exe","purpose":"写笔记"}`))
-	if err != nil || !strings.Contains(out, "当前不支持 compute use") || granted {
-		t.Fatalf("request = %q err=%v granted=%v", out, err, granted)
+}
+
+/* TestCuaAppInList：应用名匹配忽略大小写与 .exe 后缀。 */
+func TestCuaAppInList(t *testing.T) {
+	list := []string{"notepad.exe", "mspaint"}
+	for _, app := range []string{"notepad", "Notepad.EXE", "MSPAINT.exe", " mspaint "} {
+		if !CuaAppInList(app, list) {
+			t.Errorf("%q should match", app)
+		}
+	}
+	for _, app := range []string{"", "wechat.exe", "notepad2.exe"} {
+		if CuaAppInList(app, list) {
+			t.Errorf("%q should not match", app)
+		}
 	}
 }

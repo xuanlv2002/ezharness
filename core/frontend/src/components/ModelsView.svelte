@@ -47,9 +47,9 @@
 
   /* 添加弹框的厂商预设（回填模型名/端点，用户只需补 API Key） */
   const CHAT_PRESETS = [
-    { label: '智谱 GLM', name: 'glm-5.3', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', contextWindow: 1024000, vision: false, computerUse: false, protocol: 'openai' },
-    { label: 'DeepSeek 官方', name: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', contextWindow: 1024000, vision: true, computerUse: true, protocol: 'openai' },
-    { label: '硅基流动 DeepSeek', name: 'deepseek-ai/DeepSeek-V3.2', baseUrl: 'https://api.siliconflow.cn/v1', contextWindow: 128000, vision: false, computerUse: false, protocol: 'openai' },
+    { label: '智谱 GLM', name: 'glm-5.3', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', contextWindow: 1024000, vision: false, protocol: 'openai' },
+    { label: 'DeepSeek 官方', name: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', contextWindow: 1024000, vision: true, protocol: 'openai' },
+    { label: '硅基流动 DeepSeek', name: 'deepseek-ai/DeepSeek-V3.2', baseUrl: 'https://api.siliconflow.cn/v1', contextWindow: 128000, vision: false, protocol: 'openai' },
   ]
   let apiKeyEl: HTMLInputElement | undefined
 
@@ -301,7 +301,7 @@
   }
 
   function blankDraft() {
-    return { name: '', baseUrl: '', apiKey: '', contextWindow: 128000, protocol: 'openai', vision: false, computerUse: false, pairs: [] as HeaderPair[] }
+    return { name: '', baseUrl: '', apiKey: '', contextWindow: 128000, protocol: 'openai', vision: false, pairs: [] as HeaderPair[] }
   }
 
   function openAdd() {
@@ -315,7 +315,6 @@
     formDraft.baseUrl = p.baseUrl
     formDraft.contextWindow = p.contextWindow
     formDraft.vision = p.vision
-    formDraft.computerUse = p.computerUse
     formDraft.protocol = p.protocol
     apiKeyEl?.focus()
   }
@@ -330,7 +329,6 @@
       contextWindow: m.contextWindow || 128000,
       protocol: m.protocol || 'openai',
       vision: !!m.vision,
-      computerUse: !!m.computerUse,
       pairs: Object.entries(m.headers ?? {}).map(([key, value]) => ({ key, value })),
     }
     protocolOpen = false
@@ -350,7 +348,6 @@
       apiKey: formDraft.apiKey.trim(),
       headers: Object.keys(headers).length ? headers : undefined,
       vision: formDraft.vision,
-      computerUse: formDraft.computerUse,
       contextWindow: Number(formDraft.contextWindow) || 0,
       protocol: formDraft.protocol || 'openai',
     }
@@ -523,10 +520,6 @@
       <label class="vision-ck" title="勾选表示模型支持多模态视觉输入（可发图片）；未勾选时带图请求会自动省略图片，防止不支持视觉的模型报错卡死会话">
         <input type="checkbox" bind:checked={formDraft.vision} />
         <span>支持视觉（图片输入）</span>
-      </label>
-      <label class="vision-ck" title="勾选表示模型支持电脑操作（computer use，DeepSeek-V4.1-Flash-1214 及以后）；未勾选时 computer 工具返回「当前不支持 compute use」">
-        <input type="checkbox" bind:checked={formDraft.computerUse} />
-        <span>支持电脑操作（computer use）</span>
       </label>
       <div class="hdr-list">
         <div class="hdr-head">

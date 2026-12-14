@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"slices"
 
 	"github.com/xuanlv2002/ezloop/types"
 
@@ -156,9 +155,6 @@ func LoadSettings(ctx context.Context, fsys osfs.OS) domain.Settings {
 	if v, ok := raw["genQuotaVideo"]; ok && json.Unmarshal(v, &i) == nil {
 		out.GenQuotaVideo = clamp(i, 0, 1000)
 	}
-	if v, ok := raw["cuaAllowedApps"]; ok && json.Unmarshal(v, &list) == nil {
-		out.CuaAllowedApps = normalizeCuaApps(list)
-	}
 	return out
 }
 
@@ -209,9 +205,6 @@ func SaveSettings(ctx context.Context, fsys osfs.OS, s domain.Settings) error {
 	}
 	if s.GenQuotaVideo != d.GenQuotaVideo {
 		m["genQuotaVideo"] = s.GenQuotaVideo
-	}
-	if !slices.Equal(s.CuaAllowedApps, d.CuaAllowedApps) {
-		m["cuaAllowedApps"] = s.CuaAllowedApps
 	}
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {

@@ -75,18 +75,16 @@ func (c *SettingsController) GetSecurity(g *gin.Context) {
 	g.JSON(http.StatusOK, c.Settings.SecurityRules())
 }
 
-/* UpdateSecurity POST /api/security：只提交值 {"values": {key: {level, list}}}；
-"cuaAllowedApps"（可选）为电脑操作全局应用白名单。 */
+/* UpdateSecurity POST /api/security：只提交值 {"values": {key: {level, list}}}。 */
 func (c *SettingsController) UpdateSecurity(g *gin.Context) {
 	var body struct {
-		Values         map[string]domain.ToolRuleValue `json:"values"`
-		CuaAllowedApps *[]string                       `json:"cuaAllowedApps"`
+		Values map[string]domain.ToolRuleValue `json:"values"`
 	}
 	if err := g.ShouldBindJSON(&body); err != nil {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
 	}
-	skipped, err := c.Settings.UpdateSecurity(g.Request.Context(), body.Values, body.CuaAllowedApps)
+	skipped, err := c.Settings.UpdateSecurity(g.Request.Context(), body.Values)
 	if err != nil {
 		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
 		return
