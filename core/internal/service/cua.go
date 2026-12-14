@@ -115,12 +115,13 @@ func (s *CuaService) Activate(app, window string) (string, error) {
 }
 
 /*
-Screenshot 截图：先切前台再抓窗口区域，PNG 落盘 workspace/cua/<app>-<时间戳>.png。
+Screenshot 截图，PNG 落盘 workspace/cua/<app>-<时间戳>.png。background=true 时
+用 PrintWindow 离屏渲染（不切前台、被遮挡也能截；失败自动回退前台抓屏）。
 主模型有视觉时返回 image_loading 请求标记（filetools 的 OnLoop 转成图片消息）；
 无视觉则返回路径文字引导。
 */
-func (s *CuaService) Screenshot(app, window, note string) (string, error) {
-	png, w, err := cua.Screenshot(app, window)
+func (s *CuaService) Screenshot(app, window, note string, background bool) (string, error) {
+	png, w, usedBg, err := cua.Screenshot(app, window, background)
 	if err != nil {
 		return "", err
 	}
@@ -141,8 +142,12 @@ func (s *CuaService) Screenshot(app, window, note string) (string, error) {
 		return "", fmt.Errorf("截图落盘失败: %w", err)
 	}
 	path = filepath.ToSlash(path)
-	head := fmt.Sprintf("[窗口 %s（%s）截图 %dx%d 已生成；坐标原点 (0,0) 在图片左上角]",
-		w.Title, w.App, w.Width, w.Height)
+	mode := "后台离屏渲染，未切换前台"
+	if !usedBg {
+		mode = "前台抓屏（已切到前台）"
+	}
+	head := fmt.Sprintf("[窗口 %s（%s）截图 %dx%d 已生成（%s）；坐标原点 (0,0) 在图片左上角]",
+		w.Title, w.App, w.Width, w.Height, mode)
 	if note = strings.TrimSpace(note); note != "" {
 		head += "\n看图目的：" + note
 	}
@@ -152,51 +157,59 @@ func (s *CuaService) Screenshot(app, window, note string) (string, error) {
 	return head + "\n" + imageLoadingMarker(path, note), nil
 }
 
+/* modeNote 给工具结果标注操作方式：后台（不抢焦点）还是前台（真实鼠标键盘）。 */
+func modeNote(background bool) string {
+	if background {
+		return "（后台模式，未切换前台；若 screenshot 看没效果，改 background=false 用前台模式重试）"
+	}
+	return "（前台模式）"
+}
+
 /* Click 点击窗口截图坐标 (x,y)。 */
-func (s *CuaService) Click(app, window string, x, y int, button string, count int) (string, error) {
+func (s *CuaService) Click(app, window string, x, y int, button string, count int, background bool) (string, error) {
 	if count <= 0 {
 		count = 1
 	}
 	if button == "" {
 		button = "left"
 	}
-	if err := cua.Click(app, window, x, y, button, count); err != nil {
+	if err := cua.Click(app, window, x, y, button, count, background); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已在 %s 窗口坐标 (%d,%d) 用 %s 键点击 %d 次；结果不确定时再 screenshot 确认", app, x, y, button, count), nil
+	return fmt.Sprintf("已在 %s 窗口坐标 (%d,%d) 用 %s 键点击 %d 次%s；结果不确定时再 screenshot 确认", app, x, y, button, count, modeNote(background)), nil
 }
 
 /* Drag 从 (x1,y1) 拖到 (x2,y2)。 */
-func (s *CuaService) Drag(app, window string, x1, y1, x2, y2 int, button string) (string, error) {
+func (s *CuaService) Drag(app, window string, x1, y1, x2, y2 int, button string, background bool) (string, error) {
 	if button == "" {
 		button = "left"
 	}
-	if err := cua.Drag(app, window, x1, y1, x2, y2, button); err != nil {
+	if err := cua.Drag(app, window, x1, y1, x2, y2, button, background); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已在 %s 窗口从 (%d,%d) 拖到 (%d,%d)（%s 键）", app, x1, y1, x2, y2, button), nil
+	return fmt.Sprintf("已在 %s 窗口从 (%d,%d) 拖到 (%d,%d)（%s 键）%s", app, x1, y1, x2, y2, button, modeNote(background)), nil
 }
 
 /* Scroll 在 (x,y) 滚轮 amount 格（正=向上，负=向下）。 */
-func (s *CuaService) Scroll(app, window string, x, y, amount int) (string, error) {
-	if err := cua.Scroll(app, window, x, y, amount); err != nil {
+func (s *CuaService) Scroll(app, window string, x, y, amount int, background bool) (string, error) {
+	if err := cua.Scroll(app, window, x, y, amount, background); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已在 %s 窗口 (%d,%d) 滚动 %d 格", app, x, y, amount), nil
+	return fmt.Sprintf("已在 %s 窗口 (%d,%d) 滚动 %d 格%s", app, x, y, amount, modeNote(background)), nil
 }
 
 /* Type 向窗口输入文本。 */
-func (s *CuaService) Type(app, window, text string) (string, error) {
-	if err := cua.Type(app, window, text); err != nil {
+func (s *CuaService) Type(app, window, text string, background bool) (string, error) {
+	if err := cua.Type(app, window, text, background); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已向 %s 窗口输入 %d 个字符", app, len([]rune(text))), nil
+	return fmt.Sprintf("已向 %s 窗口输入 %d 个字符%s", app, len([]rune(text)), modeNote(background)), nil
 }
 
 /* Key 发送组合键。 */
-func (s *CuaService) Key(app, window, keys string) (string, error) {
-	if err := cua.Key(app, window, keys); err != nil {
+func (s *CuaService) Key(app, window, keys string, background bool) (string, error) {
+	if err := cua.Key(app, window, keys, background); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已向 %s 窗口发送按键 %s", app, keys), nil
+	return fmt.Sprintf("已向 %s 窗口发送按键 %s%s", app, keys, modeNote(background)), nil
 }

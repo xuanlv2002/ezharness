@@ -29,14 +29,18 @@ type Window struct {
 	Minimized  bool   `json:"minimized,omitempty"`
 }
 
-func ListWindows() []Window                               { return nil }
-func FindWindow(app, title string) (Window, error)        { return Window{}, ErrUnsupported }
-func ActivateApp(app, title string) (Window, error)       { return Window{}, ErrUnsupported }
-func Screenshot(app, title string) ([]byte, Window, error) { return nil, Window{}, ErrUnsupported }
-func Click(app, title string, x, y int, button string, count int) error {
+func ListWindows() []Window                         { return nil }
+func FindWindow(app, title string) (Window, error)  { return Window{}, ErrUnsupported }
+func ActivateApp(app, title string) (Window, error) { return Window{}, ErrUnsupported }
+func Screenshot(app, title string, background bool) ([]byte, Window, bool, error) {
+	return nil, Window{}, false, ErrUnsupported
+}
+func Click(app, title string, x, y int, button string, count int, background bool) error {
 	return ErrUnsupported
 }
-func Drag(app, title string, x1, y1, x2, y2 int, button string) error { return ErrUnsupported }
-func Scroll(app, title string, x, y, amount int) error                { return ErrUnsupported }
-func Type(app, title, text string) error                              { return ErrUnsupported }
-func Key(app, title, keys string) error                               { return ErrUnsupported }
+func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool) error {
+	return ErrUnsupported
+}
+func Scroll(app, title string, x, y, amount int, background bool) error { return ErrUnsupported }
+func Type(app, title, text string, background bool) error               { return ErrUnsupported }
+func Key(app, title, keys string, background bool) error                { return ErrUnsupported }

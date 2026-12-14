@@ -52,6 +52,12 @@ var (
 	procReleaseDC                = user32.NewProc("ReleaseDC")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
 	procVkKeyScanW               = user32.NewProc("VkKeyScanW")
+	procPrintWindow              = user32.NewProc("PrintWindow")
+	procPostMessageW             = user32.NewProc("PostMessageW")
+	procScreenToClient           = user32.NewProc("ScreenToClient")
+	procMapWindowPoints          = user32.NewProc("MapWindowPoints")
+	procGetGUIThreadInfo         = user32.NewProc("GetGUIThreadInfo")
+	procRealChildWindowFromPoint = user32.NewProc("RealChildWindowFromPoint")
 
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
@@ -76,7 +82,7 @@ func initDPI() {
 
 /* Window 是一个可见的顶层窗口。 */
 type Window struct {
-	App        string `json:"app"`  // 进程 exe 文件名（小写，如 notepad.exe）
+	App        string `json:"app"` // 进程 exe 文件名（小写，如 notepad.exe）
 	Title      string `json:"title"`
 	PID        uint32 `json:"pid"`
 	X          int    `json:"x"`
@@ -103,7 +109,40 @@ const (
 	biRGB           = 0
 	dibRGBColors    = 0
 	processQueryLim = 0x1000
+
+	/* 后台（不切前台）操作：PrintWindow 离屏渲染 + PostMessage 窗口消息 */
+	pwRenderFullContent = 0x00000002
+	wmMouseMove         = 0x0200
+	wmLButtonDown       = 0x0201
+	wmLButtonUp         = 0x0202
+	wmRButtonDown       = 0x0204
+	wmRButtonUp         = 0x0205
+	wmMButtonDown       = 0x0207
+	wmMButtonUp         = 0x0208
+	wmMouseWheel        = 0x020A
+	wmKeyDown           = 0x0100
+	wmKeyUp             = 0x0101
+	wmChar              = 0x0102
+	mkLButton           = 0x0001
+	mkRButton           = 0x0002
+	mkMButton           = 0x0010
+	gwChild             = 5
 )
+
+/* guiThreadInfo 是 Win32 GUITHREADINFO（GetGUIThreadInfo 取线程的焦点窗口）。 */
+type guiThreadInfo struct {
+	cbSize        uint32
+	flags         uint32
+	hwndActive    uintptr
+	hwndFocus     uintptr
+	hwndCapture   uintptr
+	hwndMenuOwner uintptr
+	hwndMoveSize  uintptr
+	hwndCaret     uintptr
+	rcCaret       rect
+}
+
+type point struct{ X, Y int32 }
 
 /* ListWindows 枚举当前桌面上的可见顶层窗口（带标题或有一定尺寸的），前台窗口排最前。 */
 func ListWindows() []Window {
@@ -252,38 +291,69 @@ func ActivateApp(app, title string) (Window, error) {
 	return w, nil
 }
 
-/* Screenshot 截窗口当前内容（先把窗口带到前台再抓屏），返回 PNG 字节与窗口几何。 */
-func Screenshot(app, title string) ([]byte, Window, error) {
+/*
+Screenshot 截窗口当前内容。background=true 时用 PrintWindow 让窗口离屏渲染
+（PW_RENDERFULLCONTENT）——不切到前台、不动鼠标，被遮挡也能截；渲染失败
+（全黑 / 最小化 / 特殊窗口）时自动回退到「激活窗口 + 屏幕区域 BitBlt」。
+返回 PNG、窗口几何、是否用了后台渲染。
+*/
+func Screenshot(app, title string, background bool) ([]byte, Window, bool, error) {
 	initDPI()
 	w, err := FindWindow(app, title)
 	if err != nil {
-		return nil, Window{}, err
+		return nil, Window{}, false, err
+	}
+	if background {
+		if png, ok := captureWindow(w, false); ok {
+			return png, w, true, nil
+		}
 	}
 	w = activate(w)
 	if w.Width <= 0 || w.Height <= 0 {
-		return nil, w, errors.New("窗口尺寸为 0（可能被最小化或已关闭）")
+		return nil, w, false, errors.New("窗口尺寸为 0（可能被最小化或已关闭）")
 	}
+	png, ok := captureWindow(w, true)
+	if !ok {
+		return nil, w, false, errors.New("截图失败（BitBlt 抓屏失败）")
+	}
+	return png, w, false, nil
+}
+
+/*
+	captureWindow 抓窗口区域并编码 PNG。fromScreen=true 从屏幕 BitBlt（需先激活）；
+
+false 用 PrintWindow 离屏渲染（不抢焦点）；离屏结果全黑视为失败。
+*/
+func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
 	ww, hh := w.Width, w.Height
+	if ww <= 0 || hh <= 0 {
+		return nil, false
+	}
 	hdc, _, _ := procGetDC.Call(0)
 	if hdc == 0 {
-		return nil, w, errors.New("GetDC 失败")
+		return nil, false
 	}
 	defer procReleaseDC.Call(0, hdc)
 	mem, _, _ := procCreateCompatibleDC.Call(hdc)
 	if mem == 0 {
-		return nil, w, errors.New("CreateCompatibleDC 失败")
+		return nil, false
 	}
 	defer procDeleteDC.Call(mem)
 	bmp, _, _ := procCreateCompatibleBitmap.Call(hdc, uintptr(ww), uintptr(hh))
 	if bmp == 0 {
-		return nil, w, errors.New("CreateCompatibleBitmap 失败")
+		return nil, false
 	}
 	defer procDeleteObject.Call(bmp)
 	old, _, _ := procSelectObject.Call(mem, bmp)
-	ok, _, _ := procBitBlt.Call(mem, 0, 0, uintptr(ww), uintptr(hh), hdc, uintptr(int32(w.X)), uintptr(int32(w.Y)), srcCopy|capCaptureBlt)
+	var ok uintptr
+	if fromScreen {
+		ok, _, _ = procBitBlt.Call(mem, 0, 0, uintptr(ww), uintptr(hh), hdc, uintptr(int32(w.X)), uintptr(int32(w.Y)), srcCopy|capCaptureBlt)
+	} else {
+		ok, _, _ = procPrintWindow.Call(w.hwnd, mem, pwRenderFullContent)
+	}
 	procSelectObject.Call(mem, old)
 	if ok == 0 {
-		return nil, w, errors.New("BitBlt 抓屏失败")
+		return nil, false
 	}
 	var bi bitmapInfoHeader
 	bi.biSize = uint32(unsafe.Sizeof(bi))
@@ -295,19 +365,86 @@ func Screenshot(app, title string) ([]byte, Window, error) {
 	buf := make([]byte, ww*hh*4)
 	lines, _, _ := procGetDIBits.Call(mem, bmp, 0, uintptr(hh), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bi)), dibRGBColors)
 	if lines == 0 {
-		return nil, w, errors.New("GetDIBits 失败")
+		return nil, false
 	}
-	// BGRA（alpha 无意义）→ RGBA
+	// BGRA（alpha 无意义）→ RGBA；离屏渲染全黑 = 窗口不支持 PrintWindow，交给调用方回退
+	black := true
 	for i := 0; i+3 < len(buf); i += 4 {
-		buf[i], buf[i+2] = buf[i+2], buf[i]
+		b, g, r := buf[i], buf[i+1], buf[i+2]
+		if b != 0 || g != 0 || r != 0 {
+			black = false
+		}
+		buf[i], buf[i+2] = r, b
 		buf[i+3] = 255
+	}
+	if !fromScreen && black {
+		return nil, false
 	}
 	img := &image.RGBA{Pix: buf, Stride: ww * 4, Rect: image.Rect(0, 0, ww, hh)}
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {
-		return nil, w, err
+		return nil, false
 	}
-	return out.Bytes(), w, nil
+	return out.Bytes(), true
+}
+
+/* ── 后台输入（PostMessage 窗口消息，不抢焦点、不动鼠标） ── */
+
+func lparam(x, y int) uintptr {
+	return uintptr(uint32(uint16(x)) | uint32(uint16(y))<<16)
+}
+
+/*
+childAt 在顶层窗口 hwnd 内、屏幕点 (sx,sy) 处找最深的子窗口，并返回该点
+在子窗口客户区里的坐标（后台点击要发给真正接收消息的子控件，例如
+记事本的编辑区）。
+*/
+func childAt(hwnd uintptr, sx, sy int) (uintptr, int, int) {
+	pt := point{X: int32(sx), Y: int32(sy)}
+	cur := hwnd
+	procScreenToClient.Call(cur, uintptr(unsafe.Pointer(&pt)))
+	for depth := 0; depth < 8; depth++ {
+		c, _, _ := procRealChildWindowFromPoint.Call(cur, uintptr(unsafe.Pointer(&pt)))
+		if c == 0 || c == cur {
+			break
+		}
+		procMapWindowPoints.Call(cur, c, uintptr(unsafe.Pointer(&pt)), 1)
+		cur = c
+	}
+	return cur, int(pt.X), int(pt.Y)
+}
+
+/* focusWindow 取目标窗口所属 GUI 线程的键盘焦点窗口（后台输入要发给它）。 */
+func focusWindow(hwnd uintptr) uintptr {
+	var pid uint32
+	tid, _, _ := procGetWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if tid == 0 {
+		return hwnd
+	}
+	var info guiThreadInfo
+	info.cbSize = uint32(unsafe.Sizeof(info))
+	r, _, _ := procGetGUIThreadInfo.Call(tid, uintptr(unsafe.Pointer(&info)))
+	if r != 0 && info.hwndFocus != 0 {
+		return info.hwndFocus
+	}
+	return hwnd
+}
+
+func postMsg(hwnd uintptr, msg uint32, wp, lp uintptr) {
+	procPostMessageW.Call(hwnd, uintptr(msg), wp, lp)
+}
+
+/* buttonMsgs 返回 down/up 消息与 wParam 键状态标志。 */
+func buttonMsgs(button string) (down, up uint32, flag uintptr, err error) {
+	switch strings.ToLower(strings.TrimSpace(button)) {
+	case "", "left":
+		return wmLButtonDown, wmLButtonUp, mkLButton, nil
+	case "right":
+		return wmRButtonDown, wmRButtonUp, mkRButton, nil
+	case "middle":
+		return wmMButtonDown, wmMButtonUp, mkMButton, nil
+	}
+	return 0, 0, 0, fmt.Errorf("未知 button %q（left/right/middle）", button)
 }
 
 /* ── 输入（SendInput） ── */
@@ -380,20 +517,39 @@ func mouseFlags(button string) (down, up uint32, err error) {
 	return 0, 0, fmt.Errorf("未知 button %q（left/right/middle）", button)
 }
 
-/* Click 在窗口截图坐标 (x,y) 处点击（button=left/right/middle，count 次）。 */
-func Click(app, title string, x, y int, button string, count int) error {
-	content, err := FindWindow(app, title)
-	if err != nil {
-		return err
-	}
-	down, up, err := mouseFlags(button)
+/*
+Click 在窗口截图坐标 (x,y) 处点击（button=left/right/middle，count 次）。
+background=true：PostMessage 发给该点下的子窗口（不切前台、不动鼠标）；
+false：激活窗口后用 SendInput 真实点击。
+*/
+func Click(app, title string, x, y int, button string, count int, background bool) error {
+	w, err := FindWindow(app, title)
 	if err != nil {
 		return err
 	}
 	if count <= 0 {
 		count = 1
 	}
-	w := activate(content)
+	if background {
+		down, up, flag, err := buttonMsgs(button)
+		if err != nil {
+			return err
+		}
+		target, cx, cy := childAt(w.hwnd, w.X+x, w.Y+y)
+		lp := lparam(cx, cy)
+		for i := 0; i < count; i++ {
+			postMsg(target, down, flag, lp)
+			time.Sleep(25 * time.Millisecond)
+			postMsg(target, up, 0, lp)
+			time.Sleep(60 * time.Millisecond)
+		}
+		return nil
+	}
+	down, up, err := mouseFlags(button)
+	if err != nil {
+		return err
+	}
+	w = activate(w)
 	sx, sy := w.X+x, w.Y+y
 	procSetCursorPos.Call(uintptr(sx), uintptr(sy))
 	time.Sleep(40 * time.Millisecond)
@@ -406,17 +562,42 @@ func Click(app, title string, x, y int, button string, count int) error {
 	return nil
 }
 
-/* Drag 从 (x1,y1) 拖到 (x2,y2)（截图坐标）。 */
-func Drag(app, title string, x1, y1, x2, y2 int, button string) error {
-	content, err := FindWindow(app, title)
+/* Drag 从 (x1,y1) 拖到 (x2,y2)（截图坐标）。background 同上。 */
+func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool) error {
+	w, err := FindWindow(app, title)
 	if err != nil {
 		return err
+	}
+	if background {
+		down, up, flag, err := buttonMsgs(button)
+		if err != nil {
+			return err
+		}
+		target, sx, sy := childAt(w.hwnd, w.X+x1, w.Y+y1)
+		postMsg(target, down, flag, lparam(sx, sy))
+		time.Sleep(60 * time.Millisecond)
+		const steps = 12
+		for i := 1; i <= steps; i++ {
+			px := w.X + x1 + (x2-x1)*i/steps
+			py := w.Y + y1 + (y2-y1)*i/steps
+			pt := point{X: int32(px), Y: int32(py)}
+			procScreenToClient.Call(target, uintptr(unsafe.Pointer(&pt)))
+			postMsg(target, wmMouseMove, flag, lparam(int(pt.X), int(pt.Y)))
+			time.Sleep(15 * time.Millisecond)
+		}
+		px := w.X + x2
+		py := w.Y + y2
+		pt := point{X: int32(px), Y: int32(py)}
+		procScreenToClient.Call(target, uintptr(unsafe.Pointer(&pt)))
+		time.Sleep(60 * time.Millisecond)
+		postMsg(target, up, 0, lparam(int(pt.X), int(pt.Y)))
+		return nil
 	}
 	down, up, err := mouseFlags(button)
 	if err != nil {
 		return err
 	}
-	w := activate(content)
+	w = activate(w)
 	procSetCursorPos.Call(uintptr(w.X+x1), uintptr(w.Y+y1))
 	time.Sleep(60 * time.Millisecond)
 	sendMouse(down, 0)
@@ -434,46 +615,77 @@ func Drag(app, title string, x1, y1, x2, y2 int, button string) error {
 }
 
 /*
-	Scroll 在 (x,y) 处滚轮：amount 为正向上滚、负向下滚（单位=格/notch，
-
-Windows 一格 120）。x,y 不传（都 ≥0 才移动光标）。
+Scroll 在 (x,y) 处滚轮：amount 为正向上滚、负向下滚（单位=格/notch，
+Windows 一格 120）。x,y 都 ≥0 才定位；background 同上。
 */
-func Scroll(app, title string, x, y, amount int) error {
-	content, err := FindWindow(app, title)
+func Scroll(app, title string, x, y, amount int, background bool) error {
+	w, err := FindWindow(app, title)
 	if err != nil {
 		return err
 	}
 	if amount == 0 {
 		return errors.New("amount 不能为 0（正=向上，负=向下）")
 	}
-	w := activate(content)
-	if x >= 0 && y >= 0 {
-		procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
-		time.Sleep(30 * time.Millisecond)
-	}
-	step := wheelNotches
 	dir := 1
 	if amount < 0 {
 		dir = -1
 		amount = -amount
 	}
+	if background {
+		target := w.hwnd
+		if x >= 0 && y >= 0 {
+			target, _, _ = childAt(w.hwnd, w.X+x, w.Y+y)
+		}
+		lp := lparam(w.X+max(x, 0), w.Y+max(y, 0))
+		for i := 0; i < amount; i++ {
+			delta := uint16(int16(dir * wheelNotches))
+			postMsg(target, wmMouseWheel, uintptr(delta)<<16, lp)
+			time.Sleep(30 * time.Millisecond)
+		}
+		return nil
+	}
+	w = activate(w)
+	if x >= 0 && y >= 0 {
+		procSetCursorPos.Call(uintptr(w.X+x), uintptr(w.Y+y))
+		time.Sleep(30 * time.Millisecond)
+	}
 	for i := 0; i < amount; i++ {
-		sendMouse(meWheel, uint32(int32(dir*step)))
+		sendMouse(meWheel, uint32(int32(dir*wheelNotches)))
 		time.Sleep(30 * time.Millisecond)
 	}
 	return nil
 }
 
-/* Type 把文本逐字输入到窗口（Unicode 注入，不受输入法/键盘布局影响；\n = 回车）。 */
-func Type(app, title, text string) error {
+/*
+Type 把文本逐字输入到窗口（Unicode 注入，不受输入法/键盘布局影响；\n = 回车）。
+background=true：WM_CHAR 发给该线程的焦点控件（不切前台）；对 Chromium/Electron
+等自绘输入的应用可能无效，需改 background=false。
+*/
+func Type(app, title, text string, background bool) error {
 	if text == "" {
 		return errors.New("text 不能为空")
 	}
-	content, err := FindWindow(app, title)
+	w, err := FindWindow(app, title)
 	if err != nil {
 		return err
 	}
-	activate(content)
+	if background {
+		target := focusWindow(w.hwnd)
+		for _, r := range text {
+			if r == '\n' {
+				postMsg(target, wmKeyDown, vkReturn, 0)
+				postMsg(target, wmKeyUp, vkReturn, 0)
+				time.Sleep(15 * time.Millisecond)
+				continue
+			}
+			for _, u := range utf16.Encode([]rune{r}) {
+				postMsg(target, wmChar, uintptr(u), 1)
+			}
+			time.Sleep(3 * time.Millisecond)
+		}
+		return nil
+	}
+	activate(w)
 	time.Sleep(80 * time.Millisecond)
 	for _, r := range text {
 		if r == '\n' {
@@ -492,18 +704,21 @@ func Type(app, title, text string) error {
 	return nil
 }
 
-/* Key 按下组合键，如 "enter"、"tab"、"ctrl+a"、"ctrl+shift+s"、"alt+f4"。 */
-func Key(app, title, keys string) error {
+/*
+Key 按下组合键，如 "enter"、"tab"、"ctrl+a"、"ctrl+shift+s"、"alt+f4"。
+
+	background=true：WM_KEYDOWN/UP 发给焦点控件（带修饰键的组合键在后台可能不生效，需改 background=false）。
+*/
+func Key(app, title, keys string, background bool) error {
 	combo := strings.TrimSpace(keys)
 	if combo == "" {
 		return errors.New("keys 不能为空（如 enter、ctrl+a、alt+f4）")
 	}
-	content, err := FindWindow(app, title)
+	w, err := FindWindow(app, title)
 	if err != nil {
 		return err
 	}
 	parts := strings.Split(combo, "+")
-	// "ctrl++" 之类少见，按空段过滤
 	clean := parts[:0]
 	for _, p := range parts {
 		if p = strings.TrimSpace(p); p != "" {
@@ -525,7 +740,19 @@ func Key(app, title, keys string) error {
 		}
 		all = append(all, kv{vk, ext})
 	}
-	activate(content)
+	if background {
+		target := focusWindow(w.hwnd)
+		for _, k := range all {
+			postMsg(target, wmKeyDown, uintptr(k.vk), 1)
+			time.Sleep(10 * time.Millisecond)
+		}
+		for i := len(all) - 1; i >= 0; i-- {
+			postMsg(target, wmKeyUp, uintptr(all[i].vk), 1)
+			time.Sleep(10 * time.Millisecond)
+		}
+		return nil
+	}
+	activate(w)
 	time.Sleep(80 * time.Millisecond)
 	for _, k := range all {
 		flags := uint32(0)
