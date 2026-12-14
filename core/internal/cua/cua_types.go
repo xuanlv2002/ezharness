@@ -1,5 +1,13 @@
 package cua
 
+/* ScreenRect 是整屏截图的屏幕几何（虚拟屏幕原点与尺寸，物理像素）。 */
+type ScreenRect struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+	W int `json:"w"`
+	H int `json:"h"`
+}
+
 /* Element 是 UIA 树里的一个可见元素，坐标已换算为窗口截图坐标。 */
 type Element struct {
 	Role      string `json:"role"`
@@ -60,7 +68,8 @@ type OCRLine struct {
 
 /* OCRResult 是一次 OCR 的全部输出。 */
 type OCRResult struct {
-	Lang  string    `json:"lang"`
-	Lines []OCRLine `json:"lines"`
-	Error string    `json:"error,omitempty"`
+	Lang   string    `json:"lang"`
+	Scaled int       `json:"scaled,omitempty"` // 识别前放大倍数（>1 时坐标已除回原图）
+	Lines  []OCRLine `json:"lines"`
+	Error  string    `json:"error,omitempty"`
 }

@@ -85,6 +85,10 @@ func TestComputerDispatch(t *testing.T) {
 	if r := f.last(); r.Action != "clipboard_set" || r.Text != "你好" {
 		t.Fatalf("clipboard_set 应允许无 app: %+v", r)
 	}
+	invoke(t, computer, `{"action":"screen","note":"全屏"}`)
+	if r := f.last(); r.Action != "screen" || r.Note != "全屏" {
+		t.Fatalf("screen 应允许无 app: %+v", r)
+	}
 	invoke(t, computer, `{"action":"ocr","app":"notepad.exe","lang":"zh-Hans-CN"}`)
 	if r := f.last(); r.Lang != "zh-Hans-CN" {
 		t.Fatalf("ocr lang not passed: %+v", r)
@@ -100,7 +104,7 @@ func TestComputerDispatch(t *testing.T) {
 		t.Fatal("未知 action 应报错")
 	}
 	// ComputerActions 覆盖全部新动作
-	for _, a := range []string{"hover", "mouse_down", "mouse_move", "mouse_up", "clipboard_get", "clipboard_set", "elements", "wait_for", "ocr"} {
+	for _, a := range []string{"hover", "mouse_down", "mouse_move", "mouse_up", "clipboard_get", "clipboard_set", "elements", "wait_for", "ocr", "screen"} {
 		found := false
 		for _, x := range ComputerActions {
 			if x == a {

@@ -80,3 +80,10 @@ func FindElement(app, title, role, name string) (Element, []Element, Window, err
 	return Element{}, nil, Window{}, ErrUnsupported
 }
 func OCR(pngPath, lang string) (OCRResult, error) { return OCRResult{}, ErrUnsupported }
+func ScreenShot() ([]byte, ScreenRect, error)     { return nil, ScreenRect{}, ErrUnsupported }
+func SelfDrawnClass(cls string) bool              { return false }
+func PeekWin(w Window) (*image.RGBA, error)       { return nil, ErrUnsupported }
+func CaptureWin(w Window, background bool) ([]byte, Window, bool, error) {
+	return nil, Window{}, false, ErrUnsupported
+}
+func HitTestWin(w Window, x, y int) HitInfo { return HitInfo{} }

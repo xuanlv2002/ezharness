@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	_ "image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -46,6 +47,23 @@ var mouseState struct {
 	button   string
 	bgTarget uintptr
 	bgFlag   uintptr
+}
+
+/* SelfDrawnClass 判断窗口类是否典型自绘/自绘输入应用（后台 PostMessage 基本无效）。 */
+func SelfDrawnClass(cls string) bool {
+	c := strings.ToLower(strings.TrimSpace(cls))
+	switch {
+	case strings.HasPrefix(c, "chrome_widgetwin"),
+		strings.HasPrefix(c, "afx:"),
+		strings.HasPrefix(c, "mspaintapp"),
+		strings.HasPrefix(c, "winuidesktopwin32windowclass"),
+		strings.HasPrefix(c, "windows.ui.core.corewindow"),
+		strings.HasPrefix(c, "applicationframewindow"),
+		strings.HasPrefix(c, "sunawtframe"),
+		strings.HasPrefix(c, "qt"):
+		return true
+	}
+	return false
 }
 
 /* Hover 把鼠标移到窗口截图坐标 (x,y) 并停留（触发 tooltip/菜单展开/高亮）。 */
@@ -482,7 +500,77 @@ func FindElement(app, title, role, name string) (Element, []Element, Window, err
 	return *pick, all, w, nil
 }
 
-/* OCR 对 PNG 文件做 OCR，返回识别结果（按行 + 每词包围盒）。 */
+/* ── 整屏截图（多窗口/多层对话框并存时用） ── */
+
+/* ScreenShot 抓取整个虚拟屏幕（含多显示器）返回 PNG 与屏幕几何。 */
+func ScreenShot() ([]byte, ScreenRect, error) {
+	initDPI()
+	vx, _, _ := procGetSystemMetrics.Call(76)
+	vy, _, _ := procGetSystemMetrics.Call(77)
+	vw, _, _ := procGetSystemMetrics.Call(78)
+	vh, _, _ := procGetSystemMetrics.Call(79)
+	if int32(vw) <= 0 || int32(vh) <= 0 {
+		vw, _, _ = procGetSystemMetrics.Call(0)
+		vh, _, _ = procGetSystemMetrics.Call(1)
+		vx, vy = 0, 0
+	}
+	sr := ScreenRect{X: int(int32(vx)), Y: int(int32(vy)), W: int(int32(vw)), H: int(int32(vh))}
+	img, ok := grabScreenRect(sr.X, sr.Y, sr.W, sr.H)
+	if !ok {
+		return nil, sr, errors.New("整屏抓图失败（BitBlt）")
+	}
+	png, err := EncodePNG(img)
+	if err != nil {
+		return nil, sr, err
+	}
+	return png, sr, nil
+}
+
+func grabScreenRect(x, y, w, h int) (*image.RGBA, bool) {
+	if w <= 0 || h <= 0 {
+		return nil, false
+	}
+	hdc, _, _ := procGetDC.Call(0)
+	if hdc == 0 {
+		return nil, false
+	}
+	defer procReleaseDC.Call(0, hdc)
+	mem, _, _ := procCreateCompatibleDC.Call(hdc)
+	if mem == 0 {
+		return nil, false
+	}
+	defer procDeleteDC.Call(mem)
+	bmp, _, _ := procCreateCompatibleBitmap.Call(hdc, uintptr(w), uintptr(h))
+	if bmp == 0 {
+		return nil, false
+	}
+	defer procDeleteObject.Call(bmp)
+	old, _, _ := procSelectObject.Call(mem, bmp)
+	ok, _, _ := procBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), hdc, uintptr(int32(x)), uintptr(int32(y)), srcCopy|capCaptureBlt)
+	procSelectObject.Call(mem, old)
+	if ok == 0 {
+		return nil, false
+	}
+	var bi bitmapInfoHeader
+	bi.biSize = uint32(unsafe.Sizeof(bi))
+	bi.biWidth = int32(w)
+	bi.biHeight = -int32(h)
+	bi.biPlanes = 1
+	bi.biBitCount = 32
+	bi.biCompression = biRGB
+	buf := make([]byte, w*h*4)
+	lines, _, _ := procGetDIBits.Call(mem, bmp, 0, uintptr(h), uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bi)), dibRGBColors)
+	if lines == 0 {
+		return nil, false
+	}
+	for i := 0; i+3 < len(buf); i += 4 {
+		buf[i], buf[i+2] = buf[i+2], buf[i]
+		buf[i+3] = 255
+	}
+	return &image.RGBA{Pix: buf, Stride: w * 4, Rect: image.Rect(0, 0, w, h)}, true
+}
+
+/* OCR 对 PNG 文件做 OCR，返回识别结果（按行 + 每词包围盒，坐标为原图坐标）。小图自动放大 2 倍再识别。 */
 func OCR(pngPath, lang string) (OCRResult, error) {
 	if _, err := os.Stat(pngPath); err != nil {
 		return OCRResult{}, fmt.Errorf("OCR 图片不存在: %w", err)
@@ -492,7 +580,19 @@ func OCR(pngPath, lang string) (OCRResult, error) {
 	if err != nil {
 		abs = pngPath
 	}
-	out, err := runPS("ocr.ps1", "-Path", abs, "-Lang", strings.TrimSpace(lang))
+	scale := 1
+	if f, err := os.Open(pngPath); err == nil {
+		if cfg, _, derr := image.DecodeConfig(f); derr == nil {
+			if cfg.Width < 800 || cfg.Height < 500 {
+				scale = 2
+			}
+			if cfg.Width*scale > 2400 || cfg.Height*scale > 2400 {
+				scale = 1
+			}
+		}
+		_ = f.Close()
+	}
+	out, err := runPS("ocr.ps1", "-Path", abs, "-Lang", strings.TrimSpace(lang), "-Scale", fmt.Sprintf("%d", scale))
 	if err != nil {
 		return OCRResult{}, err
 	}
@@ -500,6 +600,18 @@ func OCR(pngPath, lang string) (OCRResult, error) {
 	trim := strings.TrimSpace(string(out))
 	if err := json.Unmarshal([]byte(trim), &res); err != nil {
 		return OCRResult{}, fmt.Errorf("解析 OCR 结果失败: %w", err)
+	}
+	if scale > 1 {
+		res.Scaled = scale
+		for li := range res.Lines {
+			for wi := range res.Lines[li].Words {
+				w := &res.Lines[li].Words[wi]
+				w.X /= scale
+				w.Y /= scale
+				w.W = max(1, w.W/scale)
+				w.H = max(1, w.H/scale)
+			}
+		}
 	}
 	return res, nil
 }

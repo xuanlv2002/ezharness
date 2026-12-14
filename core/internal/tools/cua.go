@@ -72,14 +72,14 @@ type CuaIO interface {
 安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。
 */
 var ComputerActions = []string{
-	"list_windows", "activate", "screenshot", "click", "drag", "scroll", "hover",
+	"list_windows", "activate", "screenshot", "screen", "click", "drag", "scroll", "hover",
 	"type", "key", "mouse_down", "mouse_move", "mouse_up",
 	"clipboard_get", "clipboard_set", "elements", "wait_for", "ocr",
 }
 
 type computerArgs struct {
-	Action     string `json:"action" desc:"动作：list_windows 列窗口 / activate 切前台 / screenshot 截图 / click 点击 / drag 拖拽 / scroll 滚轮 / hover 悬停 / type 输入 / key 组合键 / mouse_down 按下 / mouse_move 移动 / mouse_up 松开 / clipboard_get 读剪贴板 / clipboard_set 写剪贴板 / elements 列 UIA 元素 / wait_for 条件等待 / ocr 识别截图文字"`
-	App        string `json:"app,omitempty" desc:"目标应用 exe 名(如 notepad.exe;list_windows 可查);除 list_windows、clipboard_get、clipboard_set 外必填"`
+	Action     string `json:"action" desc:"动作：list_windows 列窗口 / activate 切前台 / screenshot 截窗口 / screen 整屏截图 / click 点击 / drag 拖拽 / scroll 滚轮 / hover 悬停 / type 输入 / key 组合键 / mouse_down 按下 / mouse_move 移动 / mouse_up 松开 / clipboard_get 读剪贴板 / clipboard_set 写剪贴板 / elements 列 UIA 元素 / wait_for 条件等待 / ocr 识别截图文字"`
+	App        string `json:"app,omitempty" desc:"目标应用 exe 名(如 notepad.exe;list_windows 可查);除 list_windows、screen、clipboard_get、clipboard_set 外必填"`
 	Window     string `json:"window,omitempty" desc:"可选:窗口标题子串(同一应用多个窗口时挑目标;同进程有模态对话框时自动指向对话框)"`
 	X          int    `json:"x,omitempty" desc:"screenshot 图片上的像素坐标(左上角 0,0):click/scroll/hover/mouse_* 的位置;drag 起点 x"`
 	Y          int    `json:"y,omitempty" desc:"同 x 的 y 坐标"`
@@ -90,7 +90,7 @@ type computerArgs struct {
 	Text       string `json:"text,omitempty" desc:"type:要输入的文本(\\n 换行);clipboard_set:要写入剪贴板的文本"`
 	Keys       string `json:"keys,omitempty" desc:"key:组合键,如 enter、tab、ctrl+a、ctrl+shift+s、alt+f4"`
 	Amount     int    `json:"amount,omitempty" desc:"scroll:滚动格数(正=向上,负=向下)"`
-	Note       string `json:"note,omitempty" desc:"screenshot:这次看图要确认什么(必填)"`
+	Note       string `json:"note,omitempty" desc:"screenshot/screen:这次看图要确认什么(screenshot 必填；screen 强烈建议填)"`
 	Reason     string `json:"reason,omitempty" desc:"可选:一句话说明这步操作的目的(展示在审批确认卡上)"`
 	Background *bool  `json:"background,omitempty" desc:"默认 true：后台操作（不切前台、不动鼠标、不抢焦点）；false=前台（激活窗口+真实鼠标键盘）"`
 	Steps      int    `json:"steps,omitempty" desc:"drag/mouse_move:插值步数(默认 8-12，越大越平滑)"`
@@ -142,7 +142,7 @@ func Computer(c CuaIO) []types.Tool {
 	computer := types.NewTool("computer",
 		"操作用户桌面上的应用（截图/点击/输入/滚动/UIA 元素定位/OCR）。"+
 			"action：list_windows=列出可见窗口（app 进程名 + 标题 + 位置尺寸 + 是否前台/是否对话框，恒免确认）；activate=把窗口切到前台；"+
-			"screenshot=截窗口（返回 image_loading，模型直接看图；note 必填：这次看图要确认什么）；"+
+			"screenshot=截窗口（返回 image_loading，模型直接看图；note 必填：这次看图要确认什么）；screen=截整个桌面（多窗口/多层对话框并存时用，返回 image_loading；不用 app）；"+
 			"click=点击（x/y 是截图图片上的像素坐标，左上角 0,0；button=left/right/middle；count 次）；"+
 			"drag=从 (x,y) 拖到 (x2,y2)（steps/duration_ms 控制平滑度）；scroll=在 (x,y) 滚轮（amount 格，正=向上）；hover=悬停；"+
 			"mouse_down/mouse_move/mouse_up=鼠标原子动作（按住—移动—松开，用于画图类拖拽画形状）；"+
@@ -152,9 +152,9 @@ func Computer(c CuaIO) []types.Tool {
 			"wait_for=条件等待（condition=window 窗口出现 / window_gone 消失 / element 元素可用 / stable 画面稳定，timeout_ms 默认 5000）；"+
 			"ocr=对最近截图做 OCR 输出文字（可选 lang，如 zh-Hans-CN）。"+
 			"坐标一律以最近一次 screenshot 返回的图片像素为准（图片左上角=窗口左上角）；先截图看清楚再点，别按估算坐标盲点；小图标/按钮优先用 elements 查 role/name 再用 role/name 定位点击，别猜像素。"+
-			"除 list_windows、clipboard_get、clipboard_set 外都要 app（exe 名，如 notepad.exe）。reason 可选：一句话说明这步操作的目的（展示在审批确认卡上）。"+
+			"除 list_windows、screen、clipboard_get、clipboard_set 外都要 app（exe 名，如 notepad.exe）。reason 可选：一句话说明这步操作的目的（展示在审批确认卡上）。"+
 			"background 默认 true=后台操作（不切前台/不动鼠标）：screenshot 离屏渲染、其余动作发窗口消息；"+
-			"对 Chromium/Electron/WinUI 等自绘应用后台可能无效——动作自带回执（命中目标 + 前后像素差异），后台无变化时工具会自动切前台重试一次并在结果里注明；"+
+			"对 Chromium/Electron/WinUI/MFC 等自绘应用后台可能无效：工具按窗口类预判（这些类直接前台执行并注明），其他应用则靠动作回执（命中目标 + 前后像素差异）自动判定——后台无变化时自动切前台重试一次，并在同一进程内记住该应用后续直接前台执行；"+
 			"带修饰键的组合键（ctrl+a 等）后台无效，会自动切前台执行；screenshot 会合成同进程弹出层（下拉菜单/弹出菜单），同进程模态对话框（另存为等）自动指向对话框。"+
 			"权限：安全页「电脑操作 · 允许访问」按应用 exe 名的名单 + 四档（白名单=名单内免确认、黑名单=名单内每次确认、每次询问=全部确认、免审=全部免确认），不区分 action；本会话同意过的应用记入已授权列表免卡——需确认时会弹确认卡并阻塞，用户可选「仅本会话」「加入白名单并同意」或「拒绝」；被拒时理由会作为工具结果返回。",
 		func(ctx context.Context, in *computerArgs) (string, error) {
@@ -169,12 +169,12 @@ func Computer(c CuaIO) []types.Tool {
 				return c.ListWindows()
 			}
 			app := NormalizeCuaApp(in.App)
-			if app == "" && action != "clipboard_get" && action != "clipboard_set" {
+			if app == "" && action != "clipboard_get" && action != "clipboard_set" && action != "screen" {
 				return "", errors.New("app 必填（应用 exe 名，如 notepad.exe；可先 computer action=list_windows 查看）")
 			}
 			bg := in.Background == nil || *in.Background
 			switch action {
-			case "activate", "screenshot", "click", "drag", "scroll", "hover", "type", "key",
+			case "activate", "screenshot", "screen", "click", "drag", "scroll", "hover", "type", "key",
 				"mouse_down", "mouse_move", "mouse_up", "clipboard_get", "clipboard_set",
 				"elements", "wait_for", "ocr":
 			default:
@@ -199,11 +199,11 @@ func CuaGuide() string {
 	return "<tool-guide>\n" +
 		"# 电脑操作 computer\n" +
 		"- 什么时候用：任务必须在用户桌面上的某个应用里完成（操作 GUI、看某个应用窗口里的内容），且没有终端/浏览器/文件工具能替代时。能用 terminal、browser、read_file 完成的事不要用 computer。\n" +
-		"- 先 `computer action=list_windows` 看窗口与应用名（exe 名；同名多窗用 window 标题子串挑目标），再决定 app。带 dialog=true 的是同进程对话框（另存为等），app 指向它所属进程即可，工具会自动优先对话框窗口。\n" +
+		"- 先 `computer action=list_windows` 看窗口与应用名（exe 名；同名多窗用 window 标题子串挑目标），再决定 app。带 dialog=true 的是同进程对话框（另存为等），app 指向它所属进程即可，工具会自动优先对话框窗口。多个窗口/多层对话框同时可见时用 `screen` 整屏截图看清全貌。\n" +
 		"- 标准流程：screenshot（看清当前画面、确定坐标）→ 动作（click/type/key/scroll…）→ 看动作回执（命中目标 + 前后像素差异）→ 有疑问再 screenshot 确认。\n" +
 		"- 小图标/按钮/菜单项优先用 `elements` 查 UIA 元素（role/name/bounds），再用 `role`/`name` 定位点击（如 action=click, role=Button, name=保存），不要凭截图猜像素坐标；像素坐标只在不支持 UIA 的自绘界面用。\n" +
 		"- 坐标以 screenshot 图片像素为准（左上角 0,0）；窗口被移动/改大小/切前台后旧坐标失效，要重新截图。screenshot 的 note 写清这次要看什么。\n" +
-		"- 后台优先：background 默认 true，不切前台、不动鼠标、不抢用户焦点。对自绘输入的应用（Chromium/Electron/WinUI）后台可能不生效：动作回执显示「后台无变化，已自动切前台重试」时看回执里的重试结果；仍无变化再截图确认，不要反复盲试同一动作。activate 动作本身就是切前台。\n" +
+		"- 后台优先：background 默认 true，不切前台、不动鼠标、不抢用户焦点。自绘类应用（Chromium/Electron/WinUI/MFC——窗口类为 Chrome_WidgetWin/Afx:/MSPaintApp 等）工具会直接前台执行并注明；其他应用若后台无变化会自动切前台重试一次并记住该应用。若回执显示「前台重试后仍无变化」，再截图确认，不要反复盲试同一动作。activate 动作本身就是切前台。\n" +
 		"- 画图/框选这类按住拖动：用 mouse_down → 多次 mouse_move（steps/duration_ms 控制平滑度）→ mouse_up，或直接用 drag（带 steps/duration_ms）。\n" +
 		"- 长文本输入：先 clipboard_set 写入剪贴板，再 key ctrl+v 粘贴，比逐字 type 快且稳。\n" +
 		"- 等窗口弹出/等按钮可用/等绘制完成：用 wait_for（condition=window / window_gone / element / stable，timeout_ms），不要用 sleep 硬等。\n" +

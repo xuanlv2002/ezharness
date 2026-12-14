@@ -192,6 +192,18 @@ func ListWindows() []Window {
 		return 1
 	})
 	procEnumWindows.Call(cb, 0)
+	// 过滤幽灵重复窗口：同 App+标题+几何的只保留最上层（枚举顺序靠前）那一个
+	seen := map[string]bool{}
+	dedup := out[:0]
+	for _, w := range out {
+		key := fmt.Sprintf("%s|%s|%d,%d,%d,%d", w.App, w.Title, w.X, w.Y, w.Width, w.Height)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		dedup = append(dedup, w)
+	}
+	out = dedup
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Foreground != out[j].Foreground {
 			return out[i].Foreground
@@ -243,7 +255,7 @@ func normalizeApp(s string) string {
 
 /*
 FindWindow 按应用 exe 名（可省 .exe）与可选的标题子串找目标窗口。
-同名多窗时：前台优先，其次面积最大。
+同名多窗时：标题完全相等优先，其次前台优先，再其次面积最大。
 */
 func FindWindow(app, title string) (Window, error) {
 	want := normalizeApp(app)
@@ -252,6 +264,9 @@ func FindWindow(app, title string) (Window, error) {
 	}
 	wantNoExt := strings.TrimSuffix(want, ".exe")
 	wantTitle := strings.ToLower(strings.TrimSpace(title))
+	exact := func(w *Window) bool {
+		return strings.ToLower(strings.TrimSpace(w.Title)) == wantTitle
+	}
 	wins := ListWindows()
 	var best *Window
 	for i := range wins {
@@ -263,8 +278,9 @@ func FindWindow(app, title string) (Window, error) {
 		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
 			continue
 		}
-		if best == nil || (w.Foreground && !best.Foreground) ||
-			(w.Foreground == best.Foreground && w.Width*w.Height > best.Width*best.Height) {
+		if best == nil || (wantTitle != "" && exact(w) != exact(best) && exact(w)) ||
+			(exact(w) == exact(best) && w.Foreground && !best.Foreground) ||
+			(exact(w) == exact(best) && w.Foreground == best.Foreground && w.Width*w.Height > best.Width*best.Height) {
 			best = w
 			continue
 		}
@@ -284,7 +300,8 @@ func FindWindow(app, title string) (Window, error) {
 		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
 			continue
 		}
-		if dlg == nil || (w.Foreground && !dlg.Foreground) {
+		if dlg == nil || (wantTitle != "" && exact(w) && !exact(dlg)) ||
+			(exact(w) == exact(dlg) && w.Foreground && !dlg.Foreground) {
 			dlg = w
 		}
 	}
@@ -328,6 +345,65 @@ Screenshot 截窗口当前内容。background=true 时用 PrintWindow 让窗口�
 */
 func Screenshot(app, title string, background bool) ([]byte, Window, bool, error) {
 	return Capture(app, title, background)
+}
+
+/* PeekWin 按已解析的窗口句柄离屏抓图（不重新按标题找窗口——动作后对话框可能已关闭或变化）。 */
+func PeekWin(w Window) (*image.RGBA, error) {
+	initDPI()
+	var r rect
+	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
+	w.X, w.Y = int(r.Left), int(r.Top)
+	w.Width, w.Height = int(r.Right-r.Left), int(r.Bottom-r.Top)
+	img, ok := captureImage(w, false)
+	if !ok {
+		return nil, errors.New("后台离屏抓图失败（窗口不支持 PrintWindow 或已最小化）")
+	}
+	return img, nil
+}
+
+/* CaptureWin 按已解析的窗口句柄抓图（PNG）；background=true 离屏失败时回退前台抓屏。 */
+func CaptureWin(w Window, background bool) ([]byte, Window, bool, error) {
+	initDPI()
+	var r rect
+	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
+	w.X, w.Y = int(r.Left), int(r.Top)
+	w.Width, w.Height = int(r.Right-r.Left), int(r.Bottom-r.Top)
+	if background {
+		if png, ok := captureWindow(w, false); ok {
+			return png, w, true, nil
+		}
+	}
+	w = activate(w)
+	if w.Width <= 0 || w.Height <= 0 {
+		return nil, w, false, errors.New("窗口尺寸为 0（可能被最小化或已关闭）")
+	}
+	png, ok := captureWindow(w, true)
+	if !ok {
+		return nil, w, false, errors.New("截图失败（BitBlt 抓屏失败）")
+	}
+	return png, w, false, nil
+}
+
+/* HitTestWin 按已解析的窗口句柄做坐标命中测试。 */
+func HitTestWin(w Window, x, y int) HitInfo {
+	sx, sy := w.X+x, w.Y+y
+	ptVal := uintptr(uint32(int32(sx))) | uintptr(uint32(int32(sy)))<<32
+	child, _, _ := procWindowFromPoint.Call(ptVal)
+	if child == 0 {
+		return HitInfo{TopApp: w.App, TopTitle: w.Title, SameWindow: true}
+	}
+	root, _, _ := procGetAncestor.Call(child, gaRoot)
+	if root == 0 {
+		root = child
+	}
+	pid := windowPID(root)
+	return HitInfo{
+		TopApp:     processExe(pid),
+		TopTitle:   windowText(root),
+		TopClass:   windowClass(root),
+		ChildClass: windowClass(child),
+		SameWindow: root == w.hwnd || pid == windowPID(w.hwnd),
+	}
 }
 
 /* Capture 与 Screenshot 同义：抓取目标窗口当前画面（PNG 字节），不落盘。 */

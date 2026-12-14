@@ -27,6 +27,20 @@ func TestClipboardRoundTrip(t *testing.T) {
 	}
 }
 
+/* TestSelfDrawnClass：典型自绘/MFC 窗口类判定。 */
+func TestSelfDrawnClass(t *testing.T) {
+	for _, c := range []string{"Chrome_WidgetWin_1", "Afx:0000000140000000:8:abc", "MSPaintApp", "WinUIDesktopWin32WindowClass"} {
+		if !SelfDrawnClass(c) {
+			t.Errorf("%q 应判为自绘/MFC", c)
+		}
+	}
+	for _, c := range []string{"Notepad", "#32770", "Write", ""} {
+		if SelfDrawnClass(c) {
+			t.Errorf("%q 不应判为自绘/MFC", c)
+		}
+	}
+}
+
 /* TestDiffSynthetic：合成两张图验证 Diff 的变化计数与包围盒。 */
 func TestDiffSynthetic(t *testing.T) {
 	a := newTestRGBA(10, 10)
