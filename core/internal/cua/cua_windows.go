@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/png"
 	"path/filepath"
 	"sort"
@@ -51,6 +52,7 @@ var (
 	procGetDC                    = user32.NewProc("GetDC")
 	procReleaseDC                = user32.NewProc("ReleaseDC")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
+	procGetClassNameW            = user32.NewProc("GetClassNameW")
 	procVkKeyScanW               = user32.NewProc("VkKeyScanW")
 	procPrintWindow              = user32.NewProc("PrintWindow")
 	procPostMessageW             = user32.NewProc("PostMessageW")
@@ -320,11 +322,28 @@ func Screenshot(app, title string, background bool) ([]byte, Window, bool, error
 }
 
 /*
-	captureWindow 抓窗口区域并编码 PNG。fromScreen=true 从屏幕 BitBlt（需先激活）；
+	captureWindow 抓窗口区域并编码 PNG（含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
 
 false 用 PrintWindow 离屏渲染（不抢焦点）；离屏结果全黑视为失败。
 */
 func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
+	img, ok := grabWindow(w, fromScreen)
+	if !ok {
+		return nil, false
+	}
+	compositePopups(w, img, fromScreen)
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, false
+	}
+	return out.Bytes(), true
+}
+
+/*
+	grabWindow 抓一个窗口的像素（fromScreen=true 从屏幕 BitBlt；false 用 PrintWindow 离屏）。
+	返回 RGBA；离屏渲染全黑视为失败。
+*/
+func grabWindow(w Window, fromScreen bool) (*image.RGBA, bool) {
 	ww, hh := w.Width, w.Height
 	if ww <= 0 || hh <= 0 {
 		return nil, false
@@ -380,12 +399,82 @@ func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
 	if !fromScreen && black {
 		return nil, false
 	}
-	img := &image.RGBA{Pix: buf, Stride: ww * 4, Rect: image.Rect(0, 0, ww, hh)}
-	var out bytes.Buffer
-	if err := png.Encode(&out, img); err != nil {
-		return nil, false
+	return &image.RGBA{Pix: buf, Stride: ww * 4, Rect: image.Rect(0, 0, ww, hh)}, true
+}
+
+/* windowClass 返回窗口类名（如菜单 #32768、对话框 #32770）。 */
+func windowClass(hwnd uintptr) string {
+	buf := make([]uint16, 256)
+	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 {
+		return ""
 	}
-	return out.Bytes(), true
+	return windows.UTF16ToString(buf[:n])
+}
+
+/*
+	compositePopups 把同进程的弹出层（下拉菜单 #32768 / XAML flyout / tooltip 等，
+	都是独立顶层窗口，PrintWindow 截主窗口时看不到它们）按屏幕位置叠到主窗口截图上，
+	使点开的下拉/菜单在截图里可见。只叠与主窗口矩形相交的；对话框 #32770 不叠。
+*/
+func compositePopups(w Window, base *image.RGBA, fromScreen bool) {
+	mainPID := windowPID(w.hwnd)
+	type pop struct {
+		win Window
+	}
+	var pops []pop
+	cb := windows.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+		if hwnd == w.hwnd {
+			return 1
+		}
+		if v, _, _ := procIsWindowVisible.Call(hwnd); v == 0 {
+			return 1
+		}
+		if mn, _, _ := procIsIconic.Call(hwnd); mn != 0 {
+			return 1
+		}
+		if windowPID(hwnd) != mainPID {
+			return 1
+		}
+		if windowClass(hwnd) == "#32770" {
+			return 1
+		}
+		var r rect
+		procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+		pw, ph := int(r.Right-r.Left), int(r.Bottom-r.Top)
+		if pw <= 0 || ph <= 0 {
+			return 1
+		}
+		// 与主窗口矩形有交集才叠
+		if int(r.Right) <= w.X || int(r.Left) >= w.X+w.Width || int(r.Bottom) <= w.Y || int(r.Top) >= w.Y+w.Height {
+			return 1
+		}
+		pops = append(pops, pop{Window{X: int(r.Left), Y: int(r.Top), Width: pw, Height: ph, hwnd: hwnd}})
+		return 1
+	})
+	procEnumWindows.Call(cb, 0)
+	// EnumWindows 按 z 序自顶向下；反向绘制，保证越靠上的弹层最后画
+	for i := len(pops) - 1; i >= 0; i-- {
+		sub := pops[i].win
+		pimg, ok := grabWindow(sub, false)
+		if !ok {
+			// 离屏失败（自绘弹层等）：从屏幕直接抓（弹层在屏幕上可见）
+			pimg, ok = grabWindow(sub, true)
+		}
+		if !ok {
+			continue
+		}
+		off := image.Pt(sub.X-w.X, sub.Y-w.Y)
+		// 裁到主窗口范围内
+		srcPt := image.Pt(0, 0)
+		dstRect := image.Rect(off.X, off.Y, off.X+sub.Width, off.Y+sub.Height)
+		clip := dstRect.Intersect(base.Rect)
+		if clip.Empty() {
+			continue
+		}
+		srcPt = srcPt.Add(clip.Min.Sub(dstRect.Min))
+		draw.Draw(base, clip, pimg, srcPt, draw.Over)
+	}
 }
 
 /* ── 后台输入（PostMessage 窗口消息，不抢焦点、不动鼠标） ── */

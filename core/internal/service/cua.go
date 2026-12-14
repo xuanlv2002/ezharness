@@ -206,10 +206,15 @@ func (s *CuaService) Type(app, window, text string, background bool) (string, er
 	return fmt.Sprintf("已向 %s 窗口输入 %d 个字符%s", app, len([]rune(text)), modeNote(background)), nil
 }
 
-/* Key 发送组合键。 */
+/* Key 发送组合键。带修饰键的组合键后台 PostMessage 无效，自动切前台执行。 */
 func (s *CuaService) Key(app, window, keys string, background bool) (string, error) {
+	hint := ""
+	if background && cua.KeyNeedsForeground(keys) {
+		background = false
+		hint = "；带修饰键的组合键后台无效，已自动切前台执行"
+	}
 	if err := cua.Key(app, window, keys, background); err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("已向 %s 窗口发送按键 %s%s", app, keys, modeNote(background)), nil
+	return fmt.Sprintf("已向 %s 窗口发送按键 %s%s%s", app, keys, modeNote(background), hint), nil
 }
