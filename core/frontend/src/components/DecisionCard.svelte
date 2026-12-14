@@ -19,6 +19,10 @@
     void store.decideAnswer(data, input)
     input = ''
   }
+  function cua(yes: boolean) {
+    void store.decideCua(data, yes, yes ? '' : input)
+    input = ''
+  }
   /* 点选即提交：选项文本直接作为回答回传 */
   function decideOption(label: string) {
     void store.decideAnswer(data, label)
@@ -53,6 +57,14 @@
         </svg>
       </span>
       <span class="title">MCP 需要授权</span>
+    {:else if data.dtype === 'cua'}
+      <span class="icon auth">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M8 20h8M12 17v3" />
+        </svg>
+      </span>
+      <span class="title">电脑操作待授权</span>
     {:else}
       <span class="icon ask">?</span>
       <span class="title">ez 想问你</span>
@@ -71,7 +83,22 @@
     <PlanReviewCard {data} />
   {:else}
   <div class="content">
-    {#if data.dtype === 'mcp-auth'}
+    {#if data.dtype === 'cua'}
+      <p class="question">
+        申请在本会话操作应用 <b>{data.cuaApp || data.args}</b>
+      </p>
+      {#if data.purpose}
+        <p class="cua-purpose">{data.purpose}</p>
+      {/if}
+      {#if data.steps && data.steps.length}
+        <ol class="cua-steps">
+          {#each data.steps as s (s)}
+            <li>{s}</li>
+          {/each}
+        </ol>
+      {/if}
+      <p class="cua-note">同意后：本会话开启电脑操作，并把该应用加入本会话允许列表（不继承给其他会话/分支）。</p>
+    {:else if data.dtype === 'mcp-auth'}
       <p class="question">
         服务 <b>{data.name}</b> 需要 OAuth 授权才能调用。点「去授权」在浏览器中完成，完成后本次调用会自动继续。
       </p>
@@ -114,6 +141,24 @@
         />
         <button class="btn ghost" onclick={() => approve(false)}>拒绝</button>
         <button class="btn solid" onclick={() => approve(true)}>批准</button>
+      </div>
+    {:else if data.dtype === 'cua'}
+      <p class="hint">填写理由后按 Enter 拒绝；点「同意」开启并继续</p>
+      <div class="actions">
+        <input
+          type="text"
+          placeholder="拒绝理由（可选）"
+          bind:value={input}
+          onkeydown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter' && !e.isComposing && input.trim()) {
+              e.preventDefault()
+              cua(false)
+            }
+          }}
+        />
+        <button class="btn ghost" onclick={() => cua(false)}>拒绝</button>
+        <button class="btn solid" onclick={() => cua(true)}>同意</button>
       </div>
     {:else if data.dtype === 'mcp-auth'}
       <div class="actions right">
@@ -224,6 +269,26 @@
   .question b {
     font-weight: 700;
     font-family: var(--font-mono);
+  }
+  .cua-purpose {
+    margin-top: 8px;
+    font-size: var(--font-size-section);
+    color: var(--fg);
+    white-space: pre-wrap;
+  }
+  .cua-steps {
+    margin: 8px 0 0;
+    padding-left: 20px;
+    font-size: var(--font-size-ui);
+    color: var(--muted);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .cua-note {
+    margin-top: 10px;
+    font-size: var(--font-size-small);
+    color: var(--faint);
   }
   .err {
     margin-top: 8px;

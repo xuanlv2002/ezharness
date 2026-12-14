@@ -403,6 +403,17 @@
         </div>
       {/if}
     </div>
+    <div class="cua-pick">
+      <button class="model-btn" class:on={!!store.status?.computerUse} onclick={() => void store.setComputerUse(!store.status?.computerUse)} disabled={!store.activeId}
+        title="电脑操作（本会话）：开启后 agent 可操作允许列表内的桌面应用；列表外应用需经确认卡授权">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <rect x="3" y="4" width="18" height="13" rx="2" />
+          <path d="M8 20h8M12 17v3" />
+        </svg>
+        <span class="model-name full">{store.status?.computerUse ? '电脑操作·开' : '电脑操作·关'}</span>
+        <span class="model-name short">{store.status?.computerUse ? '电脑·开' : '电脑·关'}</span>
+      </button>
+    </div>
     <div class="model-pick">
       <button class="model-btn" onclick={() => toggleMenu('model')} disabled={!store.activeId}
         title="切换本会话主模型（下一次输入生效）">
@@ -782,11 +793,13 @@
   .model-name.short { display: none; }
   @container (max-width: 500px) {
     .reason-pick .model-btn .model-name.full,
-    .approve-pick .model-btn .model-name.full {
+    .approve-pick .model-btn .model-name.full,
+    .cua-pick .model-btn .model-name.full {
       display: none;
     }
     .reason-pick .model-btn .model-name.short,
-    .approve-pick .model-btn .model-name.short {
+    .approve-pick .model-btn .model-name.short,
+    .cua-pick .model-btn .model-name.short {
       display: inline;
     }
     /* 窄列再压一档按钮内边距，保证整行放得下 */
@@ -803,7 +816,8 @@
      与下拉里） */
   @container (max-width: 420px) {
     .reason-pick .model-btn .model-name.short,
-    .approve-pick .model-btn .model-name.short {
+    .approve-pick .model-btn .model-name.short,
+    .cua-pick .model-btn .model-name.short {
       display: none;
     }
   }
@@ -853,14 +867,22 @@
   }
   .approve-pick,
   .reason-pick,
+  .cua-pick,
   .model-pick {
     position: relative;
   }
   .ws-entries,
   .approve-pick,
   .reason-pick,
+  .cua-pick,
   .status-pick {
     flex: none;
+  }
+  /* 电脑操作开关：开启时高亮 */
+  .cua-pick .model-btn.on {
+    color: var(--accent);
+    border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+    background: var(--accent-soft);
   }
   /* 模型按钮是可压缩项：窄列下模型名省略，其余按钮不动 */
   .model-pick {

@@ -63,6 +63,7 @@ type AgentService struct {
 	Callbacks *CallbackService // 定时回调中心，可空：不装配 callback 工具
 	Media     *MediaService    // 生成类模型（image/audio/video），可空：不装配生成工具
 	Openapi   *OpenapiStore    // OpenAPI 令牌（agent 自建令牌调 /api/open/*），可空
+	Cua       *CuaService      // 电脑操作（computer use），可空：不装配 computer 工具
 }
 
 /*
@@ -242,6 +243,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
+	cuaConfirm, cuaCh := hooks.NewCuaConfirm()
 
 	window := main.ContextWindow
 	if window <= 0 {
@@ -370,6 +372,26 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if a.Browser != nil {
 		a.Browser.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
 	}
+	// 电脑操作（computer use）：会话绑定权限（总开关 + 应用白名单）
+	if a.Cua != nil {
+		a.Cua.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
+		agentTools = append(agentTools, tools.Computer(a.Cua,
+			s.Sess.Prefs,
+			func() []string { return a.Hub.SettingsSnapshot().CuaAllowedApps },
+			func(app string) (string, error) {
+				// 用户在确认卡上同意后：打开本会话总开关 + 把应用写入本会话白名单并落盘
+				p := s.Sess.Prefs()
+				p.ComputerUse = true
+				if !tools.CuaAppInList(app, p.CuaApps) {
+					p.CuaApps = append(append([]string{}, p.CuaApps...), app)
+				}
+				s.Sess.SetPrefs(p)
+				if err := hooks.SavePrefs(context.Background(), s.Fsys, s.ID, p); err != nil {
+					return "", fmt.Errorf("权限落盘失败: %w", err)
+				}
+				return fmt.Sprintf("用户已同意：本会话电脑操作已开启，应用 %s 已加入本会话允许列表。现在可以重试 computer 工具继续任务。", app), nil
+			})...)
+	}
 	toolNames := []string{
 		"read_file", "grep", "write_file", "edit_file", "terminal", "save_app", "sleep",
 		askuser.ToolName, task.ToolName,
@@ -390,6 +412,9 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if a.Callbacks != nil {
 		toolNames = append(toolNames, "callback")
 	}
+	if a.Cua != nil {
+		toolNames = append(toolNames, "computer", hooks.CuaRequestToolName)
+	}
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
 	agent := core.NewAgent(provider,
 		core.WithModelWarp(modelWarps...),
@@ -403,6 +428,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			hooks.NewGuide("guide-plan", tools.PlanGuide()),         // 计划的启用条件与收尾时机
 			hooks.NewGuide("guide-callback", tools.CallbackGuide()), // 定时回调的启用时机
 			hooks.NewGuide("guide-media", tools.MediaGuide()),       // 何时该想到生成图片/语音/视频
+			hooks.NewGuide("guide-cua", tools.CuaGuide()),           // 电脑操作：何时用、权限被拦后怎么申请
 			traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
 			hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
 			contextfix.New(),
@@ -414,6 +440,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			approver,
 			asker,
 			planner, // 计划确认排在审批之后：用户给 plan 开了审批就先弹审批，拒绝即短路，计划卡不出现
+			cuaConfirm, // 电脑操作授权：request_compute_use 弹确认卡并阻塞，同意后工具落权限
 			task.New(task.WithModelFactory(modelFactoryOf(a.Hub)),
 				// 子会话存档地址随结果回传，主模型可按需 read_file 回查过程
 				task.WithSessionRef(func(forkID string) string {
@@ -452,6 +479,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		ApproveCh: approveCh,
 		AnswerCh:  answerCh,
 		PlanCh:    planCh,
+		CuaCh:     cuaCh,
 		McpAuthCh: mcpAuthCh,
 		Trace:     traceHook,
 		ToolNames: toolNames,

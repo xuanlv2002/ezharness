@@ -110,6 +110,10 @@ type Prefs struct {
 	ReasoningEffort string `json:"reasoningEffort,omitempty"`
 	ApproveMode     string `json:"approveMode,omitempty"`
 	ActiveModel     string `json:"activeModel,omitempty"`
+	/* 电脑操作（会话绑定权限）：总开关 + 本会话已授权的应用（exe 名，小写）。
+	新建分支/分叉不继承这两项（敏感权限不扩散，需各自申请或手动开启）。 */
+	ComputerUse bool     `json:"computerUse,omitempty"`
+	CuaApps     []string `json:"cuaApps,omitempty"`
 }
 
 /* Store 实现 EndHook：轮末追加消息行并覆盖写状态。 */

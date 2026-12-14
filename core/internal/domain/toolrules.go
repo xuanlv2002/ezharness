@@ -86,6 +86,11 @@ func DefaultToolRules() []ToolRule {
 		{Key: "callback:disable", Level: LevelAsk},
 		{Key: "callback:run", Level: LevelAsk},
 		{Key: "sleep", Level: LevelAuto},
+		/* 电脑操作（computer use）：真实鼠标/键盘/截图——受会话总开关 + 应用白名单
+		管控（confirm 卡即授权流程，故工具规则默认免审，不叠第二层弹窗）。
+		computer 是整体一档，不逐 action 拆（list_windows 在工具内部恒免权限）。 */
+		{Key: "computer", Level: LevelAuto},
+		{Key: "request_compute_use", Level: LevelAuto},
 		{Key: "memory", Level: LevelAuto},      // 提案本身即待审（用户在记忆页审阅），双重审批无意义
 		{Key: "plan:new", Level: LevelAuto},    // 新方案走计划确认卡（可编辑/反馈），不再叠一层审批
 		{Key: "plan:update", Level: LevelAuto}, // 进度同步免审
@@ -212,6 +217,8 @@ var ruleDescs = map[string]string{
 	"callback:disable":          "停用定时回调",
 	"callback:run":              "立即执行一次（不改变计划，可能有副作用）",
 	"sleep":                     "定时阻塞等待",
+	"computer":                  "电脑操作：截图 / 点击 / 输入（需会话开启并应用在白名单内）",
+	"request_compute_use":       "申请开启本会话电脑操作权限（弹确认卡，同意后加入本会话白名单）",
 	"ask_user":                  "向用户提问收集信息",
 	"trim_context":              "模型整理压缩上下文",
 	"load_skill":                "加载技能指令集",

@@ -62,6 +62,10 @@
   let loaded = $state(false)
   let saving = $state(false)
   let newList = $state<Record<string, string>>({})
+  /* 电脑操作（computer use）全局允许应用：会话总开关打开后，名单内的应用
+     无需确认卡即可操作；名单外的由模型调 request_compute_use 申请，同意后只进本会话白名单 */
+  let cuaApps = $state<string[]>([])
+  let newCuaApp = $state('')
 
   const hasList = (lv: Level) => lv === 'black' || lv === 'white'
 
@@ -74,7 +78,7 @@
     try {
       /* 配置项来自代码（接口给全集 + 默认值 + 顺序），值来自文件（只有改过的项）。
          老用户的文件里没有某个新项 → 它照样在这里出现，值是代码默认。 */
-      const { items, values } = await api.getSecurity()
+      const { items, values, cuaAllowedApps } = await api.getSecurity()
       rules = [...items]
         .sort((a, b) => a.order - b.order)
         .map((it) => {
@@ -87,6 +91,7 @@
             list: v?.list ?? it.defaultList ?? [],
           }
         })
+      cuaApps = [...(cuaAllowedApps ?? [])]
     } catch {
       store.showToast('策略加载失败（后端不可达）', 'err')
     }
@@ -180,7 +185,7 @@
       /* 只提交值：{"工具名[:动作]": {level, list}}。后端算出与默认的差异落盘 */
       const values: Record<string, { level: Level; list?: string[] }> = {}
       for (const { key, level, list } of rules) values[key] = list.length ? { level, list } : { level }
-      const res = await api.saveSecurity(values)
+      const res = await api.saveSecurity(values, cuaApps)
       /* skipped 非空 = 提交里有已不存在的项（旧页面/旧缓存）。保存本身已成功，
          但要告知用户那几项被跳过了，否则他以为改了、实际没存 */
       if (res.skipped?.length) {
@@ -252,6 +257,18 @@
 
   function removeEntry(r: RuleRow, entry: string) {
     r.list = r.list.filter((x) => x !== entry)
+    void save()
+  }
+
+  function addCuaApp() {
+    const v = newCuaApp.trim().toLowerCase()
+    if (v && !cuaApps.includes(v)) cuaApps = [...cuaApps, v]
+    newCuaApp = ''
+    void save()
+  }
+
+  function removeCuaApp(entry: string) {
+    cuaApps = cuaApps.filter((x) => x !== entry)
     void save()
   }
 </script>
@@ -381,6 +398,42 @@
           </div>
         {/if}
       {/each}
+      <div class="group">
+        <div class="group-head">
+          <h3 title="会话打开「电脑操作」开关后，这些应用无需确认卡即可直接操作">电脑操作允许的应用</h3>
+          <span class="group-desc">会话总开关打开后可直接操作的应用（exe 名）；其余应用由模型申请、确认卡同意后仅加入本会话白名单</span>
+        </div>
+        <div class="list">
+          <div class="list-edit cua-list">
+            <div class="chips">
+              {#each cuaApps as entry (entry)}
+                <span class="chip">
+                  {entry}
+                  <button class="chip-x" onclick={() => removeCuaApp(entry)} title="移除">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+                      <path d="M6 6l12 12M18 6L6 18" />
+                    </svg>
+                  </button>
+                </span>
+              {/each}
+              <span class="chip-add">
+                <input
+                  type="text"
+                  placeholder="notepad.exe"
+                  bind:value={newCuaApp}
+                  onkeydown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      addCuaApp()
+                    }
+                  }}
+                />
+                <button class="add-btn" onclick={addCuaApp} disabled={!(newCuaApp || '').trim()}>添加</button>
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
     {/if}
   </section>
 
@@ -709,6 +762,9 @@
     flex-direction: column;
     gap: 8px;
     animation: expand var(--dur-fast) var(--ease-out) both;
+  }
+  .list-edit.cua-list {
+    padding: 12px 14px;
   }
   @keyframes expand {
     from {

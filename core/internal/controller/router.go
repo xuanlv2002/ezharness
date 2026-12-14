@@ -231,6 +231,7 @@ func NewRouter(c Controllers, dist fs.FS, auth *service.AuthStore, openapi *serv
 		api.POST("/sessions/:id/decisions/approve", c.Chat.DecideApprove)
 		api.POST("/sessions/:id/decisions/answer", c.Chat.DecideAnswer)
 		api.POST("/sessions/:id/decisions/plan", c.Chat.DecidePlan) // 计划确认（confirm/feedback）
+		api.POST("/sessions/:id/decisions/cua", c.Chat.DecideCua)   // 电脑操作授权（approve/reason）
 		api.POST("/sessions/:id/decisions/mcp-auth", c.Chat.DecideMcpAuth)
 	}
 

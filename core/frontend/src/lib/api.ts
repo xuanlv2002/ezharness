@@ -339,12 +339,16 @@ export interface SessionPrefs {
   model: string
   modelVision: boolean
   contextWindow?: number
+  computerUse?: boolean // 电脑操作会话总开关（session 绑定）
+  cuaApps?: string[] // 本会话已授权的应用（exe 名）
 }
 
 export interface SessionPrefsPatch {
   reasoningEffort?: ReasoningEffort
   approveMode?: '' | 'off' | 'strict'
   model?: string
+  computerUse?: boolean
+  cuaApps?: string[]
 }
 
 /* 多媒体生成模型配置（media.json，与语言模型分离）：三类各自独立列表 */
@@ -368,6 +372,8 @@ export interface Status {
   modelVision: boolean
   reasoningEffort: ReasoningEffort // 本会话思考档位（''=默认）
   approveMode: '' | 'off' | 'strict' // 本会话审批档位（''=跟随安全配置）
+  computerUse?: boolean // 本会话电脑操作总开关
+  cuaApps?: string[] // 本会话已授权的应用（exe 名）
   sessionId: string
   sessionMsgs: number
   busy: boolean
@@ -408,7 +414,7 @@ export interface TopicEntry {
    通知栏轮询数据源；kind=info 是完成通知，非待处理） */
 export interface NotificationGroup {
   rootId: string
-  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
+  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'cua' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
 }
 
 /* 分支面板条目（GET /api/topics 响应，含运行态合成） */
@@ -559,6 +565,8 @@ export interface ToolRuleValue {
 export interface SecurityView {
   items: ToolRuleDef[]
   values: Record<string, ToolRuleValue>
+  /* 电脑操作（computer use）的全局应用白名单（exe 名） */
+  cuaAllowedApps?: string[]
 }
 
 /* 生成类模型产物（任务 done 时填充；磁盘是唯一真身） */
@@ -753,6 +761,10 @@ export const api = {
   /* 计划确认：confirm 放行落盘；feedback 带意见（走工具结果回模型） */
   decidePlan: (id: string, callId: string, action: 'confirm' | 'feedback', feedback: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/plan`, { callId, action, feedback }),
+
+  /* 电脑操作授权申请：同意 → 本会话开启并把应用写入白名单；拒绝带理由 */
+  decideCua: (id: string, callId: string, approve: boolean, reason: string) =>
+    post<{ ok: boolean }>(`/api/sessions/${id}/decisions/cua`, { callId, approve, reason }),
 
   decideMcpAuth: (id: string, callId: string, ok: boolean, reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/mcp-auth`, { callId, ok, reason }),
@@ -953,8 +965,11 @@ export const api = {
     return fetch(`/api/memory/tree${qs ? `?${qs}` : ''}`).then(json<SessionTreePage>)
   },
 
-  saveSecurity: (values: Record<string, ToolRuleValue>) =>
-    post<{ ok: boolean; skipped?: string[] }>('/api/security', { values }),
+  saveSecurity: (values: Record<string, ToolRuleValue>, cuaAllowedApps?: string[]) => {
+    const body: Record<string, unknown> = { values }
+    if (cuaAllowedApps) body.cuaAllowedApps = cuaAllowedApps
+    return post<{ ok: boolean; skipped?: string[] }>('/api/security', body)
+  },
 
   /* 长期记忆（条目式，与 memory 工具同层）：全量 / 条目整组保存 / 项目详情与增删 */
   getLongterm: () => fetch('/api/memory/longterm').then(json<LongtermMemory>),

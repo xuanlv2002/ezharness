@@ -265,13 +265,21 @@ Items 是配置项定义（有哪些工具/动作、默认档位、名单类型�
 type SecurityView struct {
 	Items  []domain.ToolRuleDef            `json:"items"`
 	Values map[string]domain.ToolRuleValue `json:"values"`
+	/* 电脑操作（computer use）的全局应用白名单（exe 名）：会话总开关打开后，
+	这里列出的应用无需确认卡即可操作 */
+	CuaAllowedApps []string `json:"cuaAllowedApps"`
 }
 
-/* SecurityRules 给出安全页数据（配置项定义 + 用户值）。 */
+/* SecurityRules 给出安全页数据（配置项定义 + 用户值 + 电脑操作白名单）。 */
 func (s *SettingsService) SecurityRules() SecurityView {
+	apps := s.Hub.SettingsSnapshot().CuaAllowedApps
+	if apps == nil {
+		apps = []string{}
+	}
 	return SecurityView{
-		Items:  domain.DefaultToolRuleDefs(),
-		Values: domain.DiffToolRules(s.Hub.ToolRulesSnapshot()),
+		Items:          domain.DefaultToolRuleDefs(),
+		Values:         domain.DiffToolRules(s.Hub.ToolRulesSnapshot()),
+		CuaAllowedApps: apps,
 	}
 }
 
@@ -284,7 +292,7 @@ func (s *SettingsService) SecurityRules() SecurityView {
 
 非法档位仍报错——那是真错误，不是版本不一致。
 */
-func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue) (skipped []string, err error) {
+func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]domain.ToolRuleValue, cuaAllowedApps *[]string) (skipped []string, err error) {
 	defaults := domain.DefaultToolRules()
 	known := make(map[string]bool, len(defaults))
 	for _, r := range defaults {
@@ -307,6 +315,16 @@ func (s *SettingsService) UpdateSecurity(ctx context.Context, values map[string]
 		return nil, err
 	}
 	s.Hub.ApplyToolRules(full)
+	if cuaAllowedApps != nil {
+		/* 电脑操作全局白名单：读写都在 Settings（settings.json），工具层每次
+		调用实时读快照，无需 Reassemble（也不用等会话空闲） */
+		st := s.Hub.SettingsSnapshot()
+		st.CuaAllowedApps = normalizeCuaApps(*cuaAllowedApps)
+		if err := SaveSettings(ctx, s.Hub.Fsys, st); err != nil {
+			return nil, err
+		}
+		s.Hub.ApplySettings(st)
+	}
 	return skipped, nil
 }
 

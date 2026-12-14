@@ -123,6 +123,15 @@ type Settings struct {
 	GenQuotaImage int `json:"genQuotaImage,omitempty"`
 	GenQuotaAudio int `json:"genQuotaAudio,omitempty"`
 	GenQuotaVideo int `json:"genQuotaVideo,omitempty"`
+	/* 电脑操作（computer use）的全局应用白名单（exe 名）：安全页可编辑。
+	会话总开关打开后，这些应用无需再经确认卡即可直接操作；其余应用要
+	模型调 request_compute_use 申请、用户同意后进本会话已授权列表 */
+	CuaAllowedApps []string `json:"cuaAllowedApps,omitempty"`
+}
+
+/* DefaultCuaAllowedApps 是电脑操作的出厂允许应用（记事本、画图——无害的演示应用）。 */
+func DefaultCuaAllowedApps() []string {
+	return []string{"notepad.exe", "mspaint.exe"}
 }
 
 /*
@@ -211,5 +220,6 @@ func DefaultSettings() Settings {
 		CloseToTray:      false,
 		PetEnabled:       true,
 		OffloadThreshold: DefaultOffloadThreshold,
+		CuaAllowedApps:   DefaultCuaAllowedApps(),
 	}
 }
