@@ -60,6 +60,9 @@ var (
 	procMapWindowPoints          = user32.NewProc("MapWindowPoints")
 	procGetGUIThreadInfo         = user32.NewProc("GetGUIThreadInfo")
 	procRealChildWindowFromPoint = user32.NewProc("RealChildWindowFromPoint")
+	procGetWindow                = user32.NewProc("GetWindow")
+	procWindowFromPoint          = user32.NewProc("WindowFromPoint")
+	procGetAncestor              = user32.NewProc("GetAncestor")
 
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
@@ -93,6 +96,8 @@ type Window struct {
 	Height     int    `json:"h"`
 	Foreground bool   `json:"foreground,omitempty"`
 	Minimized  bool   `json:"minimized,omitempty"`
+	Dialog     bool   `json:"dialog,omitempty"` // 同进程模态/被拥有的子窗口（另存为等）
+	Class      string `json:"class,omitempty"`
 
 	hwnd uintptr
 }
@@ -129,6 +134,8 @@ const (
 	mkRButton           = 0x0002
 	mkMButton           = 0x0010
 	gwChild             = 5
+	gwOwner             = 4
+	gaRoot              = 2
 )
 
 /* guiThreadInfo 是 Win32 GUITHREADINFO（GetGUIThreadInfo 取线程的焦点窗口）。 */
@@ -176,10 +183,11 @@ func ListWindows() []Window {
 			return 1
 		}
 		mn, _, _ := procIsIconic.Call(hwnd)
+		cls := windowClass(hwnd)
 		out = append(out, Window{
 			App: app, Title: title, PID: pid,
 			X: int(r.Left), Y: int(r.Top), Width: w, Height: h,
-			Foreground: hwnd == fg, Minimized: mn != 0, hwnd: hwnd,
+			Foreground: hwnd == fg, Minimized: mn != 0, Dialog: isDialog(hwnd, cls), Class: cls, hwnd: hwnd,
 		})
 		return 1
 	})
@@ -264,6 +272,25 @@ func FindWindow(app, title string) (Window, error) {
 	if best == nil {
 		return Window{}, fmt.Errorf("没找到应用 %s 的可见窗口（可先 computer action=list_windows 查看当前窗口与应用名）", app)
 	}
+	// 同进程有模态/被拥有的子窗口（如「另存为」对话框）时优先它：
+	// 模态对话框打开时主窗口已不可交互，截图与动作都应指向对话框，
+	// 否则截图看到对话框、点击却按主窗口坐标换算，必然错位。
+	var dlg *Window
+	for i := range wins {
+		w := &wins[i]
+		if w.hwnd == best.hwnd || w.PID != best.PID || !w.Dialog {
+			continue
+		}
+		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
+			continue
+		}
+		if dlg == nil || (w.Foreground && !dlg.Foreground) {
+			dlg = w
+		}
+	}
+	if dlg != nil {
+		return *dlg, nil
+	}
 	return *best, nil
 }
 
@@ -300,6 +327,11 @@ Screenshot 截窗口当前内容。background=true 时用 PrintWindow 让窗口�
 返回 PNG、窗口几何、是否用了后台渲染。
 */
 func Screenshot(app, title string, background bool) ([]byte, Window, bool, error) {
+	return Capture(app, title, background)
+}
+
+/* Capture 与 Screenshot 同义：抓取目标窗口当前画面（PNG 字节），不落盘。 */
+func Capture(app, title string, background bool) ([]byte, Window, bool, error) {
 	initDPI()
 	w, err := FindWindow(app, title)
 	if err != nil {
@@ -322,16 +354,29 @@ func Screenshot(app, title string, background bool) ([]byte, Window, bool, error
 }
 
 /*
-	captureWindow 抓窗口区域并编码 PNG（含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
+	captureImage 抓窗口画面（RGBA，含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
 
 false 用 PrintWindow 离屏渲染（不抢焦点）；离屏结果全黑视为失败。
 */
-func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
+func captureImage(w Window, fromScreen bool) (*image.RGBA, bool) {
 	img, ok := grabWindow(w, fromScreen)
 	if !ok {
 		return nil, false
 	}
 	compositePopups(w, img, fromScreen)
+	return img, true
+}
+
+/*
+	captureWindow 抓窗口区域并编码 PNG（含同进程弹出层合成）。fromScreen=true 从屏幕 BitBlt（需先激活）；
+
+false 用 PrintWindow 离屏渲染（不抢焦点）；离屏结果全黑视为失败。
+*/
+func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
+	img, ok := captureImage(w, fromScreen)
+	if !ok {
+		return nil, false
+	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, img); err != nil {
 		return nil, false
@@ -340,8 +385,58 @@ func captureWindow(w Window, fromScreen bool) ([]byte, bool) {
 }
 
 /*
-	grabWindow 抓一个窗口的像素（fromScreen=true 从屏幕 BitBlt；false 用 PrintWindow 离屏）。
-	返回 RGBA；离屏渲染全黑视为失败。
+Peek 纯后台离屏抓图（PrintWindow，不激活窗口、不抢焦点）。
+与 Capture 不同：离屏失败直接报错，不回退前台（用于动作前后像素对比，
+不能因为抓图而改变窗口焦点）。
+*/
+func Peek(app, title string) (*image.RGBA, Window, error) {
+	initDPI()
+	w, err := FindWindow(app, title)
+	if err != nil {
+		return nil, Window{}, err
+	}
+	img, ok := captureImage(w, false)
+	if !ok {
+		return nil, w, errors.New("后台离屏抓图失败（窗口不支持 PrintWindow 或已最小化）")
+	}
+	return img, w, nil
+}
+
+/* Snapshot 抓图并返回 RGBA（background=true 离屏渲染失败时回退前台抓屏，与 Capture 同）。 */
+func Snapshot(app, title string, background bool) (*image.RGBA, Window, bool, error) {
+	initDPI()
+	w, err := FindWindow(app, title)
+	if err != nil {
+		return nil, Window{}, false, err
+	}
+	if background {
+		if img, ok := captureImage(w, false); ok {
+			return img, w, true, nil
+		}
+	}
+	w = activate(w)
+	if w.Width <= 0 || w.Height <= 0 {
+		return nil, w, false, errors.New("窗口尺寸为 0（可能被最小化或已关闭）")
+	}
+	img, ok := captureImage(w, true)
+	if !ok {
+		return nil, w, false, errors.New("截图失败（BitBlt 抓屏失败）")
+	}
+	return img, w, false, nil
+}
+
+/* EncodePNG 把 RGBA 画面编码成 PNG 字节。 */
+func EncodePNG(img *image.RGBA) ([]byte, error) {
+	var out bytes.Buffer
+	if err := png.Encode(&out, img); err != nil {
+		return nil, err
+	}
+	return out.Bytes(), nil
+}
+
+/*
+grabWindow 抓一个窗口的像素（fromScreen=true 从屏幕 BitBlt；false 用 PrintWindow 离屏）。
+返回 RGBA；离屏渲染全黑视为失败。
 */
 func grabWindow(w Window, fromScreen bool) (*image.RGBA, bool) {
 	ww, hh := w.Width, w.Height
@@ -403,6 +498,17 @@ func grabWindow(w Window, fromScreen bool) (*image.RGBA, bool) {
 }
 
 /* windowClass 返回窗口类名（如菜单 #32768、对话框 #32770）。 */
+/* isDialog 判断窗口是否是被拥有的子窗口/标准对话框（#32770）。 */
+func isDialog(hwnd uintptr, cls string) bool {
+	if cls == "#32770" {
+		return true
+	}
+	if owner, _, _ := procGetWindow.Call(hwnd, gwOwner); owner != 0 {
+		return true
+	}
+	return false
+}
+
 func windowClass(hwnd uintptr) string {
 	buf := make([]uint16, 256)
 	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
@@ -413,9 +519,9 @@ func windowClass(hwnd uintptr) string {
 }
 
 /*
-	compositePopups 把同进程的弹出层（下拉菜单 #32768 / XAML flyout / tooltip 等，
-	都是独立顶层窗口，PrintWindow 截主窗口时看不到它们）按屏幕位置叠到主窗口截图上，
-	使点开的下拉/菜单在截图里可见。只叠与主窗口矩形相交的；对话框 #32770 不叠。
+compositePopups 把同进程的弹出层（下拉菜单 #32768 / XAML flyout / tooltip 等，
+都是独立顶层窗口，PrintWindow 截主窗口时看不到它们）按屏幕位置叠到主窗口截图上，
+使点开的下拉/菜单在截图里可见。只叠与主窗口矩形相交的；对话框 #32770 不叠。
 */
 func compositePopups(w Window, base *image.RGBA, fromScreen bool) {
 	mainPID := windowPID(w.hwnd)

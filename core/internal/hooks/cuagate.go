@@ -28,9 +28,12 @@ const EventCuaRequest = event.EventType("cua.request")
 /* CuaToolName 是电脑操作工具名（tools 包依赖 hooks，这里不能反向引用）。 */
 const CuaToolName = "computer"
 
-/* CuaDecision 是对一次电脑操作授权请求的回应。CallID 留空视为回应当前请求。
+/*
+	CuaDecision 是对一次电脑操作授权请求的回应。CallID 留空视为回应当前请求。
+
 Action 三选一：CuaActionSession（同意，仅本会话生效）/ CuaActionWhitelist
-（同意，并把应用加入安全页全局白名单）/ CuaActionDeny（拒绝）。 */
+（同意，并把应用加入安全页全局白名单）/ CuaActionDeny（拒绝）。
+*/
 type CuaDecision struct {
 	CallID string
 	Action string
@@ -48,7 +51,7 @@ const (
 type CuaGate struct {
 	mu        sync.Mutex
 	waiters   map[string]chan CuaDecision
-	needs     func(action, app string) bool      // 该调用是否需用户批准（装配层注入，实时读安全页规则）
+	needs     func(action, app string) bool    // 该调用是否需用户批准（装配层注入，实时读安全页规则）
 	onApprove func(app string, whitelist bool) // 同意后记授权：whitelist=true 加全局白名单，false 仅本会话
 }
 
@@ -77,8 +80,8 @@ func (h *CuaGate) OnToolStart(ctx context.Context, state *types.LoopState, call 
 	}
 	_ = json.Unmarshal(call.Args, &a)
 	action := strings.TrimSpace(a.Action)
-	if action == "" || action == "list_windows" {
-		return hook.Proceed, nil // 清单只读、无副作用，不打扰用户
+	if action == "" || action == "list_windows" || action == "clipboard_get" {
+		return hook.Proceed, nil // 清单与读剪贴板只读、无副作用，不打扰用户
 	}
 	app := strings.ToLower(strings.TrimSpace(a.App))
 	if h.needs == nil || !h.needs(action, app) {
