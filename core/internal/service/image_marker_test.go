@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -104,5 +105,44 @@ func TestBrowserScreenshotEmitsImageLoading(t *testing.T) {
 	}
 	if !strings.Contains(code, `<image_loading path=`) {
 		t.Error("browser.go 应产出 image_loading 请求标记")
+	}
+}
+
+/*
+imageLoadingMarker 的格式必须匹配 ezloop OnLoop 的正则：
+<image_loading path="..." note="..."/>（note 可省）。
+
+曾经写成带 error="..." 属性的形式——OnLoop 正则只认 path + 可选 note，
+整条标记不匹配，截图结果就退化成"加载失败"，模型拿不到图。
+browser_action screenshot 与 computer screenshot 共用本函数。
+*/
+func TestImageLoadingMarkerFormat(t *testing.T) {
+	re := regexp.MustCompile(`<image_loading path="([^"]*)"(?: note="([^"]*)")?\s*/>`)
+	for _, c := range []struct{ path, note string }{
+		{"C:/a/b.png", "确认画面"},
+		{"C:/a/b.png", ""},
+	} {
+		m := imageLoadingMarker(c.path, c.note)
+		sub := re.FindStringSubmatch(m)
+		if sub == nil {
+			t.Fatalf("标记格式不被 OnLoop 正则接受: %s", m)
+		}
+		if sub[1] != c.path || sub[2] != c.note {
+			t.Fatalf("解析不对: %v want path=%q note=%q", sub, c.path, c.note)
+		}
+	}
+	if strings.Contains(imageLoadingMarker("C:/a.png", "x"), "error=") {
+		t.Error("image_loading 标记不应带 error 属性")
+	}
+	// cua 截图也要走同一个标记函数
+	src, err := os.ReadFile("cua.go")
+	if err != nil {
+		t.Fatalf("read cua.go: %v", err)
+	}
+	if !strings.Contains(string(src), "imageLoadingMarker(") {
+		t.Error("cua.go 应通过 imageLoadingMarker 产出截图标记")
+	}
+	if !strings.Contains(string(src), "imageLoadingMarker(path, note)") {
+		t.Error("cua.go 应调用 imageLoadingMarker")
 	}
 }

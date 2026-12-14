@@ -149,7 +149,7 @@ func (s *CuaService) Screenshot(app, window, note string) (string, error) {
 	if !s.ModelSeesImages() {
 		return head + "\n已保存至 " + path + "；当前模型无多模态能力，如需识别请在设置·模型为主模型勾选\"支持视觉\"", nil
 	}
-	return head + "\n" + `<image_loading path="` + path + `" error="文件读取失败（可能已被删除或路径不对），图片未加载进上下文"/>`, nil
+	return head + "\n" + imageLoadingMarker(path, note), nil
 }
 
 /* Click 点击窗口截图坐标 (x,y)。 */
