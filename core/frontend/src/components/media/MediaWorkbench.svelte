@@ -547,10 +547,10 @@
     cursor: pointer;
   }
   .kindtabs button.on {
-    background: var(--bg);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+    box-shadow: var(--sel-shadow);
   }
   .modelrow {
     display: flex;
@@ -695,10 +695,11 @@
     background: var(--bg-soft);
   }
   .filters button.on {
-    border-color: var(--line);
-    background: var(--bg);
+    border-color: transparent;
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
+    box-shadow: var(--sel-shadow);
   }
   .filters i {
     font-style: normal;

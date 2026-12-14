@@ -147,10 +147,14 @@
       background var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out);
   }
-  .rail-btn:hover,
-  .rail-btn.on {
+  .rail-btn:hover {
     background: var(--bg);
     color: var(--fg);
+  }
+  .rail-btn.on {
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .rail-btn svg {
     width: 14px;

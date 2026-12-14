@@ -244,10 +244,10 @@
     color: var(--fg);
   }
   .strip-item.active {
-    background: var(--bg-soft);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--sel-shadow);
   }
   /* AI 桥调用正在该标签执行：锁形标识 + 强调色描边（呼吸提示），
      用户此刻别抢着操作，避免人机同时动一张页面 */

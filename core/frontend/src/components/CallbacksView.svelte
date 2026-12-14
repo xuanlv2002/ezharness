@@ -1316,11 +1316,8 @@
   }
   /* 选中高亮：通知/会话卡跳转过来的目标任务，关掉详情后仍能认出是哪一条 */
   .taskrow.sel {
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
-    box-shadow: inset 3px 0 0 var(--accent);
-  }
-  .taskrow.sel:hover {
-    background: color-mix(in srgb, var(--accent) 12%, transparent);
+    background: var(--sel-bg);
+    box-shadow: inset 3px 0 0 var(--accent), var(--sel-shadow);
   }
   .taskrow.off {
     opacity: 0.72;
@@ -1829,10 +1826,11 @@
     color: var(--fg);
   }
   .seg button.on {
-    background: var(--accent-soft);
-    border-color: var(--accent);
-    color: var(--accent);
-    font-weight: 500;
+    background: var(--sel-bg);
+    border-color: transparent;
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: var(--sel-shadow);
   }
   .endpointlist {
     display: flex;
@@ -1863,9 +1861,10 @@
     border-color: var(--line);
   }
   .endpoint.sel {
-    background: var(--bg);
-    border-color: var(--accent);
-    box-shadow: inset 2px 0 0 var(--accent);
+    background: var(--sel-bg);
+    border-color: transparent;
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .ep-top {
     display: flex;

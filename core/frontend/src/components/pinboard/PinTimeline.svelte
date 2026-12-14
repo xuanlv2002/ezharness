@@ -504,8 +504,9 @@
   }
   /* 拖拽落点那天的日期名点亮 */
   .group.over .daylabel {
-    color: var(--accent);
-    background: var(--accent-soft);
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   /* 拖拽中的卡片本体：按抓取点跟着指针（transform 走合成，不动排版），
      目标日期挂在卡片下方 */
@@ -558,7 +559,8 @@
     box-shadow: 0 1px 4px rgb(0 0 0 / 10%);
   }
   .dragday.on {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
 </style>

@@ -803,9 +803,10 @@
     background: var(--bg-soft);
   }
   .diffbtn.on {
-    border-color: var(--accent-soft, var(--accent));
-    color: var(--accent, #2563eb);
-    background: var(--accent-soft, color-mix(in srgb, #2563eb 10%, transparent));
+    border-color: transparent;
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
     font-weight: 600;
   }
   .body {
@@ -887,10 +888,10 @@
     color: var(--fg);
   }
   .strip-item.active {
-    background: var(--bg-soft);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--sel-shadow);
   }
   .kind {
     flex: none;

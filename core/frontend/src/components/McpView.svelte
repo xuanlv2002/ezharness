@@ -940,9 +940,10 @@
     flex: none;
   }
   .state.on {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--fg);
+    border-color: transparent;
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .state.on i {
     background: var(--accent);
@@ -1152,9 +1153,9 @@
   }
   /* 认证按钮：需要授权时用强调色，吸引导航 */
   .conn.auth {
-    color: var(--accent);
-    border-color: color-mix(in srgb, var(--accent) 34%, transparent);
-    background: color-mix(in srgb, var(--accent) 7%, transparent);
+    color: var(--fg);
+    border-color: var(--line-strong);
+    background: var(--sel-bg);
   }
   .conn.auth:hover {
     border-color: var(--accent);
@@ -1162,8 +1163,9 @@
   }
   .conn.on {
     border-color: transparent;
-    background: var(--bg-soft);
-    color: var(--accent);
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .conn:disabled {
     opacity: 0.5;

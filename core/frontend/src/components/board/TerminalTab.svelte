@@ -499,10 +499,10 @@
     color: var(--fg);
   }
   .strip-item.active {
-    background: var(--bg-soft);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--sel-shadow);
   }
   /* 分组标签：后端组在工作终端之后，弱化存在但一眼可分 */
   .grouplab {

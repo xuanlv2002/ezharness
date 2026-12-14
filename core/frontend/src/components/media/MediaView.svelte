@@ -97,10 +97,10 @@
     cursor: pointer;
   }
   .tabs button.on {
-    background: var(--bg);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+    box-shadow: var(--sel-shadow);
   }
   .pane {
     flex: 1;

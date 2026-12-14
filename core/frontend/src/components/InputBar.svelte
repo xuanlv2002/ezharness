@@ -951,8 +951,10 @@
     color: var(--fg);
   }
   .model-item.on {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .model-item .model-name {
     flex: 1;

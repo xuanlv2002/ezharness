@@ -689,14 +689,17 @@
     white-space: nowrap;
     transition:
       background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
+      color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .seg-btn:hover {
     color: var(--fg);
   }
   .seg-btn.active {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--sel-bg);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: var(--sel-shadow);
   }
   .list-edit {
     padding: 0 14px 12px 34px;

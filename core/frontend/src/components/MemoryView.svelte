@@ -1794,7 +1794,8 @@
     padding: 9px 12px;
   }
   .file.proj.open {
-    background: var(--accent-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .projrow {
     flex: 1;
@@ -2250,7 +2251,7 @@
     background: var(--bg-soft);
   }
   .trow.cur {
-    background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+    background: var(--sel-bg);
   }
   /* 根部行吸附在滚动区顶部，展开长树时始终可见 */
   .trow.root {
@@ -2641,7 +2642,8 @@
     background: var(--bg-soft);
   }
   .tslrow.picked {
-    background: var(--accent-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .tslnm {
     font-family: var(--font-mono);
@@ -2689,7 +2691,8 @@
     background: var(--bg-soft);
   }
   .tspan.picked {
-    background: var(--accent-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .tname {
     font-family: var(--font-mono);

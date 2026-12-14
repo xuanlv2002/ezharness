@@ -319,7 +319,8 @@
     color: var(--fg);
   }
   .row.active {
-    background: var(--bg-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .ico {
     flex: none;

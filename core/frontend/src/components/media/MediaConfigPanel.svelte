@@ -621,8 +621,11 @@
     cursor: pointer;
   }
   .presets button.on {
-    border-color: var(--accent, #2563eb);
-    color: var(--accent, #2563eb);
+    border-color: transparent;
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .hdr {
     display: flex;

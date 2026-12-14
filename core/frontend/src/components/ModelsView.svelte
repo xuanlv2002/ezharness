@@ -634,9 +634,11 @@
     color: var(--fg);
   }
   .range-btn.active {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-color: transparent;
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .stats-chart {
     width: 100%;
@@ -841,8 +843,9 @@
     color: var(--fg);
   }
   .proto-item.on {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .hdr-row {
     display: grid;
@@ -906,9 +909,11 @@
     color: var(--fg);
   }
   .ctx-quick button.active {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-color: transparent;
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .add-ok {
     border: 1px solid var(--line-strong);
