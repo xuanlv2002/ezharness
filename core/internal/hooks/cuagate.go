@@ -138,7 +138,7 @@ func (h *CuaGate) OnToolStart(ctx context.Context, state *types.LoopState, call 
 		return hook.Proceed, nil
 	}
 	if !h.Active() {
-		return hook.Skip("尚未接管电脑：如需操作桌面，请先调用 computer action=active 请求接管（会弹确认卡请用户同意）。"), nil
+		return hook.Skip("当前尚未接管电脑（或接管状态已断开，例如用户按了 Esc 退出）：请调用 computer action=active 重新请求接管（会弹确认卡等用户同意）。"), nil
 	}
 	/* 只读动作：接管态内恒放行（不涉及应用授权） */
 	switch action {
