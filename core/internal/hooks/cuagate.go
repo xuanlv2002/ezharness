@@ -7,7 +7,8 @@ cuagate 是电脑操作（computer use）的权限闸：拦截 computer 工具�
 把该应用记入本会话已授权列表（下次同应用免卡）。
 
 判定是否要拦（needs）由装配层注入：会话审批三档 + 安全页 computer 规则
-（白名单/黑名单按应用 exe 名匹配）。list_windows 只读，恒放行。
+（白名单/黑名单按应用 exe 名匹配）。list_windows / screen / clipboard_get /
+clipboard_set 不带 app，恒放行。
 */
 package hooks
 
@@ -80,8 +81,12 @@ func (h *CuaGate) OnToolStart(ctx context.Context, state *types.LoopState, call 
 	}
 	_ = json.Unmarshal(call.Args, &a)
 	action := strings.TrimSpace(a.Action)
-	if action == "" || action == "list_windows" || action == "clipboard_get" {
-		return hook.Proceed, nil // 清单与读剪贴板只读、无副作用，不打扰用户
+	switch action {
+	case "list_windows", "screen", "clipboard_get", "clipboard_set":
+		return hook.Proceed, nil // 清单、整屏截图、剪贴板：不带 app，只读/无应用目标，恒免审（同 list_windows）
+	}
+	if action == "" {
+		return hook.Proceed, nil
 	}
 	app := strings.ToLower(strings.TrimSpace(a.App))
 	if h.needs == nil || !h.needs(action, app) {

@@ -95,7 +95,7 @@ func TestCuaGateReject(t *testing.T) {
 	}
 }
 
-/* TestCuaGateBypass：不需要批准 / list_windows / 其他工具 → 直接放行，不阻塞。 */
+/* TestCuaGateBypass：不需要批准 / 无 app 的只读动作（list_windows、screen、剪贴板）/ 其他工具 → 直接放行，不阻塞。 */
 func TestCuaGateBypass(t *testing.T) {
 	called := false
 	h, _ := NewCuaGate(func(action, app string) bool { called = true; return true }, nil)
@@ -103,6 +103,8 @@ func TestCuaGateBypass(t *testing.T) {
 	for _, c := range []*types.ToolCall{
 		cuaCall("c3", "list_windows", ""),
 		cuaCall("c3b", "clipboard_get", ""),
+		cuaCall("c3c", "clipboard_set", ""),
+		cuaCall("c3d", "screen", ""),
 		{ID: "c4", Name: "terminal", Args: json.RawMessage(`{"command":"ls"}`)},
 	} {
 		act, err := h.OnToolStart(context.Background(), state, c)
@@ -111,7 +113,7 @@ func TestCuaGateBypass(t *testing.T) {
 		}
 	}
 	if called {
-		t.Fatal("list_windows / 其他工具不应调 needs")
+		t.Fatal("list_windows / screen / 剪贴板 / 其他工具不应调 needs")
 	}
 	// needs=false（无审批档 / 白名单内 / 已授权）→ 直接放行
 	h2, _ := NewCuaGate(func(action, app string) bool { return false }, nil)
