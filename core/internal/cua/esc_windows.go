@@ -36,7 +36,7 @@ var (
 )
 
 const (
-	whKeyboardLL = 14
+	whKeyboardLL = 13
 	wmKeyDown    = 0x0100
 	wmSysKeyDown = 0x0104
 )
@@ -55,7 +55,8 @@ func escHookCallback(nCode int, wParam, lParam uintptr) uintptr {
 	if nCode >= 0 && (wParam == wmKeyDown || wParam == wmSysKeyDown) && escArmed.Load() {
 		up := *(*unsafe.Pointer)(unsafe.Pointer(&lParam))
 		k := (*kbdLLHookStruct)(up)
-		if k != nil && k.vkCode == vkEscape {
+		// 模型自己发的 key esc（带注入标记）：不算急停，放行给被控应用
+		if k != nil && k.vkCode == vkEscape && k.dwExtraInfo != cuaInjectTag {
 			escArmed.Store(false) // 一次按下只触发一次（长按重复不计）
 			escHookMu.Lock()
 			fn := escHookFn

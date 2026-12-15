@@ -653,6 +653,10 @@ const (
 	keUnicode    = 0x0004
 	keExtended   = 0x0001
 	wheelNotches = 120
+
+	/* cuaInjectTag 是模型自己注入事件的 dwExtraInfo 标记：Esc 急停钩子据此放行，
+	   不把模型发的 key esc 当成用户按 Esc 急停。 */
+	cuaInjectTag = 0x455A4855
 )
 
 func sendMouse(flags uint32, data uint32) {
@@ -668,6 +672,7 @@ func sendKey(vk, scan uint16, flags uint32) {
 	in.typ = inputKey
 	ki := (*keybdInput)(unsafe.Pointer(&in.mi))
 	ki.vk, ki.scan, ki.flags = vk, scan, flags
+	ki.extraInfo = cuaInjectTag
 	procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
 }
 
