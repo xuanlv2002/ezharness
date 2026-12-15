@@ -522,7 +522,9 @@ sessionIDOf 给工具调用提供**唯一**的会话标识（占用互斥与释�
 放掉。
 */
 func sessionIDOf(s *domain.Session) func() string {
-	return func() string { return s.ID }
+	// 用 RootID（分支根）：compact 换代后 ID 会变，共享终端/浏览器的归属与释放
+	// 不能因为换代就对不上（旧占用认不回来、轮结束释放不掉）
+	return func() string { return s.RootID }
 }
 
 /*

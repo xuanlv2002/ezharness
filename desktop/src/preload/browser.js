@@ -61,7 +61,7 @@ function paintBar() {
     return
   }
   bar.style.display = 'flex'
-  bar.__label.textContent = holdKind === 'ai' ? 'AI 操作中 · 输入已锁定' : '人工接管中'
+  bar.__label.textContent = holdKind === 'ai' ? 'AI 接管中 · 输入已锁定' : '人工接管中'
   bar.__btn.textContent = holdKind === 'ai' ? '接管' : '释放'
 }
 

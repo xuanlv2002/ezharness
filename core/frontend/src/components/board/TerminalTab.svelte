@@ -377,7 +377,7 @@
         class:aiowner={s.aiBusy}
         class:taken={s.takenOver}
         onclick={() => switchTo(s.id)}
-        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.exited ? ' · shell 已退出（历史可读，下一次 send 会自动重启）' : ''}{s.aiBusy ? ` · AI 操作中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
+        title="{s.id} · {s.name}{s.desc ? ` · ${s.desc}` : ''} · 来源 {s.origin || '?'}{s.exited ? ' · shell 已退出（历史可读，下一次 send 会自动重启）' : ''}{s.aiBusy ? ` · AI 接管中${s.owner ? `（${s.owner}）` : ''}` : ''}{s.takenOver ? ' · 你已接管，AI 的操作被暂停' : ''}"
       >
         <span class="dot"></span>
         <span class="tid">{s.id}</span>
@@ -387,7 +387,7 @@
         {:else if s.takenOver}
           <span class="hold">人工接管中</span>
         {:else if s.aiBusy}
-          <span class="hold ai">AI 操作中</span>
+          <span class="hold ai">AI 接管中</span>
         {/if}
         <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -414,7 +414,7 @@
           {:else if s.takenOver}
             <span class="hold">人工接管中</span>
           {:else if s.aiBusy}
-            <span class="hold ai">AI 操作中</span>
+            <span class="hold ai">AI 接管中</span>
           {/if}
           <span class="x" onclick={(e) => closeOne(e, s)} role="button" tabindex="-1" title="关闭（先确认再停止后端）">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -431,7 +431,7 @@
   <div class="terms" bind:this={root}>
     {#if curLocked}
       <div class="lockbar">
-        <span>AI 操作中 · 输入已锁定</span>
+        <span>AI 接管中 · 输入已锁定</span>
         <button onclick={() => void termManager.takeOver(current)}>接管</button>
       </div>
     {:else if curTakenOver}
