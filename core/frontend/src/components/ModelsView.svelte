@@ -549,16 +549,7 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    /* 全宽滚动容器（滚动条贴窗口右缘）；内容由直接子项各自限宽居中 */
-    overflow-y: auto;
-    padding: 40px 48px 60px;
-    display: flex;
-    flex-direction: column;
-    gap: 30px;
-  }
+
   .head {
     display: flex;
     align-items: flex-start;
@@ -634,9 +625,11 @@
     color: var(--fg);
   }
   .range-btn.active {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-color: transparent;
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .stats-chart {
     width: 100%;
@@ -841,8 +834,9 @@
     color: var(--fg);
   }
   .proto-item.on {
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .hdr-row {
     display: grid;
@@ -906,9 +900,11 @@
     color: var(--fg);
   }
   .ctx-quick button.active {
-    border-color: var(--accent);
-    color: var(--accent);
-    background: color-mix(in srgb, var(--accent) 8%, transparent);
+    border-color: transparent;
+    color: var(--fg);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .add-ok {
     border: 1px solid var(--line-strong);

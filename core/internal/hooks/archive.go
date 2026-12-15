@@ -97,6 +97,7 @@ func ArchiveSession(ctx context.Context, p provider.ModelProvider, fsys fs.FileS
 		Messages:       nil,
 		SystemPrompt:   sys.Prompt(),
 		SystemBase:     base,
+		SystemGuides:   sys.Guides(),
 		SummaryBlock:   summaryBlock,
 		TargetID:       oldID,
 		SeedKind:       "compress",

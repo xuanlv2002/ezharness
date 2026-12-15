@@ -136,6 +136,42 @@ func TestFinishRunMergesTrimmedArchive(t *testing.T) {
 }
 
 /*
+FinishRun 非 trim 轮同样 MergeFull：trim 之后的本轮模型视图只是 marker 起的一段，
+不能拿它替换整个内存历史（会把 marker 前的档案抹掉、分叉锚点与盘上 trace 错位）。
+*/
+func TestFinishRunKeepsArchiveAfterTrimRound(t *testing.T) {
+	s := &Session{}
+	s.setHistory([]types.Message{
+		{Role: types.RoleUser, Content: "q0"},
+		{Role: types.RoleAssistant, Content: "a0"},
+		{Role: types.RoleUser, Content: "q1"},
+		{Role: types.RoleAssistant, Content: "a1"},
+		{Role: types.RoleUser, Content: "q2"},
+		{Role: types.RoleAssistant, Content: "a2"},
+		{Role: types.RoleUser, Content: "<context_trim kept=\"1\">\n摘要\n</context_trim>"},
+		{Role: types.RoleUser, Content: "q3"},
+	})
+	// 本轮从模型视图（q1 起）开始，无新的 trim
+	state := &types.LoopState{Metadata: map[string]any{}}
+	state.Messages = []types.Message{
+		{Role: types.RoleUser, Content: "q1"},
+		{Role: types.RoleAssistant, Content: "a1"},
+		{Role: types.RoleUser, Content: "q2"},
+		{Role: types.RoleAssistant, Content: "a2"},
+		{Role: types.RoleUser, Content: "<context_trim kept=\"1\">\n摘要\n</context_trim>"},
+		{Role: types.RoleUser, Content: "q3"},
+		{Role: types.RoleAssistant, Content: "a3"},
+		{Role: types.RoleUser, Content: "q4"},
+		{Role: types.RoleAssistant, Content: "a4"},
+	}
+	s.FinishRun(state, nil)
+	hist := s.History()
+	if len(hist) != 11 || hist[0].Content != "q0" || hist[2].Content != "q1" || hist[10].Content != "a4" {
+		t.Fatalf("history shrunk or misordered: len=%d %+v", len(hist), hist)
+	}
+}
+
+/*
 	流式快照回放：增量帧累积成 stream.snapshot 进回放缓存，model_end 落定后
 
 丢弃（切回分支/断线重连时 in-flight 内容靠它重建）。

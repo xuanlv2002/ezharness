@@ -235,9 +235,9 @@ func (c *ChatController) DecideCua(g *gin.Context) {
 		return
 	}
 	switch body.Action {
-	case hooks.CuaActionSession, hooks.CuaActionWhitelist, hooks.CuaActionDeny:
+	case hooks.CuaActionApprove, hooks.CuaActionSession, hooks.CuaActionWhitelist, hooks.CuaActionDeny:
 	default:
-		g.JSON(http.StatusBadRequest, gin.H{"error": "action 需为 session / whitelist / deny"})
+		g.JSON(http.StatusBadRequest, gin.H{"error": "action 需为 approve / session / whitelist / deny"})
 		return
 	}
 	c.Svc.DecideCua(g.Param("id"), body.CallID, body.Action, body.Reason)

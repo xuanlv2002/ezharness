@@ -72,8 +72,8 @@ func SharedTerm(t TermIO) []types.Tool {
 	}
 	return []types.Tool{
 		types.NewTool("term_tab",
-			"共享终端的标签管理(全局共享,用户在看板里实时看到并可直接接管)。"+
-				"new=新建终端(name 简短标识,desc 用途描述)并返回 id;list=列出全部终端(含用户手开的);close=关闭终端(tabId,结束 shell 进程树)。"+
+			"共享终端标签管理(全局共享,用户在看板里实时可见可接管)。"+
+				"new=新建终端(name 简短标识,desc 用途描述)返回 id;list=列出全部终端(含用户手开的);close=关闭终端(tabId,结束 shell 进程树)。"+
 				"返回 id/name/desc/origin(list 为数组;close 为 {id,closed})。",
 			func(ctx context.Context, in *tabArgs) (string, error) {
 				switch in.Action {
@@ -88,14 +88,10 @@ func SharedTerm(t TermIO) []types.Tool {
 			}),
 		types.NewTool("term_action",
 			"操作一个已有的共享终端(tabId 必填,term_tab 的 list 可查)。输出对用户实时可见,cd/环境变量跨命令有效。"+
-				"send=把 command **原样**打进去(等价人打字:写入后补回车),最多驻留 waitMs(默认 1000)采集新输出,"+
-				"150ms 无新字节即提前返回;交互程序(python REPL/ssh/vim)也能用,需要多步输入就一条条 send。"+
-				"\\u0003 可发 Ctrl+C。"+
-				"read=按**绝对行号**读终端日志(lines 行数,from 从第几行起或 offset 从末尾倒数;truncate 单行截断)。"+
-				"行号与窗口宽度无关,problems/warnings 也用同一套行号,可直接 read from=<行号> 定位。"+
-				"结果里的 atPrompt:true 表示 shell 已回到提示符、上一条命令已结束(终端空闲)。"+
-				"不返回退出码——要看就 send \"echo $?\"。"+
-				"怎么读日志、占用与接管——见 system 的 <tool-guide>。",
+				"send=把 command 原样打进去(等价人打字:写入后补回车),最多驻留 waitMs(默认 1000)采集新增输出;\\u0003 发 Ctrl+C。不返回退出码。"+
+				"read=按绝对行号读终端日志(lines 行数,from 起始行号 1 基,offset 从末尾倒数,truncate 单行截断)。"+
+				"结果含 output 与 atPrompt(true=shell 已回到提示符)。"+
+				"何时用 send 还是 terminal、怎么读日志与接管——见 <tool-guide>;细节 load_skill term。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
 				switch in.Action {
 				case "send":
@@ -116,28 +112,13 @@ TermGuide 是共享终端的使用场景与选型（描述只说“是什么”�
 */
 func TermGuide() string {
 	return "<tool-guide>\n" +
-		"# 共享终端 term_tab / term_action（用户在看板里实时可见、可随时接管）\n" +
-		"- 跟用户提某个终端时说它的 **name**（看板标签上显示的就是它），别只说 id——t5 这种用户对不上。\n" +
-		"- 交付终端入口时用 <$supper_url>term://终端id</$supper_url>（id 来自 term_tab 返回；格式错不会渲染成可点击入口）。\n" +
-		"- 建终端时 name 起个能认出来的（build-server、日志监控），别用 t1/test。\n" +
-		"- 选哪个动作只看一条：**用户需要看见过程吗**。不需要（ls、git status 这类几秒就完的）→ terminal；" +
-		"需要（构建、下载、装依赖、测试套件、dev server、容器）→ 共享终端 term_action send。\n" +
-		"- send 就是**打字**：把 command 原样写进去、补一个回车，然后最多等 waitMs（默认 1000ms）采集新输出；" +
-		"150ms 没有新字节就提前返回。所以短命令秒回、长命令到点返回已产出的部分（之后 read 接着看），" +
-		"交互程序（python REPL、ssh、密码提示、vim）也能用：一条条 send 就是一次次敲键。\n" +
-		"- send **不返回退出码**（那要多打一条命令，就不是\"人敲的字\"了）：需要时 send \"echo $?\"。\n" +
-		"- **如何知道命令跑完了**：read/send 结果里 `atPrompt: true`（note 里也写了「已回到提示符（终端空闲）」）" +
-		"表示 shell 已经回到提示符、上一条命令结束了——看到它就不用再 sleep 等，直接看结果继续；" +
-		"命令还没结束才需要等（不要用 sleep 死等，先 read 看是否已 atPrompt）。\n" +
-		"- read 的行号是**日志绝对行号**，与窗口宽度无关（长 JSON 就是一行）；增量读就把上次 range 的末行号 +1 传给 from。" +
-		"失败先看 problems（错误，带绝对行号）与 warnings（只计数，不占 problems）——别通读全量日志。\n" +
-		"- send 的输出超过 260 行只回头 40 + 尾 200（中间标「已省略」）：要找关键行用 grep -n 或 read from=<行号>。\n" +
-		"- shell 意外退出（比如 source 了个带 exit 的脚本）不会丢标签：历史仍可 read，下一次 send 会自动重启 shell。\n" +
-		"- 本机 shell 是 zsh：read -p 在 zsh 里是读 coprocess 而不是提示符。\n" +
-		"- 用户接管后 send 返回「用户已接管」：停下并如实告知，不要重试抢回。**read 仍可用**——" +
-		"用户接管期间想看终端里发生了什么，直接 read 就行，不用等释放。\n" +
-		"- 终端被 AI 锁住期间用户输入被屏蔽（人只能点「接管」）；锁保持到本轮结束或用户接管，不必担心途中被别人抢走。\n" +
-		"- 装依赖（npm/pip/cargo 等）前先花几秒测网络（`npm ping` 或 `curl -I --max-time 5 <registry>`）：" +
-		"不通或明显很慢就先告知用户、换镜像或跳过——直接跑安装大概率干等一轮。\n" +
+		"# 共享终端 term_tab / term_action（用户实时可见、可随时接管）\n" +
+		"- 什么时候用：**用户需要看见过程**（构建、下载、装依赖、测试套件、dev server、容器）或要交互/长驻的命令 → 共享终端；几秒就完的一次性命令（ls、git status）→ terminal。\n" +
+		"- 提到终端说它的 **name**（看板标签上的名字），别只说 id；建终端 name 起一眼能认出来的（build-server、日志监控）。" +
+		"交付入口 <$supper_url>term://终端id</$supper_url>。\n" +
+		"- send 是打字（原样写入 + 回车），到 waitMs 就返回已产出的部分；结果里 atPrompt:true 表示命令跑完了（直接看结果，不要 sleep 死等）；" +
+		"之后用 read 从上次末行号 +1 接着读。\n" +
+		"- 用户接管后 send 返回「用户已接管」：停下并如实告知，不要抢回；read 仍可用。\n" +
+		"- 完整手册（读日志、退出码、交互程序、装依赖前测网络等）：load_skill term。\n" +
 		"</tool-guide>"
 }

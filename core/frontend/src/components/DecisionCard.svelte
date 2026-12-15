@@ -19,7 +19,7 @@
     void store.decideAnswer(data, input)
     input = ''
   }
-  function cua(action: 'session' | 'whitelist' | 'deny') {
+  function cua(action: 'approve' | 'session' | 'whitelist' | 'deny') {
     void store.decideCua(data, action, action === 'deny' ? input : '')
     input = ''
   }
@@ -64,7 +64,7 @@
           <path d="M8 20h8M12 17v3" />
         </svg>
       </span>
-      <span class="title">电脑操作待确认</span>
+      <span class="title">{data.cuaMode === 'takeover' ? '电脑接管待确认' : '电脑操作待确认'}</span>
     {:else}
       <span class="icon ask">?</span>
       <span class="title">ez 想问你</span>
@@ -84,20 +84,28 @@
   {:else}
   <div class="content">
     {#if data.dtype === 'cua'}
-      <p class="question">
-        申请在 <b>{data.cuaApp || data.args}</b>
-      </p>
-      {#if data.purpose}
-        <p class="cua-purpose">{data.purpose}</p>
+      {#if data.cuaMode === 'takeover'}
+        <p class="question">AI 想<strong>接管你的电脑</strong>（控制鼠标键盘操作桌面应用）。</p>
+        {#if data.purpose}
+          <p class="cua-purpose">{data.purpose}</p>
+        {/if}
+        <p class="cua-note">同意后本轮进入接管状态：屏幕显示「AI 正在控制电脑」提示，按 Esc 退出接管（等同 action=cancel，本轮继续）；只读动作直接执行，有副作用的动作按应用判定（白名单内免确认，名单外再确认）。操作完成后 AI 会自己结束接管，本轮结束也自动退出。</p>
+      {:else}
+        <p class="question">
+          申请在 <b>{data.cuaApp || data.args}</b>
+        </p>
+        {#if data.purpose}
+          <p class="cua-purpose">{data.purpose}</p>
+        {/if}
+        {#if data.steps && data.steps.length}
+          <ol class="cua-steps">
+            {#each data.steps as s (s)}
+              <li>{s}</li>
+            {/each}
+          </ol>
+        {/if}
+        <p class="cua-note">该应用不在白名单。选「仅本会话」：本会话内该应用下次免卡（新分支不继承）。选「加入白名单」：写入「电脑操作」页允许访问白名单，所有会话都生效。</p>
       {/if}
-      {#if data.steps && data.steps.length}
-        <ol class="cua-steps">
-          {#each data.steps as s (s)}
-            <li>{s}</li>
-          {/each}
-        </ol>
-      {/if}
-      <p class="cua-note">选「仅本会话」：该应用记入本会话已授权列表，同应用本会话内下次免卡（新分支不继承）。选「加入白名单」：同时把该应用写入安全页的 computer 白名单，所有会话都生效。</p>
     {:else if data.dtype === 'mcp-auth'}
       <p class="question">
         服务 <b>{data.name}</b> 需要 OAuth 授权才能调用。点「去授权」在浏览器中完成，完成后本次调用会自动继续。
@@ -143,7 +151,7 @@
         <button class="btn solid" onclick={() => approve(true)}>批准</button>
       </div>
     {:else if data.dtype === 'cua'}
-      <p class="hint">填写理由后按 Enter 拒绝；同意请选下方两种方式之一</p>
+      <p class="hint">{data.cuaMode === 'takeover' ? '填写理由后按 Enter 拒绝；同意点「接管」' : '填写理由后按 Enter 拒绝；同意请选下方两种方式之一'}</p>
       <div class="actions">
         <input
           type="text"
@@ -157,9 +165,14 @@
             }
           }}
         />
-        <button class="btn ghost" onclick={() => cua('deny')}>拒绝</button>
-        <button class="btn ghost" onclick={() => cua('session')} title="同意本次操作；该应用在本会话内后续免确认卡（新分支不继承）">仅本会话</button>
-        <button class="btn solid" onclick={() => cua('whitelist')} title="同意本次操作；并把该应用加入「电脑操作」页允许访问的白名单（全局生效）">加入白名单并同意</button>
+        {#if data.cuaMode === 'takeover'}
+          <button class="btn ghost" onclick={() => cua('deny')}>拒绝</button>
+          <button class="btn solid" onclick={() => cua('approve')} title="同意 AI 接管电脑（本轮生效）">接管</button>
+        {:else}
+          <button class="btn ghost" onclick={() => cua('deny')}>拒绝</button>
+          <button class="btn ghost" onclick={() => cua('session')} title="同意本次操作；该应用在本会话内后续免确认卡（新分支不继承）">仅本会话</button>
+          <button class="btn solid" onclick={() => cua('whitelist')} title="同意本次操作；并把该应用加入「电脑操作」页允许访问的白名单（全局生效）">加入白名单并同意</button>
+        {/if}
       </div>
     {:else if data.dtype === 'mcp-auth'}
       <div class="actions right">

@@ -164,10 +164,11 @@ function releaseTab(id) {
   broadcastTabs(true)
 }
 
-/* releaseOwner 某会话的一轮结束：释放它占用的全部页面。用户已接管的保持接管。 */
+/* releaseOwner 某会话的一轮结束：释放它占用的页面。用户已接管的保持接管；
+   AI 新建的页面（origin=AI）归属创建它的会话，轮结束不释放（用户可点「接管」收回）。 */
 function releaseOwner(owner) {
   for (const tab of tabs.values()) {
-    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
+    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner) && tab.origin !== 'AI') {
       tab.holder = null
       syncHold(tab)
     }
@@ -935,10 +936,16 @@ async function frameReport(tab) {
 /* executors 方法名 → {result, images?}；抛错 = 工具失败。
    result 统一为标签状态 JSON（read 的正文放 output，close 为 {id,closed}）。 */
 const executors = {
-  async start({ name, desc, url, timeoutMs }) {
+  async start({ name, desc, url, timeoutMs }, actor = {}) {
     const id = createTab(name, desc, 'AI', '')
     const tab = tabs.get(id)
-    const note = '已创建,后续操作用返回的 id;内嵌于工作区抽屉,用户实时共见可随时接管'
+    /* AI 新建即归属该会话：创建即上锁/标「AI 接管中」，不必等第一个动作才锁 */
+    if (actor.owner) {
+      tab.holder = { kind: 'ai', label: actor.owner, name: actor.ownerName || '' }
+      syncHold(tab)
+      broadcastTabs(true)
+    }
+    const note = '已创建并归属本会话（AI 接管中，用户可点「接管」收回）；后续操作用返回的 id，内嵌于工作区抽屉'
     if (!url) return { result: JSON.stringify({ ...tabState(id), note }) }
     markAgentBusy(tab, true)
     try {
@@ -1343,7 +1350,7 @@ function connectBridge() {
       syncHold(tab)
       markAgentBusy(tab, true)
       try {
-        const out = await exec(params)
+        const out = await exec(params, { owner, ownerName })
         /* 执行期间被用户接管：这次调用的结果不可信（页面已被人改过），
            如实告知模型而不是把过时结果当真 */
         if (tab && tab.holder && tab.holder.kind === 'user') {

@@ -7,7 +7,7 @@ export type TermInfo = {
   name: string
   desc?: string
   origin: string
-  aiBusy?: boolean // AI 有在途命令（标签显示「AI 操作中」）
+  aiBusy?: boolean // AI 有在途命令（标签显示「AI 接管中」）
   takenOver?: boolean // 用户已接管：AI 的 send/run 被拒，直到用户释放
   owner?: string // 占用终端的会话（别的会话调用时据此拒绝）
   exited?: boolean // shell 已退出：标签保留、历史可读，下一次 send 自动重启

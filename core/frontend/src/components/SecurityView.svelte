@@ -500,16 +500,7 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    /* 全宽滚动容器（滚动条贴窗口右缘）；内容由直接子项各自限宽居中 */
-    overflow-y: auto;
-    padding: 40px 48px 60px;
-    display: flex;
-    flex-direction: column;
-    gap: 30px;
-  }
+
   h1 {
     font-size: var(--font-size-page);
     font-weight: 700;
@@ -688,14 +679,17 @@
     white-space: nowrap;
     transition:
       background var(--dur-fast) var(--ease-out),
-      color var(--dur-fast) var(--ease-out);
+      color var(--dur-fast) var(--ease-out),
+      box-shadow var(--dur-fast) var(--ease-out);
   }
   .seg-btn:hover {
     color: var(--fg);
   }
   .seg-btn.active {
-    background: var(--accent-soft);
-    color: var(--accent);
+    background: var(--sel-bg);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: var(--sel-shadow);
   }
   .list-edit {
     padding: 0 14px 12px 34px;

@@ -214,8 +214,8 @@ func (c *ChatService) DecidePlan(rootID, callID, action, feedback string) {
 }
 
 /*
-DecideCua 回传电脑操作审批决策：session → 同意（仅本会话生效，应用记入 cuaApps）；
-whitelist → 同意并加入安全页全局白名单；deny → 拒绝，理由交回模型。三选一都记一条决策回执。
+	DecideCua 回传电脑操作接管决策：approve → 同意接管电脑（本轮进入接管态）；
+	deny → 拒绝（可带理由回到模型）。都记一条决策回执。
 */
 func (c *ChatService) DecideCua(rootID, callID, action, reason string) {
 	s := c.resolve(rootID)
@@ -224,6 +224,8 @@ func (c *ChatService) DecideCua(rootID, callID, action, reason string) {
 	}
 	res := "已拒绝"
 	switch action {
+	case hooks.CuaActionApprove:
+		res = "已同意"
 	case hooks.CuaActionSession:
 		res = "已同意（本会话生效）"
 	case hooks.CuaActionWhitelist:

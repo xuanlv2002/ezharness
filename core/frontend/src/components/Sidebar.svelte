@@ -38,11 +38,6 @@
       icon: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>',
     },
     {
-      key: 'media',
-      label: '多媒体',
-      icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M10 12.5l5 3-5 3z"/>',
-    },
-    {
       key: 'memory',
       label: '长期记忆',
       icon: '<path d="M12 6.5C10.5 5 8.5 4.5 4.5 4.5v13c4 0 6 .5 7.5 2 1.5-1.5 3.5-2 7.5-2v-13c-4 0-6 .5-7.5 2z"/><path d="M12 6.5v13"/>',
@@ -68,6 +63,11 @@
       icon: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
     },
     {
+      key: 'media',
+      label: '多媒体',
+      icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18"/><path d="M10 12.5l5 3-5 3z"/>',
+    },
+    {
       key: 'mcp',
       label: 'MCP',
       icon: '<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h4M11 12l6-6M11 12l6 6"/>',
@@ -89,9 +89,11 @@
     },
   ]
 
-  /* 工作面（对话 + 便签 + agent 产出的快应用）与 harness 配置分两组；
+  /* 工作面（对话 + 便签 + agent 产出的应用类：快应用/回调/多媒体）与 harness 配置分两组；
   设置不入数组——底部固定钮独立渲染 */
-  const work = items.filter((i) => i.key === 'chat' || i.key === 'pinboard' || i.key === 'tools' || i.key === 'callbacks')
+  const work = items.filter(
+    (i) => i.key === 'chat' || i.key === 'pinboard' || i.key === 'tools' || i.key === 'callbacks' || i.key === 'media',
+  )
   const config = items.filter((i) => !work.includes(i))
 
   /* ── 钉住的快应用：与桌面小助手同一份 pin 名单（api.pinApp 共用），

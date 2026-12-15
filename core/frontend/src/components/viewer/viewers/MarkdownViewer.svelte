@@ -195,10 +195,10 @@
       color var(--dur-fast) var(--ease-out);
   }
   .seg button.active {
-    background: var(--bg);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+    box-shadow: var(--sel-shadow);
   }
   .hint {
     font-size: var(--font-size-small);

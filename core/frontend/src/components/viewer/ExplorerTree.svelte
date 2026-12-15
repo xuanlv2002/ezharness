@@ -851,6 +851,8 @@
   }
   .mitem.cur {
     font-weight: 600;
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .mitem .mark {
     flex: none;

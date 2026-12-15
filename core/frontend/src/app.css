@@ -13,13 +13,14 @@
   /* 强调色走墨色，选中/悬浮交给材质而不是颜色 */
   --accent: #1a1c1f;
   --accent-soft: #eef0f3;
-  /* 选中材质：发丝边 + 顶部内高光 + 极轻投影 */
-  --sel-border: color-mix(in srgb, var(--fg) 9%, transparent);
-  --sel-bg: color-mix(in srgb, var(--fg) 4.5%, transparent);
+  /* 选中材质：发丝边 + 顶部内高光 + 极轻投影。全项目所有选中/激活态统一取这组
+     token（背景 + 阴影一起用），不要再用 accent-soft / accent 低透明度另起炉灶 */
+  --sel-border: color-mix(in srgb, var(--fg) 12%, transparent);
+  --sel-bg: color-mix(in srgb, var(--fg) 6%, transparent);
   --sel-shadow:
     0 0 0 1px var(--sel-border),
-    0 1px 0 rgb(255 255 255 / 55%) inset,
-    0 6px 16px -10px rgb(20 22 26 / 20%);
+    0 1px 0 rgb(255 255 255 / 70%) inset,
+    0 6px 16px -10px rgb(20 22 26 / 24%);
   --hover-bg: color-mix(in srgb, var(--fg) 5%, transparent);
   /* 危险文字（错误提示/危险操作名）：填充底的危险按钮仍直接用饱和红，不在此管 */
   --danger: #c0392b;
@@ -90,11 +91,11 @@ html[data-theme='dark'] {
   --line-strong: #9aa1af;
   --accent: #e4e8ee;
   --accent-soft: #2c3036;
-  --sel-border: color-mix(in srgb, #fff 12%, transparent);
-  --sel-bg: color-mix(in srgb, #fff 8%, transparent);
+  --sel-border: color-mix(in srgb, #fff 14%, transparent);
+  --sel-bg: color-mix(in srgb, #fff 10%, transparent);
   --sel-shadow:
     0 0 0 1px var(--sel-border),
-    0 1px 0 rgb(255 255 255 / 7%) inset,
+    0 1px 0 rgb(255 255 255 / 8%) inset,
     0 8px 20px -12px rgb(0 0 0 / 55%);
   --hover-bg: color-mix(in srgb, #fff 6%, transparent);
   --danger: #ff7b72;
@@ -134,9 +135,28 @@ body {
   overflow-x: hidden; /* 页面级禁横滚：超宽内容一律换行/内滚 */
 }
 
-/* 管理页滚动容器与内容都占满宽度，卡片按可用宽度铺开 */
+/* 管理页统一版心：页面占满可用高度，内容列限宽居中，统一留白与节奏 */
+.page {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+  padding: 28px 36px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
 .page > * {
   width: 100%;
+  max-width: 1080px;
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+}
+/* 固定分栏页（多媒体工作台）：页面本身不滚动，滚动交给内部 pane */
+.page-fixed {
+  overflow: hidden;
 }
 
 /* 主时间线与各管理页：滚动条槽常驻，内容加载不横向晃动 */

@@ -186,20 +186,56 @@ func TestRemindResChangeInsertedBeforeStatus(t *testing.T) {
 		t.Fatalf("messages = %d, want 4: %+v", len(state2.Messages), state2.Messages)
 	}
 	change := state2.Messages[1].Content
-	if !strings.Contains(change, "新增技能 pdf") {
+	if !strings.Contains(change, "新增技能 pdf：PDF 处理") {
 		t.Fatalf("resource_change missing: %q", change)
 	}
-	if !strings.Contains(change, "available_skill: pdf - PDF 处理") {
-		t.Fatalf("available_skill line missing: %q", change)
+	if !strings.Contains(change, "<skill_change>") {
+		t.Fatalf("skill_change tag missing: %q", change)
 	}
-	if !strings.Contains(change, "available_mcp: ctx7 - 查库文档") {
-		t.Fatalf("available_mcp line missing: %q", change)
+	if avail := availableLine(change, "available_skills:"); !strings.Contains(avail, "pdf") {
+		t.Fatalf("available_skills line missing pdf: %q", change)
+	}
+	// 只有变化的类别才有标签，MCP 没变不出 mcp_change 标签
+	if strings.Contains(change, "<mcp_change>") || strings.Contains(change, "available_mcps:") {
+		t.Fatalf("unchanged mcp must not be reported: %q", change)
 	}
 	if !strings.Contains(change, "<"+ResChangeTag+">") || strings.Contains(change, "<res_change>") {
 		t.Fatalf("tag must be %s: %q", ResChangeTag, change)
 	}
 	if !strings.Contains(state2.Messages[2].Content, "<"+StatusTag+">") {
 		t.Fatalf("snapshot not after resource_change: %q", state2.Messages[2].Content)
+	}
+}
+
+/* resource_change 清单：全部资源都列，停用的逐条标「（已停用）」（与技能一致）。 */
+func TestResChangeListsDisabledInline(t *testing.T) {
+	ctx := context.Background()
+	fsys := memFS{}
+	_ = fsys.Write(ctx, "memory/skills/pdf/SKILL.md", []byte("---\nname: pdf\ndescription: PDF 处理\n---\n步骤"))
+	store := NewStore(fsys, "t1")
+	mcpOn := func() []StatusMcp { return []StatusMcp{{Name: "ctx7", Desc: "查库文档"}} }
+	h := NewRemind(fsys, store, func() int { return 0 }, 1000, mcpOn, nil, nil, nil)
+	h.SetMcpOff(func() []string { return nil })
+	s1 := newTestState([]types.Message{{Role: types.RoleUser, Content: "q1"}})
+	if err := h.OnStart(ctx, s1); err != nil {
+		t.Fatal(err)
+	}
+	// 新增一个停用的 MCP → 条目带「已停用」，清单里逐条列名标「（已停用）」且不带描述
+	mcpOn = func() []StatusMcp { return []StatusMcp{{Name: "ctx7", Desc: "查库文档"}} }
+	h.SetMcpOff(func() []string { return []string{"old-mcp"} })
+	s2 := newTestState([]types.Message{{Role: types.RoleUser, Content: "q1"}, {Role: types.RoleUser, Content: "q2"}})
+	if err := h.OnStart(ctx, s2); err != nil {
+		t.Fatal(err)
+	}
+	change := s2.Messages[1].Content
+	if !strings.Contains(change, "新增MCP 服务 old-mcp（已停用）") {
+		t.Fatalf("new-disabled item should be marked: %q", change)
+	}
+	if !strings.Contains(change, "disabled_mcps: old-mcp") {
+		t.Fatalf("disabled mcp should be listed in disabled_mcps: %q", change)
+	}
+	if avail := availableLine(change, "available_mcps:"); avail != "available_mcps: ctx7" {
+		t.Fatalf("available_mcps should list enabled names only: %q", avail)
 	}
 }
 
@@ -337,7 +373,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := state2.Messages[1].Content
-	if !strings.Contains(change, "停用技能 pdf") || strings.Contains(change, "available_skill: pdf") {
+	if !strings.Contains(change, "停用技能 pdf") || strings.Contains(availableLine(change, "available_skills:"), "pdf") || !strings.Contains(change, "disabled_skills: pdf") {
 		t.Fatalf("disable round wrong: %q", change)
 	}
 
@@ -347,7 +383,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change3 := state3.Messages[1].Content
-	if !strings.Contains(change3, "启用技能 pdf") || !strings.Contains(change3, "available_skill: pdf") {
+	if !strings.Contains(change3, "启用技能 pdf：PDF 处理") || !strings.Contains(availableLine(change3, "available_skills:"), "pdf") {
 		t.Fatalf("enable round wrong: %q", change3)
 	}
 }
@@ -397,4 +433,14 @@ func TestRemindModelSwitchChange(t *testing.T) {
 	if !strings.Contains(change, "切换模型到 m-b（不支持视觉）") {
 		t.Fatalf("model switch change missing: %q", change)
 	}
+}
+
+/* availableLine 取 resource_change 文本里以 prefix 开头的可用清单行（找不到返回空串）。 */
+func availableLine(content, prefix string) string {
+	for _, l := range strings.Split(content, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			return l
+		}
+	}
+	return ""
 }

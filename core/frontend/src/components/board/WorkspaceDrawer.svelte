@@ -396,8 +396,9 @@
   }
   /* 目录面板开着：开关钮亮着（面板从标题栏正下方展开） */
   .pop.active {
-    background: var(--accent-soft, color-mix(in srgb, #2563eb 10%, transparent));
-    color: var(--accent, #2563eb);
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .pop svg {
     width: 14px;

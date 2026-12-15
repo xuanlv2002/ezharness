@@ -129,8 +129,12 @@
               {:else if n.kind === 'plan'}
                 <button class="btn ok" onclick={() => onResolve?.(n.id, 'confirm')}>确认</button>
               {:else if n.kind === 'cua'}
-                <button class="btn ok" onclick={() => onResolve?.(n.id, 'approve')} title="同意本次操作，该应用在本会话内后续免卡">仅本会话</button>
-                <button class="btn ok" onclick={() => onResolve?.(n.id, 'whitelist')} title="同意并把该应用加入安全页全局白名单">加入白名单</button>
+                {#if n.title === '电脑接管待确认'}
+                  <button class="btn ok" onclick={() => onResolve?.(n.id, 'approve')} title="同意 AI 接管电脑（本轮生效）">接管</button>
+                {:else}
+                  <button class="btn ok" onclick={() => onResolve?.(n.id, 'approve')} title="同意本次操作，该应用在本会话内后续免卡">仅本会话</button>
+                  <button class="btn ok" onclick={() => onResolve?.(n.id, 'whitelist')} title="同意并把该应用加入安全页全局白名单">加入白名单</button>
+                {/if}
                 <button class="btn no" onclick={() => onResolve?.(n.id, 'reject')}>拒绝</button>
               {:else if n.kind === 'ask'}
                 <input

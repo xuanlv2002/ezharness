@@ -297,12 +297,10 @@ func (s *Session) startRun(expectedID string, ctx context.Context, text string, 
 func (s *Session) FinishRun(state *types.LoopState, runErr error) {
 	s.mu.Lock()
 	if state != nil {
-		// trim 轮内截断过 state.Messages：与上轮全量 MergeFull（marker 前档案保留）
-		if len(hooks.FoldedOf(state)) > 0 {
-			s.history = hooks.MergeFull(s.history, state)
-		} else {
-			s.history = state.Messages
-		}
+		// 历史永远与上轮全量 MergeFull：trim 之后本轮模型视图只是 marker 起的一段
+		// （startRun 用 ModelView 起头），直接以 state.Messages 替换会把 marker 前的
+		// 档案从内存历史里抹掉——时间线变短、分叉锚点（msgIdx）与盘上 trace 错位。
+		s.history = hooks.StripSystem(hooks.MergeFull(s.history, state))
 	}
 	s.cur = nil
 	s.turnRefs = nil

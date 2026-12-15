@@ -23,7 +23,14 @@ type ModelEntry struct {
 	Cost          float64           `json:"cost"`                    // 累计花费（单价表后续接入）
 	ContextWindow int               `json:"contextWindow,omitempty"` // 上下文窗口（tokens，水位与压缩推荐用；0 未知)
 	Protocol      string            `json:"protocol,omitempty"`      // API 协议：openai（默认）| responses | anthropic
+	Provider      string            `json:"provider,omitempty"`      // 多媒体生成厂商：siliconflow（空串默认）| pollinations
 }
+
+/* 多媒体生成厂商取值（ModelEntry.Provider；不同厂商接口路径与载荷不同）。 */
+const (
+	MediaProviderSiliconFlow  = "siliconflow"
+	MediaProviderPollinations = "pollinations"
+)
 
 /* 协议类型常量（Protocol 字段取值；空串按 openai 处理）。 */
 const (

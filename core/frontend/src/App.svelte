@@ -25,6 +25,7 @@
   import ResourcePane from './components/viewer/ResourcePane.svelte'
   import BrowserPane from './components/board/BrowserPane.svelte'
   import AssistantPet from './components/AssistantPet.svelte'
+  import CuaOverlay from './components/CuaOverlay.svelte'
   import NoticeWindow from './components/NoticeWindow.svelte'
   import { ensureAuth } from './lib/auth'
 
@@ -37,6 +38,8 @@
   /* 桌面宠物（ez:pet 创建）：只有头像 + 状态角标（AssistantPet 内自轮询
   notifications/topics，不走 bootstrap/SSE/store） */
   const petView = new URLSearchParams(location.search).get('pet') === '1'
+  /* 电脑接管提示覆盖层（desktop 主进程 ?cua=1）：透明置顶不抢焦点，只展示 */
+  const cuaView = new URLSearchParams(location.search).get('cua') === '1'
   /* 独立通知窗（铃铛球打开）：复用 NoticePanel + store 轮询，不 bootstrap */
   const noticeView = new URLSearchParams(location.search).get('notice') === '1'
   /* 便签小窗（便签球打开）：只轮询便签板，不 bootstrap/SSE */
@@ -53,6 +56,8 @@
   onMount(() => {
     /* 桌面宠物：无 bootstrap / SSE / store（状态感知在 AssistantPet 内轮询） */
     if (petView) return
+    /* 电脑接管提示覆盖层：状态由主进程推送，不 bootstrap */
+    if (cuaView) return
     /* 独立通知窗：自管 refreshBranches/refreshNotices 轮询，不 bootstrap */
     if (noticeView) return
     /* 便签小窗：只轮询便签板 */
@@ -124,7 +129,7 @@
      输入框/编辑器、且没有便签正在编辑时接管——编辑中的原生撤销优先，
      保存落盘后的回退走这里 */
   function onPinUndoKey(e: KeyboardEvent) {
-    if (petView || noticeView || pinsView || popoutView) return
+    if (petView || noticeView || pinsView || popoutView || cuaView) return
     if (!(e.ctrlKey || e.metaKey)) return
     const k = e.key.toLowerCase()
     if (k !== 'z' && k !== 'y') return
@@ -162,7 +167,9 @@
   <div class="app-toast" class:err={store.toastKind === 'err'}>{store.toastText}</div>
 {/if}
 
-{#if petView}
+{#if cuaView}
+  <CuaOverlay />
+{:else if petView}
   <AssistantPet />
 {:else if noticeView}
   <NoticeWindow />

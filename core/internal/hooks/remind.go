@@ -82,6 +82,7 @@ type Remind struct {
 	modelOff  func() []string    // 可空：已关闭模型名（与可用清单互补，启停 diff 用）
 	media     func() []StatusMcp // 可空：多媒体三类能力清单（名称+生效模型/未配置）；变更 diff + available 清单
 	caps      func() []string    // 可空：当前开启的能力 id（能力开关 diff 与技能清单过滤）
+	toolList  func() []string    // 可空：agent 当前实际工具名（能力开关后工具增删 diff）
 	planRoot  string             // 计划归属的分支根 ID（空=不注入计划）
 }
 
@@ -126,15 +127,18 @@ func (h *Remind) SetMedia(fn func() []StatusMcp) { h.media = fn }
 /* SetCapabilities 注入当前开启的能力 id（关闭/开启能力经 resource_change 告知）。 */
 func (h *Remind) SetCapabilities(fn func() []string) { h.caps = fn }
 
+/* SetToolList 注入 agent 当前实际工具名（能力开关后工具增删进入 <tool_change>）。 */
+func (h *Remind) SetToolList(fn func() []string) { h.toolList = fn }
+
 /* SetPlanRoot 注入计划归属分支根（每轮若有计划则追加进 agent_status）。 */
 func (h *Remind) SetPlanRoot(rootID string) { h.planRoot = rootID }
 
 /* OnStart 轮首两段：变更段（有变化才说话）在前、快照段照旧每轮一条。 */
 func (h *Remind) OnStart(ctx context.Context, state *types.LoopState) error {
-	if items, skills, mcps, models := h.buildChanges(ctx); len(items) > 0 {
+	if sections := h.buildChanges(ctx); len(sections) > 0 {
 		h.insertBeforeLastUser(state, types.Message{Role: types.RoleUser,
-			Content: renderResChange(items, skills, mcps, models)})
-		state.EmitEvent(EventResChange, items)
+			Content: renderResChange(sections)})
+		state.EmitEvent(EventResChange, sections)
 	}
 	data := h.buildSnapshot(ctx)
 	plan, _ := LoadPlan(ctx, h.fsys, h.planRoot)
@@ -275,39 +279,20 @@ func namesOrNone(names []string) string {
 }
 
 /*
-renderResChange 渲染资源变更记录：变更条目行前缀 "- " 是前端解析契约；
-随后附变更后的技能/MCP/模型清单（不在能力指南里的静态清单，available_
-行不带前缀，前端变更卡自然忽略）。能力清单（快应用/回调/多媒体/记忆）
-住在各自的 <tool-guide> 里每轮现算，不在此重复。
+renderResChange 渲染资源变更记录：按资源类别分标签（<skill_change>、<tool_change>…），
+每个标签内是 "- " 开头的变更条目加一行 available_* 可用清单（只列名字，描述在
+system 提示词 / tool-guide 里）。
 */
-func renderResChange(items []string, skills, mcps, models []StatusMcp) string {
+func renderResChange(sections []ResChangeSection) string {
 	var b strings.Builder
 	b.WriteString("<" + ResChangeTag + ">")
-	b.WriteString("\n（系统检测到的本轮资源变更，非用户发言，无需回应，无需回溯处理）")
-	for _, it := range items {
-		b.WriteString("\n- " + it)
-	}
-	b.WriteString("\n变更后清单（技能、MCP 服务与可用模型以此为准，不要读取 memory/skills、mcp.json 来发现；快应用、回调、多媒体与长期记忆的清单见各能力 <tool-guide> 段）：")
-	if len(skills) > 0 {
-		for _, s := range skills {
-			b.WriteString("\navailable_skill: " + s.Name + " - " + descOrNone(s.Desc))
+	b.WriteString("\n（系统检测到的本轮资源变更，非用户发言，无需回应，无需回溯处理；各标签按资源类别组织，available_* 是变更后的可用清单）")
+	for _, s := range sections {
+		b.WriteString("\n<" + s.Tag + ">")
+		for _, l := range s.Lines {
+			b.WriteString("\n" + l)
 		}
-	} else {
-		b.WriteString("\navailable_skill: （当前无可用技能）")
-	}
-	if len(mcps) > 0 {
-		for _, m := range mcps {
-			b.WriteString("\navailable_mcp: " + m.Name + " - " + descOrNone(m.Desc))
-		}
-	} else {
-		b.WriteString("\navailable_mcp: （当前无可用 MCP 服务）")
-	}
-	if len(models) > 0 {
-		var names []string
-		for _, m := range models {
-			names = append(names, m.Name+"（"+descOrNone(m.Desc)+"）")
-		}
-		b.WriteString("\navailable_model: " + strings.Join(names, "、"))
+		b.WriteString("\n</" + s.Tag + ">")
 	}
 	b.WriteString("\n</" + ResChangeTag + ">")
 	return b.String()

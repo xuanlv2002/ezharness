@@ -36,13 +36,14 @@ type AppendFS interface {
 }
 
 /* resSnapV 是资源基线格式版本：V 不等的旧快照视为未建（静默重建，不报变更）。 */
-const resSnapV = 10
+const resSnapV = 11
 
 /* ResSnapshot 是 agent_status 的变更对比快照（skill/mcp/主模型/长期记忆 基线；启停分列）。 */
 type ResSnapshot struct {
 	V         int      `json:"v,omitempty"`
 	Skills    []string `json:"skills,omitempty"`    // 启用中技能名
 	SkillsOff []string `json:"skillsOff,omitempty"` // 已停用技能名（启停 diff 用）
+	Tools     []string `json:"tools,omitempty"`     // agent 实际工具名（能力开关后工具增删 diff 用）
 	Mcps      []string `json:"mcps,omitempty"`      // 启用中 MCP server 名
 	McpsOff   []string `json:"mcpsOff,omitempty"`   // 已停用 MCP server 名（启停 diff 用）
 	Models    []string `json:"models,omitempty"`    // 可选模型名清单（新增/移除进 resource_change）
@@ -81,6 +82,7 @@ type SessionSnap struct {
 	MsgCount       int             `json:"msgCount,omitempty"`     // 消息条数（树/列表免读 trace 全文）
 	SystemPrompt   string          `json:"systemPrompt"`           // 渲染后完整 system（恢复零逻辑）
 	SystemBase     string          `json:"systemBase"`             // 基础段（人格+记忆+skill/mcp 列表）
+	SystemGuides   string          `json:"systemGuides,omitempty"` // 会话创建时冻结的 tool-guide 附录（恢复后不变）
 	SummaryBlock   string          `json:"summaryBlock,omitempty"` // compact 摘要段
 	Tools          []string        `json:"tools,omitempty"`
 	Model          string          `json:"model,omitempty"`
@@ -392,6 +394,7 @@ func (h *Store) OnEnd(ctx context.Context, state *types.LoopState) error {
 	if sys != nil {
 		base, summary := sys.Parts()
 		out.SystemBase, out.SummaryBlock = base, summary
+		out.SystemGuides = sys.Guides()
 		out.SystemPrompt = finalSystem(state, sys)
 	}
 	if tool != "" {

@@ -323,7 +323,8 @@
     background: var(--bg-soft);
   }
   .branch.cur {
-    background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .branch .t-text {
     flex: 0 1 auto;

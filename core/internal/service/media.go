@@ -26,8 +26,10 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -384,7 +386,7 @@ func (s *MediaService) slotEntry(kind, model string) (*domain.ModelEntry, error)
 		if e := domain.ActiveSlot(slot); e != nil {
 			return e, nil
 		}
-		return nil, fmt.Errorf("%s 类未配置生成模型：请在 多媒体·模型与限额 添加并启用（SiliconFlow 兼容端点，填 baseUrl 与 apiKey）",
+		return nil, fmt.Errorf("%s 类未配置生成模型：请在 多媒体·模型与限额 添加并启用（选厂商，填模型名、baseUrl 与 apiKey）",
 			kindLabel(kind))
 	}
 	for i := range slot {
@@ -404,12 +406,27 @@ func (s *MediaService) slotEntry(kind, model string) (*domain.ModelEntry, error)
 
 /* ── 上游调用底座 ── */
 
-const defaultGenBase = "https://api.siliconflow.cn/v1"
+const (
+	defaultGenBase   = "https://api.siliconflow.cn/v1"
+	pollinationsBase = "https://gen.pollinations.ai"
+)
+
+/* mediaProvider 取生成模型条目的厂商（缺省 siliconflow；兼容旧配置无此字段）。 */
+func mediaProvider(entry *domain.ModelEntry) string {
+	if p := strings.ToLower(strings.TrimSpace(entry.Provider)); p != "" {
+		return p
+	}
+	return domain.MediaProviderSiliconFlow
+}
 
 func genEndpoint(entry *domain.ModelEntry, path string) string {
 	base := strings.TrimSpace(entry.BaseURL)
 	if base == "" {
-		base = defaultGenBase
+		if mediaProvider(entry) == domain.MediaProviderPollinations {
+			base = pollinationsBase
+		} else {
+			base = defaultGenBase
+		}
 	}
 	return strings.TrimSuffix(base, "/") + path
 }
@@ -583,6 +600,10 @@ func (s *MediaService) SubmitImage(_ context.Context, model, prompt, negative, s
 }
 
 func (s *MediaService) runImage(job *domain.MediaJob, entry domain.ModelEntry, prompt, negative, size, image string, watermark bool, batch int, seed int64) {
+	if mediaProvider(&entry) == domain.MediaProviderPollinations {
+		s.runImagePollinations(job, entry, prompt, negative, size, image, watermark, batch, seed)
+		return
+	}
 	s.setRunning(job.ID)
 	body := map[string]any{"model": entry.Name, "prompt": prompt, "batch_size": batch}
 	if negative = strings.TrimSpace(negative); negative != "" {
@@ -686,6 +707,98 @@ func (s *MediaService) failJobPartial(job *domain.MediaJob, files []domain.GenFi
 		fmt.Sprintf("部分成功（%d/%d 张），缺额已退还：%s", len(files), batch, err.Error()), time.Now().UnixMilli())
 }
 
+/*
+	runImagePollinations 文生图（Pollinations）：POST /v1/images/generations（OpenAI 兼容，
+	响应 data[]、n 上限 1）——按 batch 逐张请求；参考图透传 image，尺寸传 size，seed 递增。
+
+	不支持 negative_prompt / 水印头（忽略）。
+*/
+func (s *MediaService) runImagePollinations(job *domain.MediaJob, entry domain.ModelEntry, prompt, negative, size, image string, watermark bool, batch int, seed int64) {
+	s.setRunning(job.ID)
+	var ref string
+	if image = strings.TrimSpace(image); image != "" {
+		u, rerr := s.frameRef(image)
+		if rerr != nil {
+			s.failJob(job, fmt.Errorf("参考图：%w", rerr))
+			return
+		}
+		ref = u
+	}
+	files := make([]domain.GenFile, 0, batch)
+	for i := 0; i < batch; i++ {
+		body := map[string]any{"model": entry.Name, "prompt": prompt, "n": 1, "response_format": "url"}
+		if size = strings.TrimSpace(size); size != "" {
+			body["size"] = size
+		}
+		if ref != "" {
+			body["image"] = ref
+		}
+		if seed != 0 {
+			body["seed"] = seed + int64(i)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), imageTimeout)
+		raw, _, err := s.postJSON(ctx, &entry, "/v1/images/generations", body, nil)
+		cancel()
+		if err != nil {
+			s.failJobPartial(job, files, batch, fmt.Errorf("第 %d 张：%w", i+1, err))
+			return
+		}
+		var resp struct {
+			Data []struct {
+				URL       string `json:"url"`
+				B64JSON   string `json:"b64_json"`
+				MediaType string `json:"media_type"`
+			} `json:"data"`
+		}
+		if jerr := json.Unmarshal(raw, &resp); jerr != nil || len(resp.Data) == 0 {
+			s.failJobPartial(job, files, batch, fmt.Errorf("第 %d 张：响应里没有图像（%s）", i+1, upstreamBrief(raw)))
+			return
+		}
+		im := resp.Data[0]
+		var data []byte
+		mt := im.MediaType
+		switch {
+		case im.B64JSON != "":
+			d, derr := base64.StdEncoding.DecodeString(im.B64JSON)
+			if derr != nil {
+				s.failJobPartial(job, files, batch, fmt.Errorf("第 %d 张 base64 解码失败: %w", i+1, derr))
+				return
+			}
+			data = d
+		case im.URL != "":
+			dctx, dcancel := context.WithTimeout(context.Background(), imageTimeout)
+			d, cmt, derr := s.downloadBinary(dctx, im.URL)
+			dcancel()
+			if derr != nil {
+				s.failJobPartial(job, files, batch, fmt.Errorf("第 %d 张：%w", i+1, derr))
+				return
+			}
+			data = d
+			if mt == "" {
+				mt = cmt
+			}
+		default:
+			s.failJobPartial(job, files, batch, fmt.Errorf("第 %d 张：响应图像为空", i+1))
+			return
+		}
+		ext, m := sniffImage(mt, im.URL)
+		f, werr := s.saveGen(context.Background(), fmt.Sprintf("img-%d", i+1), ext, m, data, im.URL, true)
+		if werr != nil {
+			s.failJobPartial(job, files, batch, werr)
+			return
+		}
+		files = append(files, f)
+	}
+	if len(files) == 0 {
+		s.failJob(job, errors.New("图片生成失败：响应图像为空"))
+		return
+	}
+	if n := batch - len(files); n > 0 {
+		s.refund(domain.GenImage, n)
+	}
+	s.finishJob(job.ID, domain.JobDone, files, s.QuotaOf(domain.GenImage), "", time.Now().UnixMilli())
+}
+
 /* briefOf 任务摘要（清单展示）。 */
 func briefOf(s string) string {
 	s = strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
@@ -751,12 +864,18 @@ func (s *MediaService) SubmitSpeech(_ context.Context, model, input, voice, form
 		return nil, err
 	}
 	voice = strings.TrimSpace(voice)
-	if voice == "" {
-		voice = "alex"
-	}
-	/* 预置音色须带 "<model>:" 前缀；自定义（speech:xxx）与已带前缀的原样放行 */
-	if !strings.Contains(voice, ":") {
-		voice = entry.Name + ":" + voice
+	if mediaProvider(entry) == domain.MediaProviderPollinations {
+		if voice == "" {
+			voice = "alloy"
+		}
+	} else {
+		if voice == "" {
+			voice = "alex"
+		}
+		/* 预置音色须带 "<model>:" 前缀；自定义（speech:xxx）与已带前缀的原样放行 */
+		if !strings.Contains(voice, ":") {
+			voice = entry.Name + ":" + voice
+		}
 	}
 	if err := s.reserve(domain.GenAudio, 1); err != nil {
 		return nil, err
@@ -777,12 +896,16 @@ func (s *MediaService) runSpeech(job *domain.MediaJob, entry domain.ModelEntry, 
 		"model": entry.Name, "input": input, "voice": voice,
 		"response_format": format,
 	}
-	if speed > 0 {
+	if speed > 0 && mediaProvider(&entry) != domain.MediaProviderPollinations {
 		body["speed"] = speed
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), speechTimeout)
 	defer cancel()
-	raw, _, err := s.postJSON(ctx, &entry, "/audio/speech", body, nil)
+	speechPath := "/audio/speech"
+	if mediaProvider(&entry) == domain.MediaProviderPollinations {
+		speechPath = "/v1/audio/speech"
+	}
+	raw, _, err := s.postJSON(ctx, &entry, speechPath, body, nil)
 	if err != nil {
 		s.failJob(job, fmt.Errorf("语音合成失败：%w", err))
 		return
@@ -843,6 +966,10 @@ func (s *MediaService) SubmitVideo(_ context.Context, model, prompt, firstFrame,
 }
 
 func (s *MediaService) runVideo(job *domain.MediaJob, entry domain.ModelEntry, prompt, firstFrame, lastFrame string, duration int, resolution, ratio string) {
+	if mediaProvider(&entry) == domain.MediaProviderPollinations {
+		s.runVideoPollinations(job, entry, prompt, firstFrame, duration, resolution, ratio)
+		return
+	}
 	s.setRunning(job.ID)
 	body := map[string]any{
 		"model": entry.Name, "prompt": prompt,
@@ -944,6 +1071,70 @@ func (s *MediaService) runVideo(job *domain.MediaJob, entry domain.ModelEntry, p
 	f, err := s.saveGen(context.Background(), "video", "mp4", videoMime(ct), data, videoURL, false)
 	if err != nil {
 		s.failJob(job, err)
+		return
+	}
+	s.finishJob(job.ID, domain.JobDone, []domain.GenFile{f}, s.QuotaOf(domain.GenVideo), "", time.Now().UnixMilli())
+}
+
+/*
+	runVideoPollinations 文生视频（Pollinations）：GET /video/{prompt} 直接返回 mp4 字节（同步
+	出片，整体上限 videoWaitMax）；model / duration / resolution / aspectRatio 走查询参数，
+	首帧图走 image（本机路径转 data URL 后放查询参数）。不支持尾帧。
+*/
+func (s *MediaService) runVideoPollinations(job *domain.MediaJob, entry domain.ModelEntry, prompt, firstFrame string, duration int, resolution, ratio string) {
+	s.setRunning(job.ID)
+	q := url.Values{}
+	q.Set("model", entry.Name)
+	if duration > 0 {
+		q.Set("duration", strconv.Itoa(duration))
+	}
+	if resolution = strings.TrimSpace(resolution); resolution != "" {
+		q.Set("resolution", resolution)
+	}
+	if ratio = strings.TrimSpace(ratio); ratio != "" {
+		q.Set("aspectRatio", ratio)
+	}
+	if ref := strings.TrimSpace(firstFrame); ref != "" {
+		u, rerr := s.frameRef(ref)
+		if rerr != nil {
+			s.failJob(job, fmt.Errorf("first_frame 帧图：%w", rerr))
+			return
+		}
+		q.Set("image", u)
+	}
+	endpoint := genEndpoint(&entry, "/video/"+url.PathEscape(prompt)) + "?" + q.Encode()
+	ctx, cancel := context.WithTimeout(context.Background(), videoWaitMax)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		s.failJob(job, fmt.Errorf("视频生成失败：%w", err))
+		return
+	}
+	for k, v := range genHeaders(&entry) {
+		req.Header.Set(k, v)
+	}
+	resp, err := s.http.Do(req)
+	if err != nil {
+		s.failJob(job, fmt.Errorf("视频生成失败：%w", err))
+		return
+	}
+	defer resp.Body.Close()
+	data, rerr := io.ReadAll(io.LimitReader(resp.Body, 512<<20))
+	if rerr != nil {
+		s.failJob(job, fmt.Errorf("视频生成失败：%w", rerr))
+		return
+	}
+	if resp.StatusCode >= 300 {
+		s.failJob(job, fmt.Errorf("视频生成失败：上游 %d：%s", resp.StatusCode, upstreamBrief(data)))
+		return
+	}
+	if len(data) == 0 {
+		s.failJob(job, errors.New("视频生成失败：响应为空"))
+		return
+	}
+	f, werr := s.saveGen(context.Background(), "video", "mp4", videoMime(resp.Header.Get("Content-Type")), data, "", false)
+	if werr != nil {
+		s.failJob(job, werr)
 		return
 	}
 	s.finishJob(job.ID, domain.JobDone, []domain.GenFile{f}, s.QuotaOf(domain.GenVideo), "", time.Now().UnixMilli())

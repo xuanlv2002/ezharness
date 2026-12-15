@@ -219,17 +219,29 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	}
 	provider := buildProvider(main)
 
-	// system 两段式：每 session 固定——会话已有 SysPrompt 直接复用（compact
-	// 热更过的状态是本 session 的真相，重建不得回退到快照）；恢复的会话从
-	// 快照还原（记忆/skill/mcp 变更等下个 session），新会话组装一次后固定，
-	// 直到 compact 创建新 session。
+	// system 每 session 固定（追加式上下文）：
+	//   会话已有 SysPrompt 直接复用（compact 热更过的状态是本 session 的真相）；
+	//   恢复的会话从快照还原（base + summary + 冻结的 guide 附录）；
+	//   新会话组装一次后固定，直到 compact 创建新 session。
+	// guide 附录（技能/快应用/回调/多媒体/记忆/MCP 清单与各工具指南）也在
+	// 创建时求值时冻结进 SysPrompt——轮内开关资源不重算 system，变化只经
+	// <resource_change> 追加告知（否则 system 每轮都变，破坏 prompt 缓存与
+	// 追加式上下文）。
 	var sys *hooks.SysPrompt
+	freezeGuides := false
 	if sp := s.SysPromptRef(); sp != nil {
 		sys = sp
 	} else if snap := s.Snapshot(); snap != nil {
 		sys = hooks.NewSysPrompt(snap.SystemBase, snap.SummaryBlock)
+		if snap.SystemGuides != "" {
+			sys.SetGuides(snap.SystemGuides)
+		} else {
+			// 旧快照没有冻结的 guides 字段：按当前状态求值一次并冻结（之后同 session 不变）
+			freezeGuides = true
+		}
 	} else {
 		sys = hooks.NewSysPrompt(buildSystemBase(ctx, st, s.Fsys, a.Hub.ModelsSnapshot()), "")
+		freezeGuides = true
 	}
 	s.SetSysP(sys)
 	sys.SetIdentityFn(func() string { return hooks.SessionIdentityBlock(s.ID) }) // 会话身份：ID+存档路径（trim 折叠后的回忆入口）
@@ -250,22 +262,24 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
-	// 电脑操作权限闸：未加白/需审批 → 弹确认卡阻塞；
-	// 同意后按选择：仅本会话生效（记入 cuaApps）或加入安全页全局白名单
+	// 电脑操作接管闸：action=active 必弹「接管电脑」确认卡，同意后本轮进入接管态（同步给 CuaService：overlay + Esc 退出接管）；
+	// 接管态内有副作用的动作按应用 exe 名判定：白名单（安全页 computer 规则）或本会话已同意 → 直接放行，否则弹应用授权卡
 	cuaGate, cuaCh := hooks.NewCuaGate(
 		func(action, app string) bool { return cuaNeedsApprove(s, a, action, app) },
 		func(app string, whitelist bool) {
 			if whitelist {
 				_ = addCuaWhitelist(a, s.Fsys, app)
-				return
 			}
-			p := s.Sess.Prefs()
-			if !tools.CuaAppInList(app, p.CuaApps) {
-				p.CuaApps = append(append([]string{}, p.CuaApps...), app)
-				s.Sess.SetPrefs(p)
-				_ = hooks.SavePrefs(context.Background(), s.Fsys, s.ID, p)
+		},
+		func(active bool, app string) {
+			if a.Cua != nil {
+				a.Cua.SetTakeover(s.RootID, active, app)
 			}
 		})
+	if a.Cua != nil {
+		// Esc 退出接管：把该会话的 gate 退出函数登记给 CuaService（等同 action=cancel，不取消本轮）
+		a.Cua.RegisterGate(s.RootID, cuaGate.Deactivate)
+	}
 
 	window := main.ContextWindow
 	if window <= 0 {
@@ -399,7 +413,11 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	}
 	// 逐项装配功能：工具、指南与额外 hook 都由功能自己提供
 	env := featureEnv{a: a, s: s, cuaGate: cuaGate}
-	var featureGuides, featureHooks []hook.Hook
+	var featureHooks []hook.Hook
+	var guideTexts []string
+	if freezeGuides {
+		guideTexts = append(guideTexts, tools.PlanGuide())
+	}
 	for _, f := range featureList() {
 		if !featureEnabled(st, f.id) {
 			continue
@@ -411,19 +429,29 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 			}
 			agentTools = append(agentTools, ts...)
 		}
-		if f.guides != nil {
-			featureGuides = append(featureGuides, f.guides(env)...)
+		if freezeGuides && f.guides != nil {
+			for _, g := range f.guides(env) {
+				if gh, ok := g.(hook.GuideHook); ok {
+					if txt := gh.Guide(); txt != "" {
+						guideTexts = append(guideTexts, txt)
+					}
+				}
+			}
 		}
 		if f.hooks != nil {
 			featureHooks = append(featureHooks, f.hooks(env)...)
 		}
 	}
+	if freezeGuides {
+		sys.SetGuides(strings.Join(guideTexts, "\n\n"))
+	}
+	// 工具表基线：能力开关后工具增删经 <tool_change> 告知会话
+	remindHook.SetToolList(func() []string { return slices.Clone(toolNames) })
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
 	agentHooks := []hook.Hook{
-		sys, // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
-		hooks.NewGuide("guide-plan", tools.PlanGuide()), // 计划的启用条件与收尾时机
+		sys, // startHooks 首位：system 唯一来源（base+身份+摘要+冻结 guide 附录）
 	}
-	agentHooks = append(agentHooks, featureGuides...)
+	agentHooks = append(agentHooks, featureHooks...)
 	agentHooks = append(agentHooks,
 		traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
 		hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
@@ -500,7 +528,9 @@ sessionIDOf 给工具调用提供**唯一**的会话标识（占用互斥与释�
 放掉。
 */
 func sessionIDOf(s *domain.Session) func() string {
-	return func() string { return s.ID }
+	// 用 RootID（分支根）：compact 换代后 ID 会变，共享终端/浏览器的归属与释放
+	// 不能因为换代就对不上（旧占用认不回来、轮结束释放不掉）
+	return func() string { return s.RootID }
 }
 
 /*
@@ -605,18 +635,15 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 }
 
 /*
-	cuaNeedsApprove 判定一次 computer 调用（非 list_windows）是否需弹确认卡。
+	cuaNeedsApprove 判定接管态内一次有副作用动作的目标应用是否需弹确认卡（只读动作不经此判定）。
 
-	电脑操作单独隔离，不看通用工具审批表，也不看会话审批三档；只看两样：
-	  1. 应用已在本会话已授权列表（cuaApps）→ 免确认卡（同应用同意过一次后不再弹）；
-	  2. 电脑操作页「允许访问」规则的档位（名单=应用 exe 名）：
-	     white = 名单内免确认 / 名单外确认；auto（免审）= 全部免确认。
+	看安全页「电脑操作」规则（key=computer，名单=应用 exe 名）：
+	  white（默认）= 名单内免确认 / 名单外弹确认卡；auto（免审）= 全部免确认。
+	本会话已同意过的应用由 CuaGate 自己记（不放这里）。
 */
 func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
-	p := s.Sess.Prefs()
-	if app != "" && tools.CuaAppInList(app, p.CuaApps) {
-		return false
-	}
+	_ = s
+	_ = action
 	var rule *domain.ToolRule
 	for _, r := range a.Hub.ToolRulesSnapshot() {
 		if r.Key == "computer" {
@@ -859,26 +886,7 @@ func briefSeg(s string, max int) string {
 	return s
 }
 
-/* mcpListLines 返回启用 server 的"名: 描述"清单。 */
-func mcpListLines(fsys osfs.OS) []string {
-	f := loadMcpFileOrNil(context.Background(), fsys)
-	if f == nil {
-		return nil
-	}
-	var out []string
-	for _, srv := range f.Servers {
-		if srv.IsEnabled() {
-			desc := srv.Description
-			if desc == "" {
-				desc = "（无描述）"
-			}
-			out = append(out, "- "+srv.Name+": "+desc)
-		}
-	}
-	return out
-}
-
-/* mcpStatusList 返回 MCP 清单（remind 变更基线与 available 清单用）。 */
+/* mcpStatusList 返回启用的 MCP 清单（remind 变更基线与 available 清单用）。 */
 func mcpStatusList(fsys osfs.OS) []hooks.StatusMcp {
 	f := loadMcpFileOrNil(context.Background(), fsys)
 	if f == nil {

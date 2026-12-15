@@ -147,9 +147,11 @@
     white-space: nowrap;
   }
   .sheetbar button.active {
-    border-color: var(--accent-soft, var(--accent));
+    border-color: transparent;
     color: var(--fg);
-    background: var(--bg-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
+    font-weight: 600;
   }
   .veil {
     flex: 1;

@@ -134,10 +134,10 @@
           class:active={current === t.id}
           class:busy={t.busy}
           onclick={() => pickTab(t.id)}
-          title="{t.name}{t.desc ? ` · ${t.desc}` : ''} · 来源 {t.origin || '?'}{t.busy ? ' · AI 正在操作此页面' : ''} · {t.url}"
+          title="{t.name}{t.desc ? ` · ${t.desc}` : ''} · 来源 {t.origin || '?'}{t.busy ? ' · AI 正在接管此页面' : ''} · {t.url}"
         >
           {#if t.busy}
-            <span class="lock" title="AI 操作中">
+            <span class="lock" title="AI 接管中">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <rect x="5" y="11" width="14" height="9" rx="2" />
                 <path d="M8 11V8a4 4 0 1 1 8 0v3" />
@@ -150,7 +150,7 @@
           {#if t.holder?.kind === 'user'}
             <span class="hold">人工接管中</span>
           {:else if t.holder?.kind === 'ai'}
-            <span class="hold ai">AI 操作中</span>
+            <span class="hold ai">AI 接管中</span>
           {/if}
           <span class="x" onclick={(e) => { e.stopPropagation(); ezBrowser().close(t.id) }} role="button" tabindex="-1" title="关闭">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
@@ -168,7 +168,7 @@
         type="button"
         disabled={!current || busy}
         onclick={() => ezBrowser()?.reload(current)}
-        title={busy ? 'AI 操作中，暂不能刷新' : '刷新当前页面'}
+        title={busy ? 'AI 接管中，暂不能刷新' : '刷新当前页面'}
       >
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
           <path d="M21 12a9 9 0 1 1-2.6-6.3" />
@@ -179,19 +179,19 @@
         type="text"
         bind:value={addressValue}
         disabled={busy}
-        placeholder={userHolds ? '你已接管这个页面（AI 的操作已暂停）' : aiHolds ? 'AI 操作中，页面已锁定' : current ? '输入网址回车导航' : '新建标签后可导航'}
+        placeholder={userHolds ? '你已接管这个页面（AI 的操作已暂停）' : aiHolds ? 'AI 接管中，页面已锁定' : current ? '输入网址回车导航' : '新建标签后可导航'}
         onfocus={() => (addressFocused = true)}
         onblur={() => (addressFocused = false)}
         spellcheck="false"
         autocomplete="off"
       />
       {#if busy}
-        <span class="busytag" title="AI 正在操作此页面：页面输入已锁定（鼠标/键盘无效），点标签上的「接管」才能自己操作">
+        <span class="busytag" title="AI 正在接管此页面：页面输入已锁定（鼠标/键盘无效），点标签上的「接管」才能自己操作">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
             <rect x="5" y="11" width="14" height="9" rx="2" />
             <path d="M8 11V8a4 4 0 1 1 8 0v3" />
           </svg>
-          AI 操作中
+          AI 接管中
         </span>
       {:else if curTab?.loading}
         <span class="spinner" title="加载中"></span>
@@ -244,10 +244,10 @@
     color: var(--fg);
   }
   .strip-item.active {
-    background: var(--bg-soft);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: var(--shadow-1);
+    box-shadow: var(--sel-shadow);
   }
   /* AI 桥调用正在该标签执行：锁形标识 + 强调色描边（呼吸提示），
      用户此刻别抢着操作，避免人机同时动一张页面 */

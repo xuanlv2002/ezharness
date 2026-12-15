@@ -94,13 +94,11 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 	}
 	return []types.Tool{
 		types.NewTool("browser_tab",
-			"浏览器标签管理(真实 Chromium,画面镜像到工作区抽屉·浏览器页,用户实时共见可接管)。"+
-				"action=open 新建标签并可选导航——name 是简短名称、desc 是详细描述,url 可选;"+
-				"首次使用/冷启动较慢(无头模式还要拉本机 Chrome),timeoutMs 给 600000 不要用默认 20s;"+
-				"action=list 列出全部标签(用户手动开的与 AI 新开的都在内,所有会话共享);"+
-				"action=close 关闭标签(用完及时关,释放资源)。"+
-				"返回 JSON:id/name/desc/origin/url/title/loading/label/note(close 为 {id,closed})。"+
-				"label 是用户在标签条上看到的那一行(网页标题 · 标签名)——提到某个标签时用它,用户才对得上。",
+			"浏览器标签管理(真实 Chromium,画面镜像到工作区抽屉,用户实时共见可接管)。"+
+				"open=新建标签并可选导航(name 简短名称,desc 详细描述,url 可选,timeoutMs 导航等待上限);"+
+				"list=列出全部标签(所有会话共享,含用户手开的);select=切到前台;close=关闭标签。"+
+				"返回 JSON:id/name/desc/origin/url/title/loading/label/note(close 为 {id,closed});label 是标签条上用户看到的那行「网页标题 · 标签名」。"+
+				"冷启动/等待上限等注意点见 <tool-guide>,细节 load_skill browser。",
 			func(ctx context.Context, in *browserTabArgs) (string, error) {
 				switch in.Action {
 				case "open":
@@ -116,12 +114,10 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 			}),
 		types.NewTool("browser_action",
 			"操作/观察一个浏览器标签页(tabId 必填,browser_tab 的 list 可查)。"+
-				"navigate=打开网址并等加载。read=读页面(mode=text 正文/elements 可交互元素/html/links 链接清单/element/frames;selector 只读该子树——links 给了 selector 就只列该区块内的链接,穿透 shadow DOM 与同源 iframe)。"+
-				"screenshot=截图(镜像视口;fullPage 截整页;selector 只截该元素并自动放大,zoom 1-4;note 必填)。"+
-				"eval=在页面里执行 JS(已注入 __ezOne/__ezAll;顶层可 await,末尾表达式自动返回)。"+
-				"read mode=text 建议给 selector(复杂页面整页取文本可能报错，退路是 mode=elements 先看结构或 eval 自己抠)。"+
-				"console=读控制台(errorsOnly/mode=clear)。network=读请求(index 省略给清单)。upload=给 <input type=file> 传本机文件。"+
-				"什么场景用哪个动作、怎么核样式、占用与接管——见 system 的 <tool-guide>。",
+				"navigate=打开网址并等加载;read=读页面(mode=text/html/elements/links/element/frames,selector 只读该子树);"+
+				"screenshot=截图(fullPage/selector/zoom;note 必填);eval=页面内执行 JS(已注入 __ezOne/__ezAll,可 await);"+
+				"console=读/清控制台;network=读请求(index 省略给清单);upload=给 <input type=file> 传本机文件。"+
+				"参数含义见各字段;选型与坑见 <tool-guide>,手册 load_skill browser。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {
 				switch in.Action {
 				case "navigate":
@@ -148,30 +144,14 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 func BrowserGuide() string {
 	return "<tool-guide>\n" +
 		"# 共享浏览器 browser_tab / browser_action（真实 Chromium，用户实时共见）\n" +
-		"- 查资料、操作网页走这里（与 terminal 分工：那个是本机命令，这个是真实浏览器）。\n" +
-		"- 跟用户提某个标签时说 **label**（返回里的字段，就是标签条上显示的那行「网页标题 · 标签名」），" +
-		"只说 name 用户对不上——name 是你起的短名，界面上显示的是网页标题。\n" +
-		"- 建标签时 name 起个能认出来的（查竞品、看文档），别用 b1/test。\n" +
-		"- 交付浏览器标签入口时用 <$supper_url>browser://标签id</$supper_url>（id 来自 browser_tab 返回；格式错不会渲染成可点击入口）。\n" +
-		"- 观察用 read（要子区域就给 selector，别读整页导航）；改页面、点按钮、填值用 eval；" +
-		"控制台报错用 console；接口问题用 network。\n" +
-		"- **read mode=text 永远先给 selector**：整页取文本在部分站点会报 \"Script failed to execute\"（现在报错会带 mode/selector 与降级建议）；" +
-		"不知道结构就先 mode=elements 探一下，或 eval 里 __ezOne 自己抠。\n" +
-		"- 找「某块里的链接/标题」：read mode=links 加 selector 限定到那个区块（如 #content_left），" +
-		"别整页拉 a 标签——导航、推荐、页脚会混进来，搜索结果反而被淹没。\n" +
-		"- 站点改版会让老选择器失效（百度结果块已不是 #content_left h3 a）：取不到就 mode=elements 看现在的结构，别反复换姿势猜。\n" +
-		"- 首次打开/冷启动可能很慢：timeoutMs 给 600000，不要用默认 20s 然后当成失败。\n" +
-		"- **核样式/坐标/可见性用 eval 读计算样式**（getComputedStyle、getBoundingClientRect）拿精确值，" +
-		"不要靠反复截图猜。截图只用于看整体观感与小元素细节，且必须给 selector 并写 note；" +
-		"同一画面不重复截。\n" +
-		"- 改了 html/body 的 zoom/transform/filter 会持续偏移后续所有坐标与截图，" +
-		"用完 eval 把它们置空。\n" +
-		"- 用户接管后写操作返回「用户已接管页面」：停下并如实告知，不要重试抢回。" +
-		"**只读操作照常可用**（read/screenshot/console/network/list）——用户接管期间想看页面现状，直接读，不用等释放。\n" +
-		"- 页面被 AI 锁住期间用户输入被屏蔽（人只能点「接管」）；锁保持到本轮结束或用户接管。\n" +
-		"- 界面操作走 DOM/选择器/键盘语义（如 __ezOne(sel).click()），不按截图估算的像素坐标点击——" +
-		"DPI、缩放、多显示器都会让坐标漂移。截图只用于确认状态与观感。\n" +
-		"- __ezOne 未命中返回 **null**：拿它取属性前先判空（`const el = __ezOne(sel); if (!el) ...`），" +
-		"否则 getComputedStyle(null) 报的是难懂的 \"parameter 1 is not of type 'Element'\"。\n" +
+		"- 查资料、操作网页走这里（与 terminal 分工：那是本机命令）。\n" +
+		"- 提到标签说 **label**（标签条上那行「网页标题 · 标签名」）；建标签 name 起可认的（查竞品、看文档）；" +
+		"入口 <$supper_url>browser://标签id</$supper_url>。\n" +
+		"- 观察用 read（给 selector 限定区域；mode=text 找不到就 mode=elements 探结构），改页面/点击用 eval，" +
+		"报错看 console，接口看 network。\n" +
+		"- 核样式/坐标/可见性用 eval 读 getComputedStyle/getBoundingClientRect，别靠截图猜；改过 zoom/transform 用完置空。\n" +
+		"- 首次打开/冷启动很慢：timeoutMs 给 600000，别用默认 20s 当失败。\n" +
+		"- 用户接管后写操作返回「用户已接管页面」：停下如实告知；只读操作照常可用。\n" +
+		"- 完整手册（读文本报错退路、links 淹没、null 判空等）：load_skill browser。\n" +
 		"</tool-guide>"
 }

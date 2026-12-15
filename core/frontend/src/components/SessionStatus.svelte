@@ -66,10 +66,14 @@
       background var(--dur-fast) var(--ease-out),
       color var(--dur-fast) var(--ease-out);
   }
-  .status-btn:hover,
-  .status-btn.on {
+  .status-btn:hover {
     background: var(--bg-soft);
     color: var(--fg);
+  }
+  .status-btn.on {
+    background: var(--sel-bg);
+    color: var(--fg);
+    box-shadow: var(--sel-shadow);
   }
   .status-btn svg {
     width: 14px;

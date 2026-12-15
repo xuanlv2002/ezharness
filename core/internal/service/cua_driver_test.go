@@ -70,9 +70,6 @@ func TestCuaDriver(t *testing.T) {
 			t.Logf("[%02d] bad step: %v", i, err)
 			continue
 		}
-		if _, has := m["background"]; !has {
-			req.Background = true
-		}
 		t0 := time.Now()
 		out, err := s.Do(req)
 		dur := time.Since(t0).Milliseconds()

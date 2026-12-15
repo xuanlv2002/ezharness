@@ -68,11 +68,10 @@ func skillsGuide(ctx context.Context, fsys osfs.OS, st domain.Settings) string {
 		}
 		fmt.Fprintf(&b, "\n- %s%s: %s", sk.Name, mark, desc)
 	}
-	// 停用的只报名字（省上下文）：存在但 load_skill 会拒绝，模型不去调用也不会翻目录找
+	// 停用的不逐条当条目列（怕模型误认为可用）：一行简单写完名字
+	slices.Sort(offNames)
 	if len(offNames) > 0 {
-		slices.Sort(offNames)
-		b.WriteString("\n已停用（存在但不可用，load_skill 会拒绝，不要尝试；用户需要时会在技能页启用）：" +
-			strings.Join(offNames, "、"))
+		b.WriteString("\n未启用（不可用，load_skill 会拒绝，不要尝试；用户需要时会在技能页启用）：" + strings.Join(offNames, "、"))
 	}
 	b.WriteString("\n</tool-guide>")
 	return b.String()

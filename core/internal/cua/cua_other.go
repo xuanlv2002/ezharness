@@ -37,42 +37,27 @@ type Window struct {
 func ListWindows() []Window                         { return nil }
 func FindWindow(app, title string) (Window, error)  { return Window{}, ErrUnsupported }
 func ActivateApp(app, title string) (Window, error) { return Window{}, ErrUnsupported }
-func Screenshot(app, title string, background bool) ([]byte, Window, bool, error) {
-	return nil, Window{}, false, ErrUnsupported
+func Screenshot(app, title string) ([]byte, Window, error) {
+	return nil, Window{}, ErrUnsupported
 }
-func Click(app, title string, x, y int, button string, count int, background bool) error {
-	return ErrUnsupported
-}
-func Drag(app, title string, x1, y1, x2, y2 int, button string, background bool) error {
-	return ErrUnsupported
-}
-func Scroll(app, title string, x, y, amount int, background bool) error { return ErrUnsupported }
-func Type(app, title, text string, background bool) error               { return ErrUnsupported }
-func Key(app, title, keys string, background bool) error                { return ErrUnsupported }
+func Click(app, title string, x, y int, button string, count int) error { return ErrUnsupported }
+func Drag(app, title string, x1, y1, x2, y2 int, button string) error   { return ErrUnsupported }
+func Scroll(app, title string, x, y, amount int) error                  { return ErrUnsupported }
+func Type(app, title, text string) error                                { return ErrUnsupported }
+func Key(app, title, keys string) error                                 { return ErrUnsupported }
 func Peek(app, title string) (*image.RGBA, Window, error) {
 	return nil, Window{}, ErrUnsupported
 }
-func Snapshot(app, title string, background bool) (*image.RGBA, Window, bool, error) {
-	return nil, Window{}, false, ErrUnsupported
+func Snapshot(app, title string) (*image.RGBA, Window, error) {
+	return nil, Window{}, ErrUnsupported
 }
-func EncodePNG(img *image.RGBA) ([]byte, error)                { return nil, ErrUnsupported }
-func Diff(a, b *image.RGBA) Change                             { return Change{} }
-func Hover(app, title string, x, y int, background bool) error { return ErrUnsupported }
-func MouseDown(app, title string, x, y int, button string, background bool) error {
-	return ErrUnsupported
+func EncodePNG(img *image.RGBA) ([]byte, error) { return nil, ErrUnsupported }
+func Diff(a, b *image.RGBA) Change              { return Change{} }
+func HitTest(app, title string, x, y int) (HitInfo, error) {
+	return HitInfo{}, ErrUnsupported
 }
-func MouseMove(app, title string, x, y int, button string, steps, durationMs int, background bool) error {
-	return ErrUnsupported
-}
-func MouseUp(app, title string, x, y int, button string, background bool) error {
-	return ErrUnsupported
-}
-func DragEx(app, title string, x1, y1, x2, y2 int, button string, steps, durationMs int, background bool) error {
-	return ErrUnsupported
-}
-func HitTest(app, title string, x, y int) (HitInfo, error) { return HitInfo{}, ErrUnsupported }
-func ClipboardGet() (string, error)                        { return "", ErrUnsupported }
-func ClipboardSet(text string) error                       { return ErrUnsupported }
+func ClipboardGet() (string, error)  { return "", ErrUnsupported }
+func ClipboardSet(text string) error { return ErrUnsupported }
 func Elements(app, title string, max int, role, name string) ([]Element, Window, error) {
 	return nil, Window{}, ErrUnsupported
 }
@@ -81,9 +66,12 @@ func FindElement(app, title, role, name string) (Element, []Element, Window, err
 }
 func OCR(pngPath, lang string) (OCRResult, error) { return OCRResult{}, ErrUnsupported }
 func ScreenShot() ([]byte, ScreenRect, error)     { return nil, ScreenRect{}, ErrUnsupported }
-func SelfDrawnClass(cls string) bool              { return false }
 func PeekWin(w Window) (*image.RGBA, error)       { return nil, ErrUnsupported }
-func CaptureWin(w Window, background bool) ([]byte, Window, bool, error) {
-	return nil, Window{}, false, ErrUnsupported
+func CaptureWin(w Window) ([]byte, Window, error) {
+	return nil, Window{}, ErrUnsupported
 }
 func HitTestWin(w Window, x, y int) HitInfo { return HitInfo{} }
+
+/* StartEscHook / ArmEsc：非 Windows 无接管态截图钩子，空实现。 */
+func StartEscHook(fn func()) {}
+func ArmEsc(on bool)         {}

@@ -1020,7 +1020,7 @@
 
   {#if section === 'sessions'}
   <!-- ── 会话：完整会话树（目录式）── -->
-  <section>
+  <section class="tree-sec">
     <header>
       <div>
         <h2 title="完整会话树：一级 = 分支（⑂ 为分叉新线），线内向下是压缩世代；已归档不再参与恢复。"
@@ -1403,16 +1403,7 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    /* 全宽滚动容器（滚动条贴窗口右缘）；内容由直接子项各自限宽居中 */
-    overflow-y: auto;
-    padding: 40px 48px 60px;
-    display: flex;
-    flex-direction: column;
-    gap: 34px;
-  }
+
   h1 {
     font-size: var(--font-size-page);
     font-weight: 700;
@@ -1842,7 +1833,8 @@
     padding: 9px 12px;
   }
   .file.proj.open {
-    background: var(--accent-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .projrow {
     flex: 1;
@@ -2266,14 +2258,19 @@
 
   /* 话题记忆：目录式会话树。导轨列(guide)按祖先层级等宽排列，
      竖线贯穿同级节点——折叠的子树不渲染行，导轨天然连续不错位 */
-  /* 会话树限高内部滚动：条目再多也不把整页顶长 */
+  /* 会话树填满剩余高度（列表内部滚动）：页面下半不再空一大截 */
+  .tree-sec {
+    flex: 1;
+    min-height: 0;
+  }
   .treelist {
     display: flex;
     flex-direction: column;
+    flex: 1;
+    min-height: 0;
     border: 1px solid var(--line);
     border-radius: 12px;
     padding: 0 0 4px;
-    max-height: 50vh;
     overflow-x: hidden;
     overflow-y: auto;
   }
@@ -2306,7 +2303,7 @@
     background: var(--bg-soft);
   }
   .trow.cur {
-    background: color-mix(in srgb, var(--accent) 7%, var(--bg));
+    background: var(--sel-bg);
   }
   /* 根部行吸附在滚动区顶部，展开长树时始终可见 */
   .trow.root {
@@ -2697,7 +2694,8 @@
     background: var(--bg-soft);
   }
   .tslrow.picked {
-    background: var(--accent-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .tslnm {
     font-family: var(--font-mono);
@@ -2745,7 +2743,8 @@
     background: var(--bg-soft);
   }
   .tspan.picked {
-    background: var(--accent-soft);
+    background: var(--sel-bg);
+    box-shadow: var(--sel-shadow);
   }
   .tname {
     font-family: var(--font-mono);

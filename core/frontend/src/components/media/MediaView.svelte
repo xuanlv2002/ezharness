@@ -25,7 +25,7 @@
   })
 </script>
 
-<div class="page">
+<div class="page page-fixed">
   <header class="head">
     <div class="title">
       <h1>多媒体</h1>
@@ -51,14 +51,7 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    overflow: hidden;
-    padding: 40px 48px 60px;
-    display: flex;
-    flex-direction: column;
-  }
+
   .head {
     flex: none;
     display: flex;
@@ -99,10 +92,10 @@
     cursor: pointer;
   }
   .tabs button.on {
-    background: var(--bg);
+    background: var(--sel-bg);
     color: var(--fg);
     font-weight: 600;
-    box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+    box-shadow: var(--sel-shadow);
   }
   .pane {
     flex: 1;
@@ -124,8 +117,6 @@
     font-size: var(--font-size-ui);
   }
   @media (max-width: 760px) {
-    .page {
-      padding: 24px 18px 40px;
-    }
+
   }
 </style>

@@ -223,6 +223,7 @@ func (t *TopicService) Fork(ctx context.Context, sourceID string, anchor int) (*
 		Messages:     append([]types.Message(nil), src.Messages[:anchor]...),
 		SystemPrompt: src.SystemPrompt,
 		SystemBase:   src.SystemBase,
+		SystemGuides: src.SystemGuides,
 		SummaryBlock: src.SummaryBlock,
 		Model:        src.Model,
 		TargetID:     src.ID,
