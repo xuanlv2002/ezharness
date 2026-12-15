@@ -287,36 +287,36 @@ func renderResChange(items []string, l resChangeLists) string {
 	for _, it := range items {
 		b.WriteString("\n- " + it)
 	}
-	b.WriteString("\n变更后清单（停用的只列名不可用，详细描述只写启用的；以此为准，不要读取 memory/skills、mcp.json、callbacks.json、apps 目录来发现）：")
-	if len(l.skills) > 0 {
+	b.WriteString("\n变更后清单（全部已配置的资源：启用的带描述，停用的只列名并标「已停用」不可用；以此为准，不要读取 memory/skills、mcp.json、callbacks.json、apps 目录来发现）：")
+	if len(l.skills) > 0 || len(l.skillsOff) > 0 {
 		for _, s := range l.skills {
 			b.WriteString("\navailable_skill: " + s.Name + " - " + descOrNone(s.Desc))
+		}
+		for _, n := range l.skillsOff {
+			b.WriteString("\navailable_skill: " + n + "（已停用）")
 		}
 	} else {
 		b.WriteString("\navailable_skill: （无）")
 	}
-	if len(l.skillsOff) > 0 {
-		b.WriteString("\navailable_skill_off: " + strings.Join(l.skillsOff, "、") + "（已停用，load_skill 会拒绝）")
-	}
-	if len(l.mcps) > 0 {
+	if len(l.mcps) > 0 || len(l.mcpsOff) > 0 {
 		for _, m := range l.mcps {
 			b.WriteString("\navailable_mcp: " + m.Name + " - " + descOrNone(m.Desc))
+		}
+		for _, n := range l.mcpsOff {
+			b.WriteString("\navailable_mcp: " + n + "（已停用）")
 		}
 	} else {
 		b.WriteString("\navailable_mcp: （无）")
 	}
-	if len(l.mcpsOff) > 0 {
-		b.WriteString("\navailable_mcp_off: " + strings.Join(l.mcpsOff, "、") + "（已停用）")
-	}
-	if len(l.models) > 0 {
-		var names []string
+	if len(l.models) > 0 || len(l.modelsOff) > 0 {
 		for _, m := range l.models {
-			names = append(names, m.Name+"（"+descOrNone(m.Desc)+"）")
+			b.WriteString("\navailable_model: " + m.Name + "（" + descOrNone(m.Desc) + "）")
 		}
-		b.WriteString("\navailable_model: " + strings.Join(names, "、"))
-	}
-	if len(l.modelsOff) > 0 {
-		b.WriteString("\navailable_model_off: " + strings.Join(l.modelsOff, "、") + "（已停用）")
+		for _, n := range l.modelsOff {
+			b.WriteString("\navailable_model: " + n + "（已停用）")
+		}
+	} else {
+		b.WriteString("\navailable_model: （无）")
 	}
 	if len(l.apps) > 0 {
 		for _, a := range l.apps {

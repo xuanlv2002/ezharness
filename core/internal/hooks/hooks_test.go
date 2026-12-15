@@ -203,6 +203,38 @@ func TestRemindResChangeInsertedBeforeStatus(t *testing.T) {
 	}
 }
 
+/* resource_change 清单：全部资源都列，停用的逐条标「（已停用）」（与技能一致）。 */
+func TestResChangeListsDisabledInline(t *testing.T) {
+	ctx := context.Background()
+	fsys := memFS{}
+	_ = fsys.Write(ctx, "memory/skills/pdf/SKILL.md", []byte("---\nname: pdf\ndescription: PDF 处理\n---\n步骤"))
+	store := NewStore(fsys, "t1")
+	mcpOn := func() []StatusMcp { return []StatusMcp{{Name: "ctx7", Desc: "查库文档"}} }
+	h := NewRemind(fsys, store, func() int { return 0 }, 1000, mcpOn, nil, nil, nil)
+	h.SetMcpOff(func() []string { return nil })
+	s1 := newTestState([]types.Message{{Role: types.RoleUser, Content: "q1"}})
+	if err := h.OnStart(ctx, s1); err != nil {
+		t.Fatal(err)
+	}
+	// 新增一个停用的 MCP → 条目带「已停用」，清单里逐条列名标「（已停用）」且不带描述
+	mcpOn = func() []StatusMcp { return []StatusMcp{{Name: "ctx7", Desc: "查库文档"}} }
+	h.SetMcpOff(func() []string { return []string{"old-mcp"} })
+	s2 := newTestState([]types.Message{{Role: types.RoleUser, Content: "q1"}, {Role: types.RoleUser, Content: "q2"}})
+	if err := h.OnStart(ctx, s2); err != nil {
+		t.Fatal(err)
+	}
+	change := s2.Messages[1].Content
+	if !strings.Contains(change, "新增MCP 服务 old-mcp（已停用）") {
+		t.Fatalf("new-disabled item should be marked: %q", change)
+	}
+	if !strings.Contains(change, "available_mcp: old-mcp（已停用）") || strings.Contains(change, "available_mcp_off") {
+		t.Fatalf("disabled mcp should be an inline line: %q", change)
+	}
+	if !strings.Contains(change, "available_mcp: ctx7 - 查库文档") {
+		t.Fatalf("enabled mcp line missing: %q", change)
+	}
+}
+
 /* 无变更轮次零 resource_change（不浮夸）。 */
 func TestRemindNoChangeNoMessage(t *testing.T) {
 	ctx := context.Background()
@@ -337,7 +369,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := state2.Messages[1].Content
-	if !strings.Contains(change, "停用技能 pdf") || strings.Contains(change, "available_skill: pdf") {
+	if !strings.Contains(change, "停用技能 pdf") || !strings.Contains(change, "available_skill: pdf（已停用）") || strings.Contains(change, "available_skill: pdf - PDF 处理") {
 		t.Fatalf("disable round wrong: %q", change)
 	}
 
@@ -347,7 +379,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change3 := state3.Messages[1].Content
-	if !strings.Contains(change3, "启用技能 pdf") || !strings.Contains(change3, "available_skill: pdf") {
+	if !strings.Contains(change3, "启用技能 pdf") || !strings.Contains(change3, "available_skill: pdf - PDF 处理") {
 		t.Fatalf("enable round wrong: %q", change3)
 	}
 }

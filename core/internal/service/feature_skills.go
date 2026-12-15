@@ -48,7 +48,8 @@ func skillsGuide(ctx context.Context, fsys osfs.OS, st domain.Settings) string {
 	b.WriteString("<tool-guide>\n# 技能 load_skill\n")
 	b.WriteString("（技能清单，以此为准，不要读取 skills 目录来发现；使用前先 load_skill 获取完整指令与脚本路径。" +
 		"正文在 " + memRoot + "/skills/<名>/SKILL.md，可用文件工具编辑，改动下个 session 生效；" +
-		"轮内变更（新增/移除/启用/停用）见 <resource_change>。标注〔内建〕的技能随应用分发，正文同样可 load_skill 查看）")
+		"轮内变更（新增/移除/启用/停用）见 <resource_change>。标注〔内建〕的技能随应用分发，正文同样可 load_skill 查看。" +
+		"停用项只列名不可用，load_skill 会拒绝，不要尝试；用户需要时会在技能页启用）")
 	if len(skills) == 0 {
 		b.WriteString("\n（暂无技能）")
 	}
@@ -68,11 +69,10 @@ func skillsGuide(ctx context.Context, fsys osfs.OS, st domain.Settings) string {
 		}
 		fmt.Fprintf(&b, "\n- %s%s: %s", sk.Name, mark, desc)
 	}
-	// 停用的只报名字（省上下文）：存在但 load_skill 会拒绝，模型不去调用也不会翻目录找
-	if len(offNames) > 0 {
-		slices.Sort(offNames)
-		b.WriteString("\n已停用（存在但不可用，load_skill 会拒绝，不要尝试；用户需要时会在技能页启用）：" +
-			strings.Join(offNames, "、"))
+	// 停用的只列名字并标「已停用」（存在但不可用）——有/没有与启用/停用是两件事
+	slices.Sort(offNames)
+	for _, n := range offNames {
+		b.WriteString("\n- " + n + "（已停用）")
 	}
 	b.WriteString("\n</tool-guide>")
 	return b.String()

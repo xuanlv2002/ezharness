@@ -2,6 +2,7 @@
 package service
 
 import (
+	"context"
 	"strings"
 
 	"github.com/xuanlv2002/ezloop/hook"
@@ -16,20 +17,30 @@ func mcpFeatureGuides(env featureEnv) []hook.Hook {
 }
 
 /*
-mcpGuide MCP 服务清单段：只列服务与入口。调用纪律见 mcp_router 工具指南，
-页面/脚本直调的用法唯一归属在 open-api 技能（机制）。
+mcpGuide MCP 服务清单段：列出全部已配置的 server——启用的带描述，停用的只列
+名字并标注「已停用」（存在但不可调用；mcp_router 调它会拒绝）。与技能的清单
+处理一致：有/没有（是否配置）与启用/停用是两件事，停用的不是不存在。
+调用纪律见 mcp_router 工具指南，页面/脚本直调的用法唯一归属在 open-api 技能。
 */
 func mcpGuide(fsys osfs.OS) string {
-	lines := mcpListLines(fsys)
+	f := loadMcpFileOrNil(context.Background(), fsys)
 	var b strings.Builder
 	b.WriteString("<tool-guide>\n# MCP\n")
 	b.WriteString("（MCP 服务清单即其他提示中提到的 <mcp> 段，以此为准，不要读取 mcp.json 来发现；经 mcp_router 调用——用法见下方 mcp_router 工具指南；" +
-		"页面/脚本直调走 open-api 技能；轮内变更见 <resource_change>）")
-	if len(lines) == 0 {
-		b.WriteString("\n（当前无已启用的 MCP 服务）")
+		"页面/脚本直调走 open-api 技能；轮内变更见 <resource_change>。停用项只列名不可调用）")
+	if f == nil || len(f.Servers) == 0 {
+		b.WriteString("\n（暂无 MCP 服务）")
 	} else {
-		for _, l := range lines {
-			b.WriteString("\n" + l)
+		for _, srv := range f.Servers {
+			if !srv.IsEnabled() {
+				b.WriteString("\n- " + srv.Name + "（已停用）")
+				continue
+			}
+			desc := srv.Description
+			if desc == "" {
+				desc = "（无描述）"
+			}
+			b.WriteString("\n- " + srv.Name + ": " + desc)
 		}
 	}
 	b.WriteString("\n</tool-guide>")

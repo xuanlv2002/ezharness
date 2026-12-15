@@ -883,26 +883,7 @@ func briefSeg(s string, max int) string {
 	return s
 }
 
-/* mcpListLines 返回启用 server 的"名: 描述"清单。 */
-func mcpListLines(fsys osfs.OS) []string {
-	f := loadMcpFileOrNil(context.Background(), fsys)
-	if f == nil {
-		return nil
-	}
-	var out []string
-	for _, srv := range f.Servers {
-		if srv.IsEnabled() {
-			desc := srv.Description
-			if desc == "" {
-				desc = "（无描述）"
-			}
-			out = append(out, "- "+srv.Name+": "+desc)
-		}
-	}
-	return out
-}
-
-/* mcpStatusList 返回 MCP 清单（remind 变更基线与 available 清单用）。 */
+/* mcpStatusList 返回启用的 MCP 清单（remind 变更基线与 available 清单用）。 */
 func mcpStatusList(fsys osfs.OS) []hooks.StatusMcp {
 	f := loadMcpFileOrNil(context.Background(), fsys)
 	if f == nil {
