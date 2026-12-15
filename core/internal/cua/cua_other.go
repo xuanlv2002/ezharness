@@ -21,21 +21,25 @@ func Supported() bool { return false }
 
 /* Window 与 Windows 实现同形（跨平台共用结构）。 */
 type Window struct {
-	App        string `json:"app"`
-	Title      string `json:"title"`
-	PID        uint32 `json:"pid"`
-	X          int    `json:"x"`
-	Y          int    `json:"y"`
-	Width      int    `json:"w"`
-	Height     int    `json:"h"`
-	Foreground bool   `json:"foreground,omitempty"`
-	Minimized  bool   `json:"minimized,omitempty"`
-	Dialog     bool   `json:"dialog,omitempty"`
-	Class      string `json:"class,omitempty"`
+	App        string   `json:"app"`
+	Title      string   `json:"title"`
+	PID        uint32   `json:"pid"`
+	X          int      `json:"x"`
+	Y          int      `json:"y"`
+	Width      int      `json:"w"`
+	Height     int      `json:"h"`
+	Foreground bool     `json:"foreground,omitempty"`
+	Minimized  bool     `json:"minimized,omitempty"`
+	Dialog     bool     `json:"dialog,omitempty"`
+	Class      string   `json:"class,omitempty"`
+	Hosted     []string `json:"hosted,omitempty"` // UWP 宿主窗口子控件里的真实应用 exe（仅 Windows 有值）
 }
 
-func ListWindows() []Window                         { return nil }
-func FindWindow(app, title string) (Window, error)  { return Window{}, ErrUnsupported }
+func ListWindows() []Window                        { return nil }
+func FindWindow(app, title string) (Window, error) { return Window{}, ErrUnsupported }
+func FindWindowLoose(app, title string) (Window, error) {
+	return Window{}, ErrUnsupported
+}
 func ActivateApp(app, title string) (Window, error) { return Window{}, ErrUnsupported }
 func Screenshot(app, title string) ([]byte, Window, error) {
 	return nil, Window{}, ErrUnsupported
