@@ -172,10 +172,37 @@ export type Block = { uid: number } & (
   | { kind: 'trim'; text: string; full?: string }
   | { kind: 'archive'; text: string; summary: string }
   | { kind: 'status'; text: string; data: StatusPayload | null }
-  | { kind: 'resourcechange'; items: string[] }
+  | { kind: 'resourcechange'; sections: ResChangeSection[] }
   | { kind: 'endtick'; icon: string; title: string }
   | { kind: 'imgload'; paths: string[]; notes?: string[]; images?: ImagePayload[] }
 )
+
+export interface ResChangeSection {
+  tag: string
+  lines: string[]
+}
+
+/* parseResChange 从 <resource_change> 消息正文解析分标签变更段：
+   <skill_change>…</skill_change> 这样的内部标签各成一段（外层 resource_change 除外）；
+   旧格式（单个 "- " 条目行、无内部标签）回退为单段。 */
+function parseResChange(content: string): ResChangeSection[] {
+  const i = content.indexOf('<resource_change>')
+  const inner = (i >= 0 ? content.slice(i + '<resource_change>'.length) : content)
+    .replace(/<\/resource_change>[\s\S]*$/, '')
+  const sections: ResChangeSection[] = []
+  for (const m of inner.matchAll(/<([a-z_]+)>\n?([\s\S]*?)<\/\1>/g)) {
+    const tag = m[1]
+    if (tag === 'resource_change' || !tag.endsWith('_change')) continue
+    const lines = m[2]
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+    if (lines.length) sections.push({ tag, lines })
+  }
+  if (sections.length) return sections
+  const legacy = [...inner.matchAll(/^- (.+)$/gm)].map((x) => x[1].trim()).filter(Boolean)
+  return legacy.length ? [{ tag: '', lines: legacy.map((l) => `- ${l}`) }] : []
+}
 
 export interface TotalUsage {
   prompt: number
@@ -737,10 +764,8 @@ class AppStore {
             out.push({ kind: 'status', uid: this.nuid(), text: m.content, data: null })
           }
         } else if (m.content.includes('<resource_change>')) {
-          // 资源变更记录：remind 变更段按需插入（实时由 resource.change 事件渲染；
-          // available_ 清单行不带 "- " 前缀，正则天然忽略，只取变更条目）
-          const items = [...m.content.matchAll(/^- (.+)$/gm)].map((x) => x[1].trim()).filter(Boolean)
-          if (items.length) out.push({ kind: 'resourcechange', uid: this.nuid(), items })
+          const sections = parseResChange(m.content)
+          if (sections.length) out.push({ kind: 'resourcechange', uid: this.nuid(), sections })
         } else if (m.content.includes('<reference_file>')) {
           /* 引用记录独立成块（与用户输入各一条消息，不合并）。标签体是
           纯 JSON：refs[].items 空 = 整文件引用（附件 chips），非空 =
@@ -2394,16 +2419,31 @@ class AppStore {
         break
       }
       case 'resource.change': {
-        // 资源变更（remind 变更段推送，单一来源）：变更卡插到本轮 user 块前 +
+        // 资源变更（remind 变更段推送，单一来源）：按标签分组插到本轮 user 块前 +
         // 右上角 StatusCard 同步行。resource.change 不可回放（replayable 排除），
         // 断线重连靠历史 <resource_change> 消息重建。
         if (ev.forkId) break
-        const items: string[] = Array.isArray(ev.data) ? ev.data : []
-        if (!items.length) break
-        this.liveChanges = items
-        this.insertBeforeLastUser({ kind: 'resourcechange', uid: this.nuid(), items })
+        const raw = Array.isArray(ev.data) ? (ev.data as unknown[]) : []
+        const sections: ResChangeSection[] = []
+        for (const it of raw) {
+          if (typeof it === 'string') {
+            if (!sections.length) sections.push({ tag: '', lines: [] })
+            sections[sections.length - 1].lines.push(it)
+          } else if (it && typeof it === 'object' && Array.isArray((it as ResChangeSection).lines)) {
+            const s = it as ResChangeSection
+            sections.push({ tag: String(s.tag ?? ''), lines: s.lines.map((x) => String(x)) })
+          }
+        }
+        if (!sections.length) break
+        const items = sections.flatMap((s) => s.lines)
+        this.liveChanges = sections
+          .map((s) => s.lines.filter((l) => l.startsWith('- ')).map((l) => l.slice(2)).join('；'))
+          .filter(Boolean)
+        this.insertBeforeLastUser({ kind: 'resourcechange', uid: this.nuid(), sections })
         // 记忆变更进通知栏（本地条目，点击打开记忆页确认）
-        const memItems = items.filter((s) => /^(新增|更新|移除)(项目)?记忆 /.test(s))
+        const memItems = items
+          .map((s) => (s.startsWith('- ') ? s.slice(2) : s))
+          .filter((s) => /^(新增|更新|移除)(项目)?记忆 /.test(s))
         if (memItems.length) {
           this.notices = [
             {

@@ -186,18 +186,18 @@ func TestRemindResChangeInsertedBeforeStatus(t *testing.T) {
 		t.Fatalf("messages = %d, want 4: %+v", len(state2.Messages), state2.Messages)
 	}
 	change := state2.Messages[1].Content
-	if !strings.Contains(change, "新增技能 pdf") {
+	if !strings.Contains(change, "新增技能 pdf：PDF 处理") {
 		t.Fatalf("resource_change missing: %q", change)
 	}
-	if !strings.Contains(change, "available_skill: pdf - PDF 处理") {
-		t.Fatalf("available_skill line missing: %q", change)
+	if !strings.Contains(change, "<skill_change>") {
+		t.Fatalf("skill_change tag missing: %q", change)
 	}
-	// 清单只附本轮有变化的类别：MCP 没变不再重复整份清单
-	if strings.Contains(change, "available_mcp: ctx7") {
-		t.Fatalf("unchanged mcp list should not be repeated: %q", change)
+	if avail := availableLine(change, "available_skills:"); !strings.Contains(avail, "pdf") {
+		t.Fatalf("available_skills line missing pdf: %q", change)
 	}
-	if !strings.Contains(change, "## 技能") {
-		t.Fatalf("group heading missing: %q", change)
+	// 只有变化的类别才有标签，MCP 没变不出 mcp_change 标签
+	if strings.Contains(change, "<mcp_change>") || strings.Contains(change, "available_mcps:") {
+		t.Fatalf("unchanged mcp must not be reported: %q", change)
 	}
 	if !strings.Contains(change, "<"+ResChangeTag+">") || strings.Contains(change, "<res_change>") {
 		t.Fatalf("tag must be %s: %q", ResChangeTag, change)
@@ -231,11 +231,11 @@ func TestResChangeListsDisabledInline(t *testing.T) {
 	if !strings.Contains(change, "新增MCP 服务 old-mcp（已停用）") {
 		t.Fatalf("new-disabled item should be marked: %q", change)
 	}
-	if !strings.Contains(change, "MCP 服务未启用（不可调用，不要尝试）：old-mcp") || strings.Contains(change, "available_mcp: old-mcp") {
-		t.Fatalf("disabled mcp should be one simple line (not an available entry): %q", change)
+	if !strings.Contains(change, "disabled_mcps: old-mcp") {
+		t.Fatalf("disabled mcp should be listed in disabled_mcps: %q", change)
 	}
-	if !strings.Contains(change, "available_mcp: ctx7 - 查库文档") {
-		t.Fatalf("enabled mcp line missing: %q", change)
+	if avail := availableLine(change, "available_mcps:"); avail != "available_mcps: ctx7" {
+		t.Fatalf("available_mcps should list enabled names only: %q", avail)
 	}
 }
 
@@ -373,7 +373,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := state2.Messages[1].Content
-	if !strings.Contains(change, "停用技能 pdf") || strings.Contains(change, "available_skill: pdf") || !strings.Contains(change, "技能未启用（不可用，load_skill 会拒绝，不要尝试）：pdf") {
+	if !strings.Contains(change, "停用技能 pdf") || strings.Contains(availableLine(change, "available_skills:"), "pdf") || !strings.Contains(change, "disabled_skills: pdf") {
 		t.Fatalf("disable round wrong: %q", change)
 	}
 
@@ -383,7 +383,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change3 := state3.Messages[1].Content
-	if !strings.Contains(change3, "启用技能 pdf") || !strings.Contains(change3, "available_skill: pdf - PDF 处理") {
+	if !strings.Contains(change3, "启用技能 pdf：PDF 处理") || !strings.Contains(availableLine(change3, "available_skills:"), "pdf") {
 		t.Fatalf("enable round wrong: %q", change3)
 	}
 }
@@ -433,4 +433,14 @@ func TestRemindModelSwitchChange(t *testing.T) {
 	if !strings.Contains(change, "切换模型到 m-b（不支持视觉）") {
 		t.Fatalf("model switch change missing: %q", change)
 	}
+}
+
+/* availableLine 取 resource_change 文本里以 prefix 开头的可用清单行（找不到返回空串）。 */
+func availableLine(content, prefix string) string {
+	for _, l := range strings.Split(content, "\n") {
+		if strings.HasPrefix(l, prefix) {
+			return l
+		}
+	}
+	return ""
 }

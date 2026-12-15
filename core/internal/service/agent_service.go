@@ -441,6 +441,8 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if freezeGuides {
 		sys.SetGuides(strings.Join(guideTexts, "\n\n"))
 	}
+	// 工具表基线：能力开关后工具增删经 <tool_change> 告知会话
+	remindHook.SetToolList(func() []string { return slices.Clone(toolNames) })
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
 	agentHooks := []hook.Hook{
 		sys, // startHooks 首位：system 唯一来源（base+身份+摘要+冻结 guide 附录）

@@ -125,7 +125,7 @@
             {:else if seg.b.kind === 'status'}
               <StatusTagCard data={seg.b.data} raw={seg.b.text} />
             {:else if seg.b.kind === 'resourcechange'}
-              <ResChangeCard items={seg.b.items} />
+              <ResChangeCard sections={seg.b.sections} />
             {:else if seg.b.kind === 'note'}
               <div class="note">
                 <span class="line"></span>
