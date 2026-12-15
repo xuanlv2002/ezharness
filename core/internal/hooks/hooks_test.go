@@ -227,8 +227,8 @@ func TestResChangeListsDisabledInline(t *testing.T) {
 	if !strings.Contains(change, "新增MCP 服务 old-mcp（已停用）") {
 		t.Fatalf("new-disabled item should be marked: %q", change)
 	}
-	if !strings.Contains(change, "available_mcp: old-mcp（已停用）") || strings.Contains(change, "available_mcp_off") {
-		t.Fatalf("disabled mcp should be an inline line: %q", change)
+	if !strings.Contains(change, "MCP 服务未启用（不可调用，不要尝试）：old-mcp") || strings.Contains(change, "available_mcp: old-mcp") {
+		t.Fatalf("disabled mcp should be one simple line (not an available entry): %q", change)
 	}
 	if !strings.Contains(change, "available_mcp: ctx7 - 查库文档") {
 		t.Fatalf("enabled mcp line missing: %q", change)
@@ -369,7 +369,7 @@ func TestRemindSkillToggleChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := state2.Messages[1].Content
-	if !strings.Contains(change, "停用技能 pdf") || !strings.Contains(change, "available_skill: pdf（已停用）") || strings.Contains(change, "available_skill: pdf - PDF 处理") {
+	if !strings.Contains(change, "停用技能 pdf") || strings.Contains(change, "available_skill: pdf") || !strings.Contains(change, "技能未启用（不可用，load_skill 会拒绝，不要尝试）：pdf") {
 		t.Fatalf("disable round wrong: %q", change)
 	}
 

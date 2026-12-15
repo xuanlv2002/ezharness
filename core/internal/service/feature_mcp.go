@@ -27,13 +27,14 @@ func mcpGuide(fsys osfs.OS) string {
 	var b strings.Builder
 	b.WriteString("<tool-guide>\n# MCP\n")
 	b.WriteString("（MCP 服务清单即其他提示中提到的 <mcp> 段，以此为准，不要读取 mcp.json 来发现；经 mcp_router 调用——用法见下方 mcp_router 工具指南；" +
-		"页面/脚本直调走 open-api 技能；轮内变更见 <resource_change>。停用项只列名不可调用）")
+		"页面/脚本直调走 open-api 技能；轮内变更见 <resource_change>）")
 	if f == nil || len(f.Servers) == 0 {
 		b.WriteString("\n（暂无 MCP 服务）")
 	} else {
+		var offNames []string
 		for _, srv := range f.Servers {
 			if !srv.IsEnabled() {
-				b.WriteString("\n- " + srv.Name + "（已停用）")
+				offNames = append(offNames, srv.Name)
 				continue
 			}
 			desc := srv.Description
@@ -41,6 +42,9 @@ func mcpGuide(fsys osfs.OS) string {
 				desc = "（无描述）"
 			}
 			b.WriteString("\n- " + srv.Name + ": " + desc)
+		}
+		if len(offNames) > 0 {
+			b.WriteString("\n未启用（不可调用，列名仅供识别，不要尝试）：" + strings.Join(offNames, "、"))
 		}
 	}
 	b.WriteString("\n</tool-guide>")

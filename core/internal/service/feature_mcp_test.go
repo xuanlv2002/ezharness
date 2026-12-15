@@ -27,8 +27,8 @@ func TestMcpGuideListsAllServers(t *testing.T) {
 	if !strings.Contains(g, "- ctx7: 查库文档") {
 		t.Fatalf("enabled server missing: %s", g)
 	}
-	if !strings.Contains(g, "- windows-mcp（已停用）") {
-		t.Fatalf("disabled server should be listed as 已停用: %s", g)
+	if !strings.Contains(g, "未启用（不可调用，列名仅供识别，不要尝试）：windows-mcp") {
+		t.Fatalf("disabled server should be one simple line: %s", g)
 	}
 	if strings.Contains(g, "windows-mcp: ") {
 		t.Fatalf("disabled server should not carry description: %s", g)
@@ -41,8 +41,8 @@ func TestSkillsGuideListsDisabledInline(t *testing.T) {
 	st := domain.DefaultSettings()
 	st.DisabledSkills = []string{"quick-app"}
 	g := skillsGuide(context.Background(), osfs.OS{}, st)
-	if !strings.Contains(g, "- quick-app（已停用）") {
-		t.Fatalf("disabled skill should be listed inline as 已停用: %s", g)
+	if !strings.Contains(g, "未启用（不可用，load_skill 会拒绝，不要尝试；用户需要时会在技能页启用）：quick-app") {
+		t.Fatalf("disabled skill should be one simple line: %s", g)
 	}
 	if strings.Contains(g, "- quick-app〔内建〕") {
 		t.Fatalf("disabled skill should not appear as enabled: %s", g)
