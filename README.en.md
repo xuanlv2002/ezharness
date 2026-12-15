@@ -53,7 +53,7 @@ For styles and element lookups it prefers `eval` with computed values over guess
 
 Real application windows on your machine. Once authorized, it can screenshot a window, click, drag, scroll, type text and send key combos — look before acting, then take another screenshot to confirm.
 
-Permission follows the `computer` rule on the Security page: apps in the default allowlist (Notepad, Paint) run directly; anything else raises a confirmation card (app / action / purpose) first, and approving it adds the app to this session's authorized list — no second card for the same app in this session, and new branches do not inherit it.
+Permission follows the `computer` rule on the computer-use page: every session starts with a takeover confirmation card, and once you approve it the AI is in takeover — the screen shows a takeover indicator, read-only actions run directly, apps on the allowlist (Notepad, Paint by default) execute without further cards, and any other app raises an app authorization card (this session only / add to allowlist and approve / deny). Press Esc (or let the AI call `cancel`) to end takeover while the turn keeps running; approving an app once in a session skips the card for the same app, and new branches do not inherit it.
 
 <br clear="right">
 
