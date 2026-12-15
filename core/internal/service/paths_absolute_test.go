@@ -1,10 +1,13 @@
 package service
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"ezharness/core/internal/domain"
+	"ezharness/core/internal/osfs"
 	"ezharness/core/internal/tools"
 )
 
@@ -21,7 +24,7 @@ Support），拼出来的相对路径也打不开。
 func TestWorkspaceSectionPathsAreAbsolute(t *testing.T) {
 	/* 不能硬写 /abs/data：Windows 上那不是绝对路径（没盘符），
 	   拿它当基准只会把测试本身测挂。用平台自己的临时目录作基准。 */
-	base := workspaceSection(t.TempDir(), t.TempDir())
+	base := workspaceSection(t.TempDir(), t.TempDir(), nil)
 	for _, line := range strings.Split(base, "\n") {
 		if !strings.HasPrefix(line, "# - ") {
 			continue
@@ -63,8 +66,8 @@ func TestGuidesDoNotHandOutRelativePaths(t *testing.T) {
 		"term":     tools.TermGuide(),
 		"browser":  tools.BrowserGuide(),
 		"plan":     tools.PlanGuide(),
-		"callback": tools.CallbackGuide(),
-		"media":    tools.MediaGuide(),
+		"callback": callbacksGuide(context.Background(), osfs.OS{}, ""),
+		"media":    mediaGuide(domain.MediaConfig{}),
 	}
 	banned := []string{".ezloop/", "apps/", "memory/skills/", "workspace/", "./"}
 	for name, g := range guides {

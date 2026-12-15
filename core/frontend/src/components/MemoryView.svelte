@@ -14,11 +14,17 @@
   } from '../lib/api'
   import { store } from '../lib/store.svelte'
 
-  /* 记忆页：长期/能力记忆两个文件夹 + 会话树（按层懒加载，分支可回顾/切换/归档/删除） */
-  let { onNavigate }: { onNavigate?: (v: string) => void } = $props()
+  import MemoryCapabilityBanner from './CapabilityBanner.svelte'
+
+  /* 长期记忆/技能/会话三页共用：section 决定渲染哪一块（侧栏是三张独立菜单） */
+  let { onNavigate, section = 'longterm' }: { onNavigate?: (v: string) => void; section?: 'longterm' | 'skills' | 'sessions' } = $props()
 
   let cfg = $state<MemoryConfig | null>(null)
   let message = $state('')
+
+  /* 技能页：内建技能与用户技能分区展示 */
+  const builtinSkills = $derived((cfg?.skills.items ?? []).filter((s) => s.builtin))
+  const userSkills = $derived((cfg?.skills.items ?? []).filter((s) => !s.builtin))
 
   /* 会话树按层懒加载：根层每页 TREE_PAGE 条（“加载更多”翻页），
      子代点开哪层拉哪层；已拉过的层缓存在 tree 里，收起再展开不重拉。 */
@@ -86,20 +92,13 @@
      默认只留一行标识，需要时再展开 */
   let openForks = $state<Set<string>>(new Set())
 
-  /* 顶栏搜索跳转：滚动到能力记忆分区（消费后清空锚点） */
-  $effect(() => {
-    const anchor = store.jumpAnchor
-    if (!anchor.startsWith('memory:')) return
-    store.jumpAnchor = ''
-    const el = document.getElementById(`mem-${anchor.slice('memory:'.length)}`)
-    requestAnimationFrame(() => el?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
-  })
+  /* 顶栏搜索跳转到所选技能（滚动定位由浏览器锚点完成，保留空实现以兼容） */
 
-  /* 三段数据互不依赖：并发拉取；会话树先拉根层第一页，子代按需展开 */
+  /* 只拉当前页需要的数据：三份互不依赖，订阅后各自加载 */
   onMount(() => {
-    void loadConfig()
-    void loadRoots()
-    void loadLongterm()
+    if (section === 'longterm') void loadLongterm()
+    if (section === 'skills') void loadConfig()
+    if (section === 'sessions') void loadRoots()
   })
 
   async function loadConfig() {
@@ -625,6 +624,10 @@
 
   /* 技能管理：启停（乐观更新，失败回滚）与删除（confirm 后物理删目录） */
   async function toggleSkill(s: MemorySkillEntry) {
+    if (s.capabilityOff) {
+      store.showToast(`内建技能「${s.name}」随能力「${s.capabilityName || s.capability}」关闭，请先到「能力」页开启该能力`, 'err')
+      return
+    }
     const next = !s.enabled
     s.enabled = next
     try {
@@ -789,11 +792,19 @@
 </script>
 
 <div class="page">
-  <h1>记忆</h1>
+  {#if section === 'skills'}
+    <h1>技能</h1>
+  {:else if section === 'sessions'}
+    <h1>会话</h1>
+  {:else}
+    <h1>长期记忆</h1>
+    <MemoryCapabilityBanner cap="memory" />
+  {/if}
   {#if message}
     <p class="lead err">{message}</p>
   {/if}
 
+  {#if section === 'longterm'}
   <!-- ── 长期记忆（条目式，agent 的 memory 工具与本页同一存储）── -->
   <section>
     <header>
@@ -886,71 +897,100 @@
       </div>
     </div>
   </section>
+  {/if}
 
-  <!-- ── 能力记忆 ── -->
+  {#if section === 'skills'}
+  <!-- ── 技能：内建与用户技能分区展示 ── -->
+  {#snippet skillCard(s: MemorySkillEntry)}
+    <div
+      class="card"
+      class:off={!s.enabled}
+      role="button"
+      tabindex="0"
+      onclick={() => openSkillDetail(s)}
+      onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && openSkillDetail(s)}
+    >
+      <div class="card-top">
+        <div class="glyph">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l1.9 5.6L20 10l-5 3.6L16.5 20 12 16.6 7.5 20 9 13.6 4 10l6.1-1.4L12 3z" />
+          </svg>
+        </div>
+        <div class="card-ops">
+          {#if !s.builtin}
+            <button
+              class="del"
+              title="删除技能"
+              onclick={(e) => {
+                e.stopPropagation()
+                delTarget = s
+              }}
+            >
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
+              </svg>
+            </button>
+          {/if}
+          <span
+            class="toggle"
+            class:on={s.enabled}
+            class:locked={s.capabilityOff}
+            role="switch"
+            aria-checked={s.enabled}
+            aria-disabled={s.capabilityOff}
+            tabindex="0"
+            onclick={(e) => {
+              e.stopPropagation()
+              toggleSkill(s)
+            }}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.stopPropagation()
+                toggleSkill(s)
+              }
+            }}
+            title={s.capabilityOff ? `随能力「${s.capabilityName || s.capability}」关闭` : s.enabled ? '禁用技能' : '启用技能'}>
+            <i></i>
+          </span>
+        </div>
+      </div>
+      <h3>{s.name}{#if s.builtin}<span class="bi" title="随应用分发，可启停不可删">内建</span>{/if}{#if s.capabilityOff}<span class="bi capoff" title="所属能力已关闭，技能随之不可用；去「能力」页开启">随能力关闭</span>{/if}</h3>
+      {#if s.desc}<p class="card-desc" title={s.desc}>{s.desc}</p>{/if}
+    </div>
+  {/snippet}
+
   <section id="mem-skills">
     <header>
       <div>
-        <h2 title="沉淀的 skill——做过一次的复杂操作固化为可复用的能力。">能力记忆</h2>
+        <h2>内建技能</h2>
+        <p class="sec-desc">随应用分发，可启停不可删；所属能力关闭时随之不可用。</p>
+      </div>
+    </header>
+    <div class="grid">
+      {#if cfg}
+        {#each builtinSkills as s (s.id)}
+          {@render skillCard(s)}
+        {/each}
+        {#if builtinSkills.length === 0}
+          <div class="empty">暂无内建技能</div>
+        {/if}
+      {:else}
+        <div class="empty">加载中…</div>
+      {/if}
+    </div>
+  </section>
+
+  <section id="mem-my-skills">
+    <header>
+      <div>
+        <h2 title="沉淀的 skill——做过一次的复杂操作固化为可复用的能力。">我的技能</h2>
       </div>
     </header>
     <p class="dir"><svg class="dirico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>{cfg ? cfg.skills.dir : '—'}</p>
     <div class="grid">
       {#if cfg}
-        {#each cfg.skills.items as s (s.id)}
-          <div
-            class="card"
-            class:off={!s.enabled}
-            role="button"
-            tabindex="0"
-            onclick={() => openSkillDetail(s)}
-            onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && openSkillDetail(s)}
-          >
-            <div class="card-top">
-              <div class="glyph">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 3l1.9 5.6L20 10l-5 3.6L16.5 20 12 16.6 7.5 20 9 13.6 4 10l6.1-1.4L12 3z" />
-                </svg>
-              </div>
-              <div class="card-ops">
-                {#if !s.builtin}
-                  <button
-                    class="del"
-                    title="删除技能"
-                    onclick={(e) => {
-                      e.stopPropagation()
-                      delTarget = s
-                    }}
-                  >
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                      <path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 11v6M14 11v6" />
-                    </svg>
-                  </button>
-                {/if}
-                <span
-                  class="toggle"
-                  class:on={s.enabled}
-                  role="switch"
-                  aria-checked={s.enabled}
-                  tabindex="0"
-                  onclick={(e) => {
-                    e.stopPropagation()
-                    toggleSkill(s)
-                  }}
-                  onkeydown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.stopPropagation()
-                      toggleSkill(s)
-                    }
-                  }}
-                  title={s.enabled ? '禁用技能' : '启用技能'}>
-                  <i></i>
-                </span>
-              </div>
-            </div>
-            <h3>{s.name}{#if s.builtin}<span class="bi" title="随应用分发，可禁用不可删">内建</span>{/if}</h3>
-            {#if s.desc}<p class="card-desc" title={s.desc}>{s.desc}</p>{/if}
-          </div>
+        {#each userSkills as s (s.id)}
+          {@render skillCard(s)}
         {/each}
         <button class="card ghost newskill" onclick={openSkillModal}>
           <div class="card-top">
@@ -976,13 +1016,15 @@
       {/if}
     </div>
   </section>
+  {/if}
 
-  <!-- ── 话题记忆：完整会话树（目录式）── -->
+  {#if section === 'sessions'}
+  <!-- ── 会话：完整会话树（目录式）── -->
   <section>
     <header>
       <div>
         <h2 title="完整会话树：一级 = 分支（⑂ 为分叉新线），线内向下是压缩世代；已归档不再参与恢复。"
-          >话题记忆</h2
+          >会话树</h2
         >
       </div>
     </header>
@@ -1044,6 +1086,7 @@
       {/if}
     </div>
   </section>
+  {/if}
 </div>
 
 <!-- 回顾侧边抽屉：消息全文 / 调用链双页签 -->
@@ -1403,6 +1446,11 @@
     font-size: var(--font-size-small);
     color: var(--faint);
     margin-top: 2px;
+  }
+  .sec-desc {
+    margin-top: 2px;
+    font-size: var(--font-size-small);
+    color: var(--faint);
   }
   .dir {
     font-family: var(--font-mono);
@@ -2075,6 +2123,14 @@
   }
   .toggle.on {
     background: var(--accent);
+  }
+  .toggle.locked {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+  .bi.capoff {
+    border-color: color-mix(in srgb, var(--danger, #c0392b) 40%, transparent);
+    color: var(--danger, #c0392b);
   }
   .toggle.on i {
     transform: translateX(13px);

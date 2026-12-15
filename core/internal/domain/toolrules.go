@@ -90,10 +90,9 @@ func DefaultToolRules() []ToolRule {
 		{Key: "callback:run", Level: LevelAsk},
 		{Key: "sleep", Level: LevelAuto},
 		/* 电脑操作（computer use）：单独隔离于普通工具审批之外的一类「允许访问」配置，
-		不区分具体 action。名单是应用 exe 名（cuaApp），四档：
+		不区分具体 action。名单是应用 exe 名（cuaApp），两档：
 		  white（默认）= 名单内应用免确认卡，名单外弹确认卡；
-		  black = 名单内应用每次都要确认，名单外免确认卡；
-		  ask = 所有应用都要确认；auto = 全部免确认卡。
+		  auto = 全部免确认卡。
 		会话审批三档（无审批/跟随/严格）对 computer 不生效，由 cuagate hook 单独判定。 */
 		{Key: "computer", Level: LevelWhite, List: defaultCuaWhite},
 		{Key: "memory", Level: LevelAuto},      // 提案本身即待审（用户在记忆页审阅），双重审批无意义
@@ -111,7 +110,7 @@ func DefaultToolRules() []ToolRule {
 /*
 ListKindOf 返回该 key 的名单类型：""=无名单能力（只有 询问/免审 两档）；
 "path"=文件路径前缀白名单；"command"=终端命令词；"cuaApp"=电脑操作的
-应用名单（exe 名，四档齐全）；"mcpTool"=server 或 server.tool。
+应用名单（exe 名，白名单/免审两档）；"mcpTool"=server 或 server.tool。
 前端据此决定展示哪些档位与名单编辑框。
 */
 func ListKindOf(key string) string {
@@ -130,7 +129,8 @@ func ListKindOf(key string) string {
 
 /*
 ValidLevel 校验某 key 的档位是否合法：无名单能力只有 询问/免审；
-路径白名单只有 白名单（无黑名单）；命令/mcp/电脑操作四档齐全。
+路径白名单只有 白名单（无黑名单）；电脑操作只有 白名单/免审；
+命令/mcp 四档齐全。
 */
 func ValidLevel(key string, lv Level) bool {
 	switch ListKindOf(key) {
@@ -138,6 +138,8 @@ func ValidLevel(key string, lv Level) bool {
 		return lv == LevelAsk || lv == LevelAuto
 	case "path":
 		return lv == LevelAsk || lv == LevelWhite || lv == LevelAuto
+	case "cuaApp":
+		return lv == LevelWhite || lv == LevelAuto
 	default:
 		return lv == LevelAsk || lv == LevelBlack || lv == LevelWhite || lv == LevelAuto
 	}
@@ -225,7 +227,7 @@ var ruleDescs = map[string]string{
 	"callback:disable":          "停用定时回调",
 	"callback:run":              "立即执行一次（不改变计划，可能有副作用）",
 	"sleep":                     "定时阻塞等待",
-	"computer":                  "电脑操作：允许访问的应用名单（exe 名；白名单=名单内免确认、黑名单=名单内每次确认）",
+	"computer":                  "电脑操作：允许访问的应用名单（exe 名；白名单=名单内免确认，名单外每次确认）",
 	"ask_user":                  "向用户提问收集信息",
 	"trim_context":              "模型整理压缩上下文",
 	"load_skill":                "加载技能指令集",

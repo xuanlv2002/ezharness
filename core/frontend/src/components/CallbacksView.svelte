@@ -4,6 +4,7 @@
   import { store } from '../lib/store.svelte'
   import SelectMenu from './SelectMenu.svelte'
   import Pager from './Pager.svelte'
+  import CapabilityBanner from './CapabilityBanner.svelte'
 
   /* 回调中心：定时任务三类（发会话消息/触发快应用/执行脚本），列表分页 + 详情触发记录 */
   /* 会话目标存叶 session，归档/compact 换代后任务失败，不继承到新会话 */
@@ -680,6 +681,7 @@
       新建回调
     </button>
   </div>
+  <CapabilityBanner cap="callbacks" />
 
   <div class="overview">
     <div class="stat">

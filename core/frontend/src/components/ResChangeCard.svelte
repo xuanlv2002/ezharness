@@ -4,8 +4,8 @@
   let { items }: { items: string[] } = $props()
 
   const cls = (s: string) => {
-    if (s.startsWith('新增') || s.startsWith('用户')) return 'add'
-    if (s.startsWith('移除') || s.includes('已退出') || s.includes('已关闭')) return 'del'
+    if (s.startsWith('新增') || s.startsWith('用户') || s.startsWith('开启能力')) return 'add'
+    if (s.startsWith('移除') || s.includes('已退出') || s.includes('已关闭') || s.startsWith('关闭能力')) return 'del'
     return ''
   }
 </script>

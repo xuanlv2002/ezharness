@@ -180,7 +180,7 @@ func TestReadTermLineNumbersMatch(t *testing.T) {
 func TestTermResultJSONShape(t *testing.T) {
 	info := TermInfo{ID: "t1", Name: "n"}
 	probs := []problemHit{{Line: 12, Text: "ERROR x"}}
-	out := termResultPagedProblems(info, "a\nb", "note", 100, 11, 12, probs, 3)
+	out := termResultPagedProblems(info, "a\nb", "note", 100, 11, 12, probs, 3, false)
 	var r termResult
 	if err := json.Unmarshal([]byte(out), &r); err != nil {
 		t.Fatalf("json: %v", err)
@@ -223,6 +223,38 @@ func TestClassifySkipsEchoWithPromptAndPS2(t *testing.T) {
 	}
 	if warns != 0 {
 		t.Fatalf("也不该计入 warnings: %d", warns)
+	}
+}
+
+/* atPrompt：结果带 atPrompt=true 且 note 写明已回提示符（命令结束信号）。 */
+func TestTermResultAtPromptFlag(t *testing.T) {
+	info := TermInfo{ID: "t1", Name: "n"}
+	out := termResultPagedProblems(info, "C:\\dir>", "", 10, 1, 10, nil, 0, true)
+	var r termResult
+	if err := json.Unmarshal([]byte(out), &r); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if !r.AtPrompt {
+		t.Fatalf("atPrompt 应为 true: %s", out)
+	}
+	if !strings.Contains(r.Note, "已回到提示符") {
+		t.Fatalf("note 应说明已回提示符: %q", r.Note)
+	}
+}
+
+/* looksLikePrompt：识别常见提示符，不误认普通输出行。 */
+func TestLooksLikePrompt(t *testing.T) {
+	yes := []string{"C:\\Users\\guy\\Desktop> ", "D:\\work>", "PS C:\\Users>", "user@host dir % ", "$ ", "me@box:~$ ", "# "}
+	for _, s := range yes {
+		if !looksLikePrompt(s) {
+			t.Errorf("应识别为提示符: %q", s)
+		}
+	}
+	no := []string{"", "✓ built in 25.43s", "dist/assets/index.js 1.7 MB", "<div class=\"x\">", "error: 3 errors found", strings.Repeat("a", 300) + ">"}
+	for _, s := range no {
+		if looksLikePrompt(s) {
+			t.Errorf("不该当成提示符: %q", s)
+		}
 	}
 }
 

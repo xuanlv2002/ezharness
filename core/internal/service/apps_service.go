@@ -120,53 +120,6 @@ func (s *AppsService) List(ctx context.Context) []AppEntry {
 }
 
 /*
-renderAppsSection 组装 system 的 <apps> 段：应用清单 + 使用/复用/目录
-约定的唯一归属（原 workspace 行为规则中的 app 条目并入此处）。
-每 session 固定；轮内新建/更新/删除后由 list_apps 刷新。
-段落分隔由 buildSystemBase 统一处理，本段不带前导空行。
-*/
-func renderAppsSection(ctx context.Context, fsys osfs.OS) string {
-	apps := quickapp.Scan(ctx, fsys)
-	var b strings.Builder
-	b.WriteString("<apps>\n（快应用清单，以此为准，不要读取 apps 目录或 app.quick 来发现应用；应用由 save_app 构建。" +
-		"定位：快应用是把会反复执行的流程固化成用户能直接打开、直接看结果的应用——典型是某套每次都要 AI 跑几十轮的固定流程（巡检、日报、批量检查之类），固化后人一点即用，不再经 AI。" +
-		"一次性产物不是快应用：用户要一张架构图、一个页面、一份报告、一个临时脚本，直接 write_file 出文件交付；流程只跑一次、或用户没要\"应用\"，都不要往快应用上靠。拿不准就先出文件，用户提出要反复用再固化。" +
-		"使用某个应用前先 load_app(name) 读它的调用文档：只有文档含「Agent 调用」一节（清单标〔可调用〕）才可按文档调用，否则仅面向用户，不要臆造接口；已有应用能满足就先复用，不要重复造功能相同的应用。" +
-		"目录约定：前端由 save_app 写，后端脚本等额外文件用 write_file 补进同目录（见 quick-app 技能），不要手改其他快应用的文件。" +
-		"本段随会话固定，轮内新增/更新/移除见 <resource_change>）")
-	if len(apps) == 0 {
-		b.WriteString("\n（暂无快应用）")
-	} else {
-		for _, a := range apps {
-			b.WriteString("\n- " + a.Name)
-			if a.Title != a.Name {
-				b.WriteString("（" + a.Title + "）")
-			}
-			if a.Version != "" {
-				b.WriteString(" v" + a.Version)
-			}
-			if a.Callable {
-				b.WriteString("〔可调用〕")
-			}
-			if len(a.Callbacks) > 0 {
-				names := make([]string, 0, len(a.Callbacks))
-				for _, c := range a.Callbacks {
-					names = append(names, c.Name)
-				}
-				b.WriteString("〔定时回调端点 " + strings.Join(names, "、") + "〕")
-			}
-			desc := a.Description
-			if desc == "" {
-				desc = "（无描述）"
-			}
-			b.WriteString("：" + desc)
-		}
-	}
-	b.WriteString("\n</apps>")
-	return b.String()
-}
-
-/*
 TogglePin 把快应用钉到桌面小助手（再点一次取消）：翻转全局设置里的
 pinnedApps 并落盘。钉满 PinMax 后再钉新的会把最早钉的顶掉（小助手
 只展示 3 个钉选）。不重建 agent（钉选不影响任何 agent 行为）。

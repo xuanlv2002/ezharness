@@ -21,6 +21,7 @@ import (
 	"github.com/xuanlv2002/ezloop/types"
 
 	"ezharness/core/internal/builtinskill"
+	"ezharness/core/internal/capability"
 	"ezharness/core/internal/domain"
 	"ezharness/core/internal/hooks"
 	"ezharness/core/internal/tools"
@@ -322,13 +323,75 @@ type FileInfoView struct {
 	Mtime string `json:"mtime"`
 }
 
-/* SkillEntryView 是能力记忆（skill）条目。 */
+/* SkillEntryView 是技能页条目（内建 + 用户；内建可启停不可删）。 */
 type SkillEntryView struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Desc    string `json:"desc"`
-	Enabled bool   `json:"enabled"`
-	Builtin bool   `json:"builtin,omitempty"` // 内建技能：可禁用不可删
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Desc           string `json:"desc"`
+	Enabled        bool   `json:"enabled"`
+	Builtin        bool   `json:"builtin,omitempty"`        // 内建技能：可启停不可删
+	Capability     string `json:"capability,omitempty"`     // 所属能力 id（功能模块内建技能）；空 = 核心/用户技能
+	CapabilityName string `json:"capabilityName,omitempty"` // 所属能力名（展示用）
+	CapabilityOff  bool   `json:"capabilityOff,omitempty"`  // 所属能力已关闭：技能随之不可用，开关被锁，去能力页开启
+}
+
+/* skillView 组装技能页条目：内建功能技能与所属能力绑定，能力关闭时不可用且不可单独启停。 */
+func skillView(st domain.Settings, id, name, desc string, builtin bool) SkillEntryView {
+	v := SkillEntryView{ID: id, Name: name, Desc: desc, Builtin: builtin}
+	if builtin {
+		v.Capability = capability.SkillCapability(id)
+		if v.Capability != "" {
+			if d := capability.Find(v.Capability); d != nil {
+				v.CapabilityName = d.Name
+			}
+			v.CapabilityOff = !capability.IsEnabled(st.DisabledCapabilities, v.Capability)
+		}
+	}
+	v.Enabled = !v.CapabilityOff && !slices.Contains(st.DisabledSkills, id)
+	return v
+}
+
+/* CapabilityView 是能力开关页条目：定义 + 当前是否开启。 */
+type CapabilityView struct {
+	capability.Def
+	Enabled bool `json:"enabled"`
+}
+
+/* Capabilities 返回全部能力及其开关状态。 */
+func (s *SettingsService) Capabilities() []CapabilityView {
+	disabled := s.Hub.SettingsSnapshot().DisabledCapabilities
+	defs := capability.Defs()
+	out := make([]CapabilityView, 0, len(defs))
+	for _, d := range defs {
+		out = append(out, CapabilityView{Def: d, Enabled: capability.IsEnabled(disabled, d.ID)})
+	}
+	return out
+}
+
+/* ToggleCapability 开关一项能力：落盘设置并重建 agent（busy 时拒绝）。 */
+func (s *SettingsService) ToggleCapability(ctx context.Context, id string, enabled bool) error {
+	def := capability.Find(id)
+	if def == nil {
+		return fmt.Errorf("未知能力 %q", id)
+	}
+	if def.Locked {
+		return fmt.Errorf("能力「%s」为基础能力，暂不允许关闭", def.Name)
+	}
+	st := s.Hub.SettingsSnapshot()
+	cur := slices.Contains(st.DisabledCapabilities, id)
+	switch {
+	case enabled && cur:
+		st.DisabledCapabilities = slices.DeleteFunc(st.DisabledCapabilities, func(x string) bool { return x == id })
+	case !enabled && !cur:
+		st.DisabledCapabilities = append(slices.Clone(st.DisabledCapabilities), id)
+	default:
+		return nil
+	}
+	if err := SaveSettings(ctx, s.Hub.Fsys, st); err != nil {
+		return err
+	}
+	s.Hub.ApplySettings(st)
+	return s.Agents.Reassemble(st)
 }
 
 /*
@@ -352,27 +415,20 @@ func (m *MemoryService) Config(ctx context.Context) MemoryConfigView {
 	v.Skills.Dir = hooks.SkillsDir
 	v.Topics.Dir = hooks.SessionsDir
 
-	disabled := m.Hub.SettingsSnapshot().DisabledSkills
-	for _, s := range builtinskill.Skills() {
+	settings := m.Hub.SettingsSnapshot()
+	// 内建技能在前（核心 + 功能模块），其后是用户技能；同名用户技能让位内建
+	for _, s := range builtinskill.AllSkills() {
 		id := skill.DirOf(s.Path)
-		v.Skills.Items = append(v.Skills.Items, SkillEntryView{
-			ID: id, Name: s.Name, Desc: s.Description,
-			Enabled: !slices.Contains(disabled, id), Builtin: true,
-		})
+		v.Skills.Items = append(v.Skills.Items, skillView(settings, id, s.Name, s.Description, true))
 	}
 	if entries, err := skill.LoadDir(ctx, m.Hub.Fsys, hooks.SkillsDir); err == nil {
 		for _, s := range entries {
 			id := skill.DirOf(s.Path)
-			// 与内建技能同名的用户技能让位（内建优先）：id 是前端 keyed each 的 key，撞名崩整页
+			// 与内建技能同名（内建优先）：id 是前端 keyed each 的 key，撞名崩整页
 			if slices.ContainsFunc(v.Skills.Items, func(it SkillEntryView) bool { return it.ID == id }) {
 				continue
 			}
-			v.Skills.Items = append(v.Skills.Items, SkillEntryView{
-				ID:      id,
-				Name:    s.Name,
-				Desc:    s.Description,
-				Enabled: !slices.Contains(disabled, id),
-			})
+			v.Skills.Items = append(v.Skills.Items, skillView(settings, id, s.Name, s.Description, false))
 		}
 	}
 	if v.Skills.Items == nil {
@@ -393,21 +449,12 @@ func (m *MemoryService) SkillContent(ctx context.Context, id string) (SkillConte
 	if !validSkillID(id) {
 		return SkillContentView{}, fmt.Errorf("非法技能名 %q", id)
 	}
-	disabled := m.Hub.SettingsSnapshot().DisabledSkills
+	settings := m.Hub.SettingsSnapshot()
 	view := func(s skill.Skill, builtin bool) SkillContentView {
-		return SkillContentView{
-			SkillEntryView: SkillEntryView{
-				ID:      skill.DirOf(s.Path),
-				Name:    s.Name,
-				Desc:    s.Description,
-				Enabled: !slices.Contains(disabled, skill.DirOf(s.Path)),
-				Builtin: builtin,
-			},
-			Content: s.Instructions,
-			Path:    s.Path,
-		}
+		id := skill.DirOf(s.Path)
+		return SkillContentView{SkillEntryView: skillView(settings, id, s.Name, s.Description, builtin), Content: s.Instructions, Path: s.Path}
 	}
-	for _, s := range builtinskill.Skills() {
+	for _, s := range builtinskill.AllSkills() {
 		if skill.DirOf(s.Path) == id {
 			return view(s, true), nil
 		}
@@ -628,12 +675,20 @@ func (m *MemoryService) ToggleSkill(ctx context.Context, id string, enabled bool
 		return fmt.Errorf("非法技能名 %q", id)
 	}
 	st := m.Hub.SettingsSnapshot()
+	// 内建功能技能与所属能力绑定：能力关闭时技能随之不可用，不能单独启停
+	if capID := capability.SkillCapability(id); capID != "" && !capability.IsEnabled(st.DisabledCapabilities, capID) {
+		name := capID
+		if d := capability.Find(capID); d != nil {
+			name = d.Name
+		}
+		return fmt.Errorf("内建技能「%s」随能力「%s」关闭，请先到能力页开启该能力", id, name)
+	}
 	cur := slices.Contains(st.DisabledSkills, id)
 	switch {
 	case enabled && cur:
 		st.DisabledSkills = slices.DeleteFunc(st.DisabledSkills, func(s string) bool { return s == id })
 	case !enabled && !cur:
-		st.DisabledSkills = append(st.DisabledSkills, id)
+		st.DisabledSkills = append(slices.Clone(st.DisabledSkills), id)
 	default:
 		return nil
 	}
@@ -650,7 +705,7 @@ func (m *MemoryService) DeleteSkill(ctx context.Context, id string) error {
 		return fmt.Errorf("非法技能名 %q", id)
 	}
 	if builtinskill.IsBuiltin(id) {
-		return fmt.Errorf("内建技能 %q 不可删除（可禁用）", id)
+		return fmt.Errorf("内建技能 %q 不可删除", id)
 	}
 	dir := hooks.SkillsDir + "/" + id
 	if _, err := os.Stat(dir); err != nil {

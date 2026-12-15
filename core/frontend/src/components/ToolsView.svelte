@@ -4,6 +4,7 @@
   import { store } from '../lib/store.svelte'
   import { openAppWindow } from '../lib/apps'
   import AppLogo from './AppLogo.svelte'
+  import CapabilityBanner from './CapabilityBanner.svelte'
 
   /* 快应用页：列出 apps/ 下的目录应用，「启动」= 独立窗口打开（只有左侧
      钉住菜单才内嵌）；声明了后端的应用卡片实时显示后端运行态。 */
@@ -72,6 +73,8 @@
       <h1>快应用</h1>
     </div>
   </div>
+
+  <CapabilityBanner cap="apps" />
 
   <p class="dir"><svg class="dirico" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>apps/</p>
 

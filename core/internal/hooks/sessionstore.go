@@ -53,6 +53,7 @@ type ResSnapshot struct {
 	Projects  []string `json:"projects,omitempty"`  // 项目索引签名（"id|name"，增删/改名进 resource_change）
 	Apps      []string `json:"apps,omitempty"`      // 快应用签名（"id|title|version|callable|description"，增删改进 resource_change）
 	Callbacks []string `json:"callbacks,omitempty"` // 定时回调签名（"id|title|kind|enabled|schedule|target|hash"，增删改进 resource_change）
+	Caps      []string `json:"caps,omitempty"`      // 开启的能力 id（关闭/开启能力进 resource_change，告知已存在会话）
 }
 
 /* ForkOrigin 是 fork 线的展示元数据（时间线渲染"分叉自 X"，非结构依赖）。 */

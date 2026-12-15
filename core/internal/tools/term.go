@@ -93,6 +93,7 @@ func SharedTerm(t TermIO) []types.Tool {
 				"\\u0003 可发 Ctrl+C。"+
 				"read=按**绝对行号**读终端日志(lines 行数,from 从第几行起或 offset 从末尾倒数;truncate 单行截断)。"+
 				"行号与窗口宽度无关,problems/warnings 也用同一套行号,可直接 read from=<行号> 定位。"+
+				"结果里的 atPrompt:true 表示 shell 已回到提示符、上一条命令已结束(终端空闲)。"+
 				"不返回退出码——要看就 send \"echo $?\"。"+
 				"怎么读日志、占用与接管——见 system 的 <tool-guide>。",
 			func(ctx context.Context, in *actionArgs) (string, error) {
@@ -117,6 +118,7 @@ func TermGuide() string {
 	return "<tool-guide>\n" +
 		"# 共享终端 term_tab / term_action（用户在看板里实时可见、可随时接管）\n" +
 		"- 跟用户提某个终端时说它的 **name**（看板标签上显示的就是它），别只说 id——t5 这种用户对不上。\n" +
+		"- 交付终端入口时用 <$supper_url>term://终端id</$supper_url>（id 来自 term_tab 返回；格式错不会渲染成可点击入口）。\n" +
 		"- 建终端时 name 起个能认出来的（build-server、日志监控），别用 t1/test。\n" +
 		"- 选哪个动作只看一条：**用户需要看见过程吗**。不需要（ls、git status 这类几秒就完的）→ terminal；" +
 		"需要（构建、下载、装依赖、测试套件、dev server、容器）→ 共享终端 term_action send。\n" +
@@ -124,6 +126,9 @@ func TermGuide() string {
 		"150ms 没有新字节就提前返回。所以短命令秒回、长命令到点返回已产出的部分（之后 read 接着看），" +
 		"交互程序（python REPL、ssh、密码提示、vim）也能用：一条条 send 就是一次次敲键。\n" +
 		"- send **不返回退出码**（那要多打一条命令，就不是\"人敲的字\"了）：需要时 send \"echo $?\"。\n" +
+		"- **如何知道命令跑完了**：read/send 结果里 `atPrompt: true`（note 里也写了「已回到提示符（终端空闲）」）" +
+		"表示 shell 已经回到提示符、上一条命令结束了——看到它就不用再 sleep 等，直接看结果继续；" +
+		"命令还没结束才需要等（不要用 sleep 死等，先 read 看是否已 atPrompt）。\n" +
 		"- read 的行号是**日志绝对行号**，与窗口宽度无关（长 JSON 就是一行）；增量读就把上次 range 的末行号 +1 传给 from。" +
 		"失败先看 problems（错误，带绝对行号）与 warnings（只计数，不占 problems）——别通读全量日志。\n" +
 		"- send 的输出超过 260 行只回头 40 + 尾 200（中间标「已省略」）：要找关键行用 grep -n 或 read from=<行号>。\n" +

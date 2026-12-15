@@ -5,7 +5,7 @@ description: 调用 ezharness core 的 OpenAPI——模型直调、MCP、多媒�
 
 # core OpenAPI
 
-core 在本机暴露 `http://127.0.0.1:<port>/api/open/*`（基址见 system `<local_api>`）。OpenAPI 与登录完全独立：只认 `EzHarnessOpenToken`，不弹登录，不读 cookie/env。
+core 在本机暴露 `http://127.0.0.1:<port>/api/open/*`（基址见 `guide-openapi` 段）。OpenAPI 与登录完全独立：只认 `EzHarnessOpenToken`，不弹登录，不读 cookie/env。
 
 ## 认证
 
@@ -22,7 +22,7 @@ EzHarnessOpenToken: <令牌>
 ```python
 import json, urllib.error, urllib.request
 
-BASE = "http://127.0.0.1:5260"          # 以 system <local_api> 的基址为准
+BASE = "http://127.0.0.1:5260"          # 以 guide-openapi 段的基址为准
 TOKEN = "<create_openapi_token 返回的令牌>"
 HEADERS = {"Content-Type": "application/json", "EzHarnessOpenToken": TOKEN}
 

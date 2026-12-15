@@ -28,6 +28,7 @@ import (
 	"github.com/xuanlv2002/ezloop/ext/hook/filetools"
 	"github.com/xuanlv2002/ezloop/ext/hook/mcp"
 	"github.com/xuanlv2002/ezloop/ext/hook/offload"
+	"github.com/xuanlv2002/ezloop/ext/hook/skill"
 	"github.com/xuanlv2002/ezloop/ext/hook/skilltool"
 	"github.com/xuanlv2002/ezloop/ext/hook/task"
 	"github.com/xuanlv2002/ezloop/ext/provider/anthropic"
@@ -36,11 +37,13 @@ import (
 	"github.com/xuanlv2002/ezloop/ext/warp/model/modelretry"
 	"github.com/xuanlv2002/ezloop/ext/warp/tool/limit"
 	"github.com/xuanlv2002/ezloop/ext/warp/tool/safetool"
+	"github.com/xuanlv2002/ezloop/hook"
 	"github.com/xuanlv2002/ezloop/provider"
 	"github.com/xuanlv2002/ezloop/types"
 	"github.com/xuanlv2002/ezloop/warp"
 
 	"ezharness/core/internal/builtinskill"
+	"ezharness/core/internal/capability"
 	"ezharness/core/internal/domain"
 	"ezharness/core/internal/hooks"
 	"ezharness/core/internal/osfs"
@@ -200,6 +203,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if offloadTh <= 0 {
 		offloadTh = domain.DefaultOffloadThreshold
 	}
+	// 功能装配：每个功能（featureList）自带工具与指南，能力关闭时整项跳过
 
 	prefs := s.Sess.Prefs()
 	main := a.Hub.ModelsSnapshot().ResolveMain(prefs.ActiveModel)
@@ -225,7 +229,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	} else if snap := s.Snapshot(); snap != nil {
 		sys = hooks.NewSysPrompt(snap.SystemBase, snap.SummaryBlock)
 	} else {
-		sys = hooks.NewSysPrompt(buildSystemBase(ctx, st, s.Fsys, a.Hub.ModelsSnapshot(), a.Hub.MediaSnapshot(), s.CurrentID()), "")
+		sys = hooks.NewSysPrompt(buildSystemBase(ctx, st, s.Fsys, a.Hub.ModelsSnapshot()), "")
 	}
 	s.SetSysP(sys)
 	sys.SetIdentityFn(func() string { return hooks.SessionIdentityBlock(s.ID) }) // 会话身份：ID+存档路径（trim 折叠后的回忆入口）
@@ -234,7 +238,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	// 审批三档（本会话，实时读取即改即生效）：off 全放行 / strict 全审 / '' 跟随安全配置
 	approver, approveCh := approve.New(func(c *types.ToolCall) bool {
 		if c.Name == "computer" {
-			return false // 电脑操作不走通用审批：由 cuagate hook 按安全页 computer 规则单独判定（与控制台三档无关）
+			return false // 电脑操作不走通用审批：由 cuagate hook 按电脑操作页允许访问规则单独判定（与控制台三档无关）
 		}
 		switch s.Sess.Prefs().ApproveMode {
 		case "off":
@@ -268,10 +272,13 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		window = 128000 // 条目未填窗口时的兜底
 	}
 	s.Sess.BindCtx(func() (int, int) { return s.CtxTokens(), window })
-	disabledSkills := func() []string { return a.Hub.SettingsSnapshot().DisabledSkills }
-	// 终端/浏览器是进程生命周期态(重启即失),不进 system 固定段,每轮快照现查
+	disabledSkills := func() []string {
+		cur := a.Hub.SettingsSnapshot()
+		return append(slices.Clone(cur.DisabledSkills), capability.DisabledSkillIDs(cur.DisabledCapabilities)...)
+	}
+	// 终端/浏览器是进程生命周期态(重启即失),不进 system 固定段,每轮快照现查；能力关闭时不注入
 	termsBrief := func() []string {
-		if a.Term == nil {
+		if a.Term == nil || !capability.IsEnabled(a.Hub.SettingsSnapshot().DisabledCapabilities, capability.Term) {
 			return nil
 		}
 		var out []string
@@ -285,7 +292,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		return out
 	}
 	tabsBrief := func() []string {
-		if a.Browser == nil {
+		if a.Browser == nil || !capability.IsEnabled(a.Hub.SettingsSnapshot().DisabledCapabilities, capability.Browser) {
 			return nil
 		}
 		return a.Browser.TabsBrief()
@@ -316,7 +323,11 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	// 启停基线：停用名单与启用清单互补，区分「新增/移除」与「启用/停用」
 	remindHook.SetMcpOff(func() []string { return mcpOffList(s.Fsys) })
 	remindHook.SetModelOff(func() []string { return modelOffNames(a.Hub.ModelsSnapshot()) })
-	// 多媒体能力清单（三类槽的生效模型）：进 system <media> 固定段；
+	// 能力开关基线：关闭/开启能力经 resource_change 追加告知（已存在会话的 base 不会重建）
+	remindHook.SetCapabilities(func() []string {
+		return capability.EnabledIDs(a.Hub.SettingsSnapshot().DisabledCapabilities)
+	})
+	// 多媒体能力清单（三类槽的生效模型）：进 guide-media；
 	// 启用/关闭/切模型随 resource_change 告知进行中的会话
 	remindHook.SetMedia(func() []hooks.StatusMcp { return mediaStatusList(a.Hub.MediaSnapshot()) })
 	// 计划按分支根持久化（compact 换代不丢），每轮注入 agent_status
@@ -353,27 +364,12 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		o.BaseDelay = 500 * time.Millisecond
 	})
 	modelWarps := []warp.ModelHandler{modeldump.Warp(), effortWarp, retryWarp, noempty.Warp(), visionguard.Warp(mainVision)}
-	agentTools := append(append(tools.SaveApp(s.Fsys), tools.Sleep()), tools.SharedTerm(a.Term)...)
-	agentTools = append(agentTools, tools.SharedBrowser(a.Browser)...)
+	agentTools := []types.Tool{tools.Sleep()}
 	// model_call：把一次性子任务（识别/翻译/改写）交给指定模型；视觉任务走这里
 	agentTools = append(agentTools, tools.ModelCall(s.Fsys,
 		func() []domain.ModelEntry { return allModelEntries(a.Hub.ModelsSnapshot()) },
 		func() *domain.ModelEntry { return a.Hub.ModelsSnapshot().ResolveMain(s.Sess.Prefs().ActiveModel) },
 		OneShotInvoke))
-	// memory：长期记忆唯一写入通道（提案制，用户在记忆页审阅）
-	agentTools = append(agentTools, tools.Memory(s.Fsys))
-	// 快应用：清单随 <apps> 段、增删改进 <resource_change>（与技能同构）；工具只读调用文档
-	agentTools = append(agentTools, tools.LoadApp(s.Fsys))
-	// OpenAPI：需要调 /api/open/* 时由 agent 自己生成令牌，明文交给脚本/快应用
-	if a.Openapi != nil {
-		agentTools = append(agentTools, tools.OpenapiToken(func(name string) string {
-			return a.Openapi.Create(name).Token
-		}))
-	}
-	// 定时回调：清单随 <callbacks> 段、增删改进 <resource_change>；工具是唯一配置入口
-	if a.Callbacks != nil {
-		agentTools = append(agentTools, tools.Callback(a.Callbacks, s.CurrentID))
-	}
 	// plan：会话级任务计划（落盘 + plan.update 事件驱动输入框上方进度面板）
 	agentTools = append(agentTools, tools.Plan(s.Fsys, s.RootID, func(p *hooks.SessionPlan) {
 		var data json.RawMessage
@@ -390,89 +386,95 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	if a.Browser != nil {
 		a.Browser.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
 	}
-	// 电脑操作（computer use）：工具能力（平台支持即可用）；
+	// 电脑操作（computer use）：截图返回形态随主模型视觉能力实时裁决；
 	// 权限与审批由 cuagate hook 处理，工具本身只管执行
 	if a.Cua != nil {
-		a.Cua.SetVisionProbe(mainVision) // 截图返回形态随主模型视觉能力实时裁决
-		agentTools = append(agentTools, tools.Computer(a.Cua)...)
+		a.Cua.SetVisionProbe(mainVision)
 	}
 	toolNames := []string{
-		"read_file", "grep", "write_file", "edit_file", "terminal", "save_app", "sleep",
+		"read_file", "grep", "write_file", "edit_file", "terminal", "sleep",
 		askuser.ToolName, task.ToolName,
 		"mcp_router", hooks.TrimTool, skilltool.ToolName,
-		"model_call", "memory", "plan", "load_app", "term_tab", "term_action",
-		"browser_tab", "browser_action",
+		"model_call", "plan",
 	}
-	if a.Openapi != nil {
-		toolNames = append(toolNames, "create_openapi_token")
-	}
-	// 多媒体统一工具（media）：图片/语音/视频按 action 分派，任务查询同一
-	// 工具。能力未配置/已关闭时工具仍在——调用返回「当前无 xxx 能力」，
-	// 模型如实告知用户；生成是异步任务，提交后短等待，未完成返回任务 id。
-	if a.Media != nil {
-		agentTools = append(agentTools, tools.Media(a.Media))
-		toolNames = append(toolNames, "media")
-	}
-	if a.Callbacks != nil {
-		toolNames = append(toolNames, "callback")
-	}
-	if a.Cua != nil {
-		toolNames = append(toolNames, "computer")
+	// 逐项装配功能：工具、指南与额外 hook 都由功能自己提供
+	env := featureEnv{a: a, s: s, cuaGate: cuaGate}
+	var featureGuides, featureHooks []hook.Hook
+	for _, f := range featureList() {
+		if !featureEnabled(st, f.id) {
+			continue
+		}
+		if f.tools != nil {
+			ts := f.tools(env)
+			for _, t := range ts {
+				toolNames = append(toolNames, t.Name())
+			}
+			agentTools = append(agentTools, ts...)
+		}
+		if f.guides != nil {
+			featureGuides = append(featureGuides, f.guides(env)...)
+		}
+		if f.hooks != nil {
+			featureHooks = append(featureHooks, f.hooks(env)...)
+		}
 	}
 	mcpHook, mcpAuthCh := NewMcpHook(context.Background(), s.Fsys, a.McpRouter, a.McpAuth)
+	agentHooks := []hook.Hook{
+		sys, // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
+		hooks.NewGuide("guide-plan", tools.PlanGuide()), // 计划的启用条件与收尾时机
+	}
+	agentHooks = append(agentHooks, featureGuides...)
+	agentHooks = append(agentHooks,
+		traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
+		hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
+		contextfix.New(),
+		filetools.New(s.Fsys, filetools.WithWorkDir(ResolveWorkDir(st.WorkDir)), filetools.WithImageHandler(readImage)),
+		skilltool.New(s.Fsys, absSkillsDir(), disabledSkills, // 绝对目录：load_skill 返回的技能路径被模型直接拿去读写
+			skilltool.WithExtra(func() []skill.Skill { // 内建技能按当前能力开关现查（不落磁盘，直接进 load_skill 名称表）
+				return builtinskill.EnabledSkills(a.Hub.SettingsSnapshot().DisabledCapabilities)
+			})),
+		remindHook,         // 系统提醒：变更段插 <resource_change>? + 快照段插 agent_status；OnEnd 收尾 <end_reason>
+		hooks.NewRefFile(), // 有引用轮次在输入前插 <reference_file> 结构化告知（附件+文件页标注统一，模型按需 read_file）
+		approver,
+		asker,
+		planner, // 计划确认排在审批之后：用户给 plan 开了审批就先弹审批，拒绝即短路，计划卡不出现
+	)
+	agentHooks = append(agentHooks, featureHooks...)
+	agentHooks = append(agentHooks,
+		task.New(task.WithModelFactory(modelFactoryOf(a.Hub)),
+			// 子会话存档地址随结果回传，主模型可按需 read_file 回查过程
+			task.WithSessionRef(func(forkID string) string {
+				p, err := filepath.Abs(filepath.Join(hooks.SessionsDir, s.Sess.ID(), "forks", forkID))
+				if err != nil {
+					return ""
+				}
+				return filepath.ToSlash(p)
+			})),
+		mcpHook,
+		offload.New(s.Fsys, offload.WithThreshold(offloadTh),
+			/* 头、尾摘要各随阈值分档但封顶（默认 512，最大 1KB），
+			   避免阈值调大后卸载结果仍占满上下文。 */
+			func(o *offload.Options) { o.Head = offloadHead(offloadTh) },
+			offload.WithSkip(askuser.ToolName, task.ToolName, skilltool.ToolName), offload.WithReplayTool("read_file"),
+			offload.WithAbs(func(p string) string { // 提示给绝对路径：模型不知道 FS 挂载基准，按工作目录拼相对路径必错
+				if abs, err := filepath.Abs(p); err == nil {
+					return filepath.ToSlash(abs)
+				}
+				return p
+			})), // load_skill 返回的指令集是后续行动依据,卸载再回读纯浪费
+		hooks.NewOffloadHint(),                       // 卸载摘要后补一句：大结果用 grep 定位行号再读，不必整篇回读
+		hooks.NewGuard(s.Fsys, window, dataDirAbs()), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
+		trimHook, // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
+		/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */
+		hooks.NewReleaseOwner(a.Term, a.Browser, sessionIDOf(s)),
+		s.Sess, // 最后落盘
+	)
 	agent := core.NewAgent(provider,
 		core.WithModelWarp(modelWarps...),
 		core.WithToolWarp(toolarg.Warp(s.Fsys), limit.Warp(4), safetool.Warp(),
 			sessionctx.Warp(sessionIDOf(s), sessionNameOf(s))), // 会话身份进 ctx：共享终端的占用与互斥据此判断
 		core.WithTools(agentTools...),
-		core.WithHooks(
-			sys, // startHooks 首位：system base 唯一来源；后续 hook 在其 OnStart 里追加 tool-guide 说明段
-			hooks.NewGuide("guide-term", tools.TermGuide()),         // 工具场景：何时用 run / send、怎么读日志、接管后怎么做
-			hooks.NewGuide("guide-browser", tools.BrowserGuide()),   // 核样式用 eval 取数值、截图给 selector、接管后停下
-			hooks.NewGuide("guide-plan", tools.PlanGuide()),         // 计划的启用条件与收尾时机
-			hooks.NewGuide("guide-callback", tools.CallbackGuide()), // 定时回调的启用时机
-			hooks.NewGuide("guide-media", tools.MediaGuide()),       // 何时该想到生成图片/语音/视频
-			hooks.NewGuide("guide-cua", tools.CuaGuide()),           // 电脑操作：何时用、审批卡与授权怎么走
-			traceHook,                    // toolStart 首位：task/ask_user/load_skill 等 OnToolStart 内干活的 hook 返回 Skip 会短路后续 hook，观测层必须排在它们前面才有 span
-			hooks.NewLoopGuard(maxIters), // 循环护栏：trace 后、Skip 型 hook 前——同签名重复先提醒后拦截,轮数压力线强收敛
-			contextfix.New(),
-			filetools.New(s.Fsys, filetools.WithWorkDir(ResolveWorkDir(st.WorkDir)), filetools.WithImageHandler(readImage)),
-			skilltool.New(s.Fsys, absSkillsDir(), disabledSkills, // 绝对目录：load_skill 返回的技能路径被模型直接拿去读写
-				skilltool.WithExtra(builtinskill.Skills)), // 内建技能不落磁盘，直接进 load_skill 名称表
-			remindHook,         // 系统提醒：变更段插 <resource_change>? + 快照段插 agent_status；OnEnd 收尾 <end_reason>
-			hooks.NewRefFile(), // 有引用轮次在输入前插 <reference_file> 结构化告知（附件+文件页标注统一，模型按需 read_file）
-			approver,
-			asker,
-			planner, // 计划确认排在审批之后：用户给 plan 开了审批就先弹审批，拒绝即短路，计划卡不出现
-			cuaGate, // 电脑操作权限闸：需审批的 computer 调用弹确认卡并阻塞，同意后记入本会话授权
-			task.New(task.WithModelFactory(modelFactoryOf(a.Hub)),
-				// 子会话存档地址随结果回传，主模型可按需 read_file 回查过程
-				task.WithSessionRef(func(forkID string) string {
-					p, err := filepath.Abs(filepath.Join(hooks.SessionsDir, s.Sess.ID(), "forks", forkID))
-					if err != nil {
-						return ""
-					}
-					return filepath.ToSlash(p)
-				})),
-			mcpHook,
-			offload.New(s.Fsys, offload.WithThreshold(offloadTh),
-				/* 头、尾摘要各随阈值分档但封顶（默认 512，最大 1KB），
-				   避免阈值调大后卸载结果仍占满上下文。 */
-				func(o *offload.Options) { o.Head = offloadHead(offloadTh) },
-				offload.WithSkip(askuser.ToolName, task.ToolName, skilltool.ToolName), offload.WithReplayTool("read_file"),
-				offload.WithAbs(func(p string) string { // 提示给绝对路径：模型不知道 FS 挂载基准，按工作目录拼相对路径必错
-					if abs, err := filepath.Abs(p); err == nil {
-						return filepath.ToSlash(abs)
-					}
-					return p
-				})), // load_skill 返回的指令集是后续行动依据,卸载再回读纯浪费
-			hooks.NewOffloadHint(),                       // 卸载摘要后补一句：大结果用 grep 定位行号再读，不必整篇回读
-			hooks.NewGuard(s.Fsys, window, dataDirAbs()), // 窗口余量兜底：offload 豁免名单（read_file 等）的大结果放不下时卸载，须在 offload 之后
-			trimHook, // OnLoop 回边水位整理（就地截断，立即生效），OnToolStart 拦模型主动整理
-			/* 轮结束：释放本会话这一轮锁定的终端与浏览器页面 */
-			hooks.NewReleaseOwner(a.Term, a.Browser, sessionIDOf(s)),
-			s.Sess, // 最后落盘
-		),
+		core.WithHooks(agentHooks...),
 		core.WithLoopParams(core.LoopParams{MaxIterations: maxIters}),
 		core.WithStreaming(true),
 	)
@@ -607,9 +609,8 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 
 	电脑操作单独隔离，不看通用工具审批表，也不看会话审批三档；只看两样：
 	  1. 应用已在本会话已授权列表（cuaApps）→ 免确认卡（同应用同意过一次后不再弹）；
-	  2. 安全页「电脑操作 · 允许访问」规则的档位（名单=应用 exe 名）：
-	     white = 名单内免确认 / 名单外确认；black = 名单内确认 / 名单外免确认；
-	     ask（严格审批）= 所有应用都确认；auto（免审）= 全部免确认。
+	  2. 电脑操作页「允许访问」规则的档位（名单=应用 exe 名）：
+	     white = 名单内免确认 / 名单外确认；auto（免审）= 全部免确认。
 */
 func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
 	p := s.Sess.Prefs()
@@ -627,23 +628,15 @@ func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) boo
 	if rule == nil {
 		return true
 	}
-	switch rule.Level {
-	case domain.LevelAuto:
+	if rule.Level == domain.LevelAuto {
 		return false
-	case domain.LevelAsk:
-		return true
-	case domain.LevelWhite:
-		return !tools.CuaAppInList(app, rule.List)
-	case domain.LevelBlack:
-		return tools.CuaAppInList(app, rule.List)
 	}
-	return true
+	return !tools.CuaAppInList(app, rule.List)
 }
 
 /*
-	addCuaWhitelist 把应用加入安全页「电脑操作 · 允许访问」的白名单并落盘（key=computer）。
-	原本就是白名单：名单内追加；原本是黑名单/严格审批/免审：置为白名单档，
-	名单以该应用起步（旧名单语义不同，不沿用）。改完即时生效。
+	addCuaWhitelist 把应用加入电脑操作页「允许访问」的白名单并落盘（key=computer）。
+	原本就是白名单：名单内追加；原本是免审：置为白名单档，名单以该应用起步。改完即时生效。
 */
 func addCuaWhitelist(a *AgentService, fsys osfs.OS, app string) error {
 	if app == "" {
@@ -934,7 +927,7 @@ func modelOffNames(mc domain.ModelsConfig) []string {
 	modelStatusList 汇总可选对话模型（主槽，名字+视觉能力），供 <models> 段
 
 与资源清单共用。生成类模型不进对话模型清单——它们是「能力槽」，经统一的
-media 工具使用，清单在 <media> 段与 mediaStatusList。
+media 工具使用，清单在 guide-media。
 */
 func modelStatusList(mc domain.ModelsConfig) []hooks.StatusMcp {
 	seen := map[string]bool{}
@@ -954,7 +947,7 @@ func modelStatusList(mc domain.ModelsConfig) []hooks.StatusMcp {
 }
 
 /*
-	mediaStatusList 汇总三类多媒体能力的生效模型，供 <media> 段与资源
+	mediaStatusList 汇总三类多媒体能力的生效模型，供 guide-media 与资源
 
 变更使用；未配置的能力给「（未配置）」占位（三种能力固定列出，模型据此
 直接回复「当前无 X 能力」，不必试探调用）。

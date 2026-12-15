@@ -152,6 +152,7 @@ func BrowserGuide() string {
 		"- 跟用户提某个标签时说 **label**（返回里的字段，就是标签条上显示的那行「网页标题 · 标签名」），" +
 		"只说 name 用户对不上——name 是你起的短名，界面上显示的是网页标题。\n" +
 		"- 建标签时 name 起个能认出来的（查竞品、看文档），别用 b1/test。\n" +
+		"- 交付浏览器标签入口时用 <$supper_url>browser://标签id</$supper_url>（id 来自 browser_tab 返回；格式错不会渲染成可点击入口）。\n" +
 		"- 观察用 read（要子区域就给 selector，别读整页导航）；改页面、点按钮、填值用 eval；" +
 		"控制台报错用 console；接口问题用 network。\n" +
 		"- **read mode=text 永远先给 selector**：整页取文本在部分站点会报 \"Script failed to execute\"（现在报错会带 mode/selector 与降级建议）；" +

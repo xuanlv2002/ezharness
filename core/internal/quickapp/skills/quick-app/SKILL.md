@@ -61,7 +61,7 @@ description: 把反复执行的固定流程固化为快应用——巡检/日报
 | `headers`/`body` | 附加请求头 / JSON 请求体（可选；回调只按声明调用） |
 | `title`/`description` | 展示用名称与说明（可选） |
 
-声明只描述接口，不带计划；定时由 `callback` 工具创建任务（`kind=app`、`callback=<name>`）。触发时执行器会自动启动应用后端（若声明了 `backend`），再调用端点，并在连接失败时重试约 15 秒。端点后可以是 HTTP 接口，也可以由脚本/进程提供；方法的 URL/headers/body 都以声明为准，任务不覆盖。
+声明只描述接口，不带计划；定时由 `callback` 工具创建任务（`kind=app`、`callback=<name>`；需先在能力页开启定时回调）。触发时执行器会自动启动应用后端（若声明了 `backend`），再调用端点，并在连接失败时重试约 15 秒。端点后可以是 HTTP 接口，也可以由脚本/进程提供；方法的 URL/headers/body 都以声明为准，任务不覆盖。
 
 ```json
 "callbacks": [
@@ -113,9 +113,9 @@ async function waitReady() {
 
 ## 验证
 
-- 已有应用：清单在 system `<apps>` 段，`load_app` 读调用文档；不凭 `app.quick` 猜调用方式
+- 已有应用：清单在系统提示的 guide-apps（<tool-guide>）段，`load_app` 读调用文档；不凭 `app.quick` 猜调用方式
 - 页面按就绪检查范式；调用 core 能力见 open-api 技能
-- 定时端点：用 `callback` 工具 `create`（kind=app、callback=声明名）后 `list` 确认下次时间，`run` 立即验证一次（结果看任务 lastResult 与页面「回调记录」；成功/失败都会进通知栏）
+- 定时端点：开启定时回调能力后，用 `callback` 工具 `create`（kind=app、callback=声明名）后 `list` 确认下次时间，`run` 立即验证一次（结果看任务 lastResult 与页面「回调记录」；成功/失败都会进通知栏）
 - **交付必附运行清单**（这些信息只在对话里，不写下来下次谁也找不到）：
 
 ```

@@ -39,12 +39,11 @@
     list: string[]
   }
 
-  /* 分组展示：文件 / 终端 / 浏览器 / 电脑操作 / MCP / 系统自带（未知工具归系统自带） */
+  /* 分组展示：文件 / 终端 / 浏览器 / 多媒体 / MCP / 系统自带（未知工具归系统自带）；电脑操作已独立成菜单，不在此展示 */
   const GROUPS: { key: string; label: string; desc: string }[] = [
     { key: 'file', label: '文件工具', desc: '读写与编辑本机文件' },
     { key: 'term', label: '终端工具', desc: '一次性命令与共享终端' },
     { key: 'browser', label: '浏览器工具', desc: '共享浏览器操控' },
-    { key: 'cua', label: '电脑操作', desc: 'computer use：桌面应用截图 / 点击 / 输入——单独一套允许访问配置，不参与会话审批与普通工具审批表' },
     { key: 'media', label: '多媒体工具', desc: '图片 / 语音 / 视频生成与任务查询' },
     { key: 'mcp', label: 'MCP 工具', desc: '外部 MCP server 提供的工具' },
     { key: 'system', label: '系统自带工具', desc: '分身 / 快应用等内置能力' },

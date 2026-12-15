@@ -138,6 +138,8 @@ func NewRouter(c Controllers, dist fs.FS, auth *service.AuthStore, openapi *serv
 
 		api.GET("/settings", c.Settings.GetSettings)
 		api.POST("/settings", c.Settings.UpdateSettings)
+		api.GET("/capabilities", c.Settings.GetCapabilities)
+		api.POST("/capabilities/:id/enabled", c.Settings.ToggleCapability)
 		api.GET("/models", c.Settings.GetModels)
 		api.POST("/models", c.Settings.UpdateModels)
 		api.GET("/media", c.Media.ConfigGET)      // 多媒体生成模型配置（多媒体页数据源）

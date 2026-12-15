@@ -58,7 +58,7 @@ description: 管理定时回调——按计划向指定会话发消息、启动�
 
 投递到会话的消息以 `<scheduled_callback>{"taskId":"…","title":"…","at":"…"}</scheduled_callback>` 开头，换行后是任务正文。在会话历史里看到这种 user 消息时，按标签后的正文执行；标签只承载任务名与触发时间，前端另有回调卡展示。
 
-**app 目标**：`{name, callback}`。`callback` 必须是 `app.quick` 的 `callbacks[].name`；先用 `load_app(name)` 看声明与端点说明，不要臆造名字。执行器在应用声明了 `backend` 时先确保后端启动，再调用端点；端点后可以是 HTTP 接口，也可以由脚本/进程提供。方法的 URL/headers/body 都以应用声明为准。
+**app 目标**：`{name, callback}`。`callback` 必须是 `app.quick` 的 `callbacks[].name`；先看声明与端点说明（快应用能力开启时用 `load_app(name)`，否则 read_file 读 `<数据目录>/apps/<名>/app.quick`），不要臆造名字。执行器在应用声明了 `backend` 时先确保后端启动，再调用端点；端点后可以是 HTTP 接口，也可以由脚本/进程提供。方法的 URL/headers/body 都以应用声明为准。
 
 **script 目标**：`{command}`。命令交给本机 shell，在 agent 工作目录（terminal 默认目录）执行；Unix 用 `$SHELL -c`，Windows 用 `cmd /C`。脚本文件本身放工作目录，命令里用相对路径。退出码 0 成功、非 0 失败；合并输出保留末尾 64 KB，运行记录存输出尾部；单次上限 10 分钟，超时会结束进程树。
 
@@ -119,7 +119,7 @@ description: 管理定时回调——按计划向指定会话发消息、启动�
 - 快应用任务：看 HTTP 状态、应用日志；通知栏应出现一条以任务标题命名的待确认通知，点开能定位到该任务，点「知道了」清除。
 - 脚本任务：`lastResult` 应有「退出码 0」与实际输出；失败时先看退出码与输出尾部。
 - 归档场景：归档目标会话后 `list` 仍显示任务，但下一次触发失败并记录「已归档/已换代」；需要继续就重新创建任务。
-- 端点未声明：先在 `app.quick` 的 `callbacks` 里声明并用 `load_app` 确认，再建任务。
+- 端点未声明：先在 `app.quick` 的 `callbacks` 里声明并确认（`load_app` 或读 `app.quick`），再建任务。
 
 ## 排错
 
@@ -129,7 +129,7 @@ description: 管理定时回调——按计划向指定会话发消息、启动�
 | `create` 报「会话 … 不存在」 | 指定的 `sessionId` 没有可用存档；换成当前叶会话，或改用 `mode=new` |
 | 任务失败提示「目标会话已归档 / 已换代」 | 该叶会话已归档或被 compact 替换；重新创建任务并绑定当前会话 |
 | `create` 报「一次性时间已过」 | 改 `at` 到未来，或改用 interval/cron |
-| `create` 报「快应用 … 未声明回调 …」 | `load_app(name)` 看 callbacks 声明；错误里的「可用」列表就是当前端点名 |
+| `create` 报「快应用 … 未声明回调 …」 | 看 `app.quick` 的 callbacks 声明（`load_app` 或 read_file）；错误里的「可用」列表就是当前端点名 |
 | 任务失败提示「正在归档」 | 等归档结束后重新触发；或等会话可用后 `run` 手动验证 |
 | 任务 `missed` | 一次性时间在应用停机期间已过，任务已转「已完成」；需要就按新时间重建 |
 | 端点连接失败 | 确认应用 `backend` 能启动、端口与声明 URL 一致；看任务 lastResult 的具体错误 |

@@ -159,7 +159,7 @@
         />
         <button class="btn ghost" onclick={() => cua('deny')}>拒绝</button>
         <button class="btn ghost" onclick={() => cua('session')} title="同意本次操作；该应用在本会话内后续免确认卡（新分支不继承）">仅本会话</button>
-        <button class="btn solid" onclick={() => cua('whitelist')} title="同意本次操作；并把该应用加入安全页 computer 规则的白名单（全局生效）">加入白名单并同意</button>
+        <button class="btn solid" onclick={() => cua('whitelist')} title="同意本次操作；并把该应用加入「电脑操作」页允许访问的白名单（全局生效）">加入白名单并同意</button>
       </div>
     {:else if data.dtype === 'mcp-auth'}
       <div class="actions right">

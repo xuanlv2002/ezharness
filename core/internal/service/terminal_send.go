@@ -121,6 +121,8 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 	taken := sess.takenOver
 	info := *sess.info()
 	total := sess.log.lastNo()
+	/* quiet 已经说明 150ms 无新字节；再看最后一行像不像提示符 */
+	atPrompt := !exited && quiet && looksLikePrompt(sess.log.lastLine())
 	var lines []string
 	if endLine >= startLine {
 		lines, _, _ = sess.log.slice(startLine, endLine-startLine+1)
@@ -136,7 +138,7 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 	if exited {
 		hint := exitHint(cmd)
 		if hint != "" {
-			return termResultPagedProblems(info, strings.Join(lines, "\n"), hint, 0, 0, 0, nil, 0), nil
+			return termResultPagedProblems(info, strings.Join(lines, "\n"), hint, 0, 0, 0, nil, 0, false), nil
 		}
 	}
 
@@ -152,7 +154,7 @@ func (s *TerminalService) SendTerm(ctx context.Context, id, cmd string, waitMs i
 	if warns > 0 {
 		note = joinNote(note, fmt.Sprintf("另 %d 行 warning", warns))
 	}
-	return termResultPagedProblems(info, text, note, total, startLine, startLine+len(lines)-1, probs, warns), nil
+	return termResultPagedProblems(info, text, note, total, startLine, startLine+len(lines)-1, probs, warns, atPrompt), nil
 }
 
 /* restart 给已退出的会话重启 shell（保留标签与日志）。 */

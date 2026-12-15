@@ -12,6 +12,8 @@
   import PinboardView from './components/pinboard/PinboardView.svelte'
   import PinQuickWindow from './components/pinboard/PinQuickWindow.svelte'
   import MemoryView from './components/MemoryView.svelte'
+  import CapabilitiesView from './components/CapabilitiesView.svelte'
+  import CuaView from './components/CuaView.svelte'
   import ToolsView from './components/ToolsView.svelte'
   import QuickAppView from './components/QuickAppView.svelte'
   import CallbacksView from './components/CallbacksView.svelte'
@@ -26,7 +28,7 @@
   import NoticeWindow from './components/NoticeWindow.svelte'
   import { ensureAuth } from './lib/auth'
 
-  let view = $state<'chat' | 'pinboard' | 'models' | 'media' | 'memory' | 'tools' | 'app' | 'callbacks' | 'mcp' | 'security' | 'settings'>('chat')
+  let view = $state<'chat' | 'pinboard' | 'models' | 'media' | 'memory' | 'skills' | 'sessions' | 'cua' | 'capabilities' | 'tools' | 'app' | 'callbacks' | 'mcp' | 'security' | 'settings'>('chat')
   let expanded = $state(false)
 
   /* 弹出窗口（ez:popout 创建）：只渲染单个工具 pane 的轻布局，无会话/
@@ -196,7 +198,15 @@
         {:else if view === 'media'}
           <MediaView />
         {:else if view === 'memory'}
-          <MemoryView onNavigate={(v) => (view = v as typeof view)} />
+          <MemoryView section="longterm" onNavigate={(v) => (view = v as typeof view)} />
+        {:else if view === 'skills'}
+          <MemoryView section="skills" onNavigate={(v) => (view = v as typeof view)} />
+        {:else if view === 'sessions'}
+          <MemoryView section="sessions" onNavigate={(v) => (view = v as typeof view)} />
+        {:else if view === 'capabilities'}
+          <CapabilitiesView />
+        {:else if view === 'cua'}
+          <CuaView />
         {:else if view === 'tools'}
           <ToolsView />
         {:else if view === 'app'}
