@@ -51,7 +51,7 @@
   }
 
   const all = $derived<Item[]>([
-    ...skills.map((s) => ({ kind: 'skill' as const, label: s.name, hint: s.desc, view: 'memory', anchor: 'skills' })),
+    ...skills.map((s) => ({ kind: 'skill' as const, label: s.name, hint: s.desc, view: 'skills', anchor: '' })),
     ...servers.map((s) => ({
       kind: 'mcp' as const,
       label: s.name,

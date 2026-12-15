@@ -1,6 +1,6 @@
 /*
 callback 工具：agent 管理全局定时回调（callbacks.json）的唯一入口。
-任务是资源——清单在 system 的 <callbacks> 段，轮内变更由
+任务是资源——清单在 guide-callback（<tool-guide>），增删改由
 <resource_change> 报告；本工具负责增删改查、启停与立即运行。
 */
 package tools
@@ -132,17 +132,6 @@ func Callback(api CallbackAPI, currentSession func() string) types.Tool {
 				return "", fmt.Errorf("未知 action %q（list/create/update/delete/enable/disable/run）", in.Action)
 			}
 		})
-}
-
-/* CallbackGuide 是定时回调的启用时机（三类目标与 schedule 语法在描述里）。 */
-func CallbackGuide() string {
-	return "<tool-guide>\n" +
-		"# 定时回调 callback\n" +
-		"- 用户说「每天/每周/每隔一段时间做什么」、「到时候提醒我」时用它；一次性提醒也用 once。\n" +
-		"- 会话任务默认绑当前会话（用户下次继续在这里看到结果）；要独立开启就在 mode=new。\n" +
-		"- 建之前把计划与时点跟用户对一遍（时区按本机，别自己换算）；别建一个用户没要求的定时任务。\n" +
-		"- 只要短期一次性的，任务触发后会自动转已完成，不必手动删。\n" +
-		"</tool-guide>"
 }
 
 /* renderCallbackList 渲染任务清单（已完成的一次性任务不进；标注绑定当前会话的会话任务）。 */

@@ -532,12 +532,12 @@
         <div class="copy">
           <div class="kicker">沉淀</div>
           <h3>记忆、技能、快应用、定时回调，下一轮都回到 system</h3>
-          <p>你说出偏好、讲清流程、做出工具、定下常做的事——留下的东西以清单形式常驻 system，正文按需加载；轮内变化走 <code>&lt;resource_change&gt;</code>。</p>
+          <p>你说出偏好、讲清流程、做出工具、定下常做的事——留下的东西以各自的 <code>&lt;tool-guide&gt;</code> 形式常驻 system，正文按需加载；轮内变化走 <code>&lt;resource_change&gt;</code>。</p>
           <ul>
-            <li><b>记忆</b>：<code>memory</code> 提案，你确认后进 <code>&lt;memory&gt;</code>。</li>
-            <li><b>技能</b>：<code>SKILL.md</code>，名称 + 描述进 <code>&lt;skills&gt;</code>。</li>
-            <li><b>快应用</b>：<code>apps/&lt;id&gt;/</code>，清单进 <code>&lt;apps&gt;</code>。</li>
-            <li><b>回调</b>：<code>callbacks.json</code>，任务进 <code>&lt;callbacks&gt;</code>。</li>
+            <li><b>记忆</b>：<code>memory</code> 提案，你确认后进 <code>guide-memory</code>。</li>
+            <li><b>技能</b>：<code>SKILL.md</code>，名称 + 描述进 <code>guide-skills</code>。</li>
+            <li><b>快应用</b>：<code>apps/&lt;id&gt;/</code>，清单进 <code>guide-apps</code>。</li>
+            <li><b>回调</b>：<code>callbacks.json</code>，任务进 <code>guide-callback</code>。</li>
           </ul>
           <a class="more" href="#philosophy">读设计理念</a>
         </div>

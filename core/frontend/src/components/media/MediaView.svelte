@@ -6,6 +6,7 @@
   import { api, type MediaConfig } from '../../lib/api'
   import MediaWorkbench from './MediaWorkbench.svelte'
   import MediaConfigPanel from './MediaConfigPanel.svelte'
+  import CapabilityBanner from '../CapabilityBanner.svelte'
 
   let tab = $state<'work' | 'config'>('work')
   let media = $state<MediaConfig | null>(null)
@@ -36,6 +37,7 @@
   </header>
 
   {#if err}<p class="err">{err}</p>{/if}
+  <CapabilityBanner cap="media" />
   {#if !loaded}
     <p class="loading">加载中…</p>
   {:else}

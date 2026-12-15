@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/xuanlv2002/ezloop/types"
 
@@ -31,7 +32,7 @@ func (memoryTool) Name() string { return "memory" }
 func (memoryTool) Description() string {
 	return "长期记忆的唯一读写通道（记忆文件不可用文件工具读写）。记忆是条目式数据库：" +
 		"user=用户个人信息（偏好/背景/约定）、soul=你的灵魂（用户对你的期望：性格、表达方式、工作方式与协作原则；不是项目知识）。" +
-		"action=add|update|remove 增删改条目（target=user|soul，id 见 system <memory> 段标注）；" +
+		"action=add|update|remove 增删改条目（target=user|soul，id 见 guide-memory 段标注）；" +
 		"action=project-save 保存项目记忆（name/description/content，id 缺省由 name 生成；" +
 		"名称与描述默认随索引加载进上下文——写项目的基本描述，content 详情是关于项目的具体记忆（坑点/约束这类），按需读取）；" +
 		"action=project-remove 删除项目；action=project-read 按 id 读项目记忆全文（读项目详情的唯一方式）。" +
@@ -120,6 +121,11 @@ type memoryChange struct {
 
 /* pendingResult 返回带对照内容的待确认结果 JSON。 */
 func pendingResult(saved *hooks.PendingMemoryOp, change memoryChange) (string, error) {
+	/* 工具结果是给模型看 + 前端记忆卡渲染 diff 的，必须小：整份项目/条目全文
+	   （几十 KB）塞进来会超工具结果卸载阈值，被截成头尾摘要——前端 JSON.parse
+	   失败就拿不到 pendingId，确认/取消按钮随之消失（实测踩过）。*/
+	change.Before = capText(change.Before, memoryBeforeCap)
+	change.After = capText(change.After, memoryAfterCap)
 	change.PendingID = saved.ID
 	change.Status = "pending"
 	change.Message = "记忆已存储，待用户确认后生效：" + saved.Describe()
@@ -128,6 +134,30 @@ func pendingResult(saved *hooks.PendingMemoryOp, change memoryChange) (string, e
 		return "", err
 	}
 	return string(b), nil
+}
+
+/* 结果里对照原文的保留上限（字节）：足够渲染 diff，又不会触发卸载。 */
+const (
+	memoryBeforeCap = 2000
+	memoryAfterCap  = 3000
+)
+
+/* capText 超过 max 字节时按 UTF-8 字符边界截断并标明原长。 */
+func capText(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	r := []rune(s)
+	n, size := 0, 0
+	for n < len(r) {
+		w := utf8.RuneLen(r[n])
+		if w < 0 || size+w > max {
+			break
+		}
+		size += w
+		n++
+	}
+	return string(r[:n]) + fmt.Sprintf("…（共 %d 字，已截断）", len(r))
 }
 
 /* memoryArgs 是 memory 工具的参数集（action 决定哪些字段生效）。 */
@@ -213,8 +243,9 @@ func (t memoryTool) submitProject(a memoryArgs) (string, error) {
 		ID:          id,
 		Name:        name,
 		Description: strings.TrimSpace(a.Description),
-		After:       a.Content,
-		Created:     true,
+		/* 不回传 after 全文：前端记忆卡用 args.content 作新内容，
+		   结果只留小字段，避免整份项目记忆把结果撑过卸载阈值 */
+		Created: true,
 	}
 	ctx := context.Background()
 	if projects, err := hooks.LoadProjects(ctx, t.fsys); err == nil {
@@ -252,7 +283,7 @@ func (t memoryTool) projectRead(ctx context.Context, id string) (string, error) 
 		return "", err
 	}
 	if !slices.ContainsFunc(projects, func(p hooks.ProjectEntry) bool { return p.ID == id }) {
-		return "", fmt.Errorf("无项目 %s（id 见 system <memory> 段项目索引）", id)
+		return "", fmt.Errorf("无项目 %s（id 见 guide-memory 项目索引）", id)
 	}
 	data, err := t.fsys.Read(ctx, hooks.ProjectContentPath(id))
 	if err != nil {

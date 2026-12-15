@@ -1,7 +1,7 @@
 /*
 电脑操作（computer use）工具：computer（截图/点击/输入/滚动/UIA 元素定位……）。
 
-权限不在这里判：调用先过 hooks.CuaGate（装配层按安全页 computer 规则
+权限不在这里判：调用先过 hooks.CuaGate（装配层按电脑操作页允许访问规则
 判定，未加白/未授权时弹确认卡阻塞，同意后把应用记入本会话
 已授权列表）。本文件只做两件事：平台/模型能力判定（不支持时返回
 「当前不支持 compute use」），以及把动作分派给执行层。
@@ -156,7 +156,7 @@ func Computer(c CuaIO) []types.Tool {
 			"background 默认 true=后台操作（不切前台/不动鼠标）：screenshot 离屏渲染、其余动作发窗口消息；"+
 			"对 Chromium/Electron/WinUI/MFC 等自绘应用后台可能无效：工具按窗口类预判（这些类直接前台执行并注明），其他应用则靠动作回执（命中目标 + 前后像素差异）自动判定——后台无变化时自动切前台重试一次，并在同一进程内记住该应用后续直接前台执行；"+
 			"带修饰键的组合键（ctrl+a 等）后台无效，会自动切前台执行；screenshot 会合成同进程弹出层（下拉菜单/弹出菜单），同进程模态对话框（另存为等）自动指向对话框。"+
-			"权限：安全页「电脑操作 · 允许访问」按应用 exe 名的名单 + 四档（白名单=名单内免确认、黑名单=名单内每次确认、每次询问=全部确认、免审=全部免确认），不区分 action；本会话同意过的应用记入已授权列表免卡——需确认时会弹确认卡并阻塞，用户可选「仅本会话」「加入白名单并同意」或「拒绝」；被拒时理由会作为工具结果返回。",
+			"权限：电脑操作页「允许访问」按应用 exe 名的白名单 + 两档（白名单=名单内免确认、名单外每次确认；免审=全部免确认），不区分 action；本会话同意过的应用记入已授权列表免卡——需确认时会弹确认卡并阻塞，用户可选「仅本会话」「加入白名单并同意」或「拒绝」；被拒时理由会作为工具结果返回。",
 		func(ctx context.Context, in *computerArgs) (string, error) {
 			if !c.Supported() {
 				return cuaUnsupportedMsg + "（当前平台不支持，仅 Windows 实现了电脑操作）", nil
@@ -194,24 +194,13 @@ func Computer(c CuaIO) []types.Tool {
 	return []types.Tool{computer}
 }
 
-/* CuaGuide 是电脑操作的启用时机与使用要点（system 附录）。 */
+/* CuaGuide 是电脑操作的启用时机与关键纪律（详细手册在 computer-use 技能里）。 */
 func CuaGuide() string {
 	return "<tool-guide>\n" +
 		"# 电脑操作 computer\n" +
-		"- 什么时候用：任务必须在用户桌面上的某个应用里完成（操作 GUI、看某个应用窗口里的内容），且没有终端/浏览器/文件工具能替代时。能用 terminal、browser、read_file 完成的事不要用 computer。\n" +
-		"- 先 `computer action=list_windows` 看窗口与应用名（exe 名；同名多窗用 window 标题子串挑目标），再决定 app。带 dialog=true 的是同进程对话框（另存为等），app 指向它所属进程即可，工具会自动优先对话框窗口。多个窗口/多层对话框同时可见时用 `screen` 整屏截图看清全貌。\n" +
-		"- 标准流程：screenshot（看清当前画面、确定坐标）→ 动作（click/type/key/scroll…）→ 看动作回执（命中目标 + 前后像素差异）→ 有疑问再 screenshot 确认。\n" +
-		"- 小图标/按钮/菜单项优先用 `elements` 查 UIA 元素（role/name/bounds），再用 `role`/`name` 定位点击（如 action=click, role=Button, name=保存），不要凭截图猜像素坐标；像素坐标只在不支持 UIA 的自绘界面用。\n" +
-		"- 坐标以 screenshot 图片像素为准（左上角 0,0）；窗口被移动/改大小/切前台后旧坐标失效，要重新截图。screenshot 的 note 写清这次要看什么。\n" +
-		"- 后台优先：background 默认 true，不切前台、不动鼠标、不抢用户焦点。自绘类应用（Chromium/Electron/WinUI/MFC——窗口类为 Chrome_WidgetWin/Afx:/MSPaintApp 等）工具会直接前台执行并注明；其他应用若后台无变化会自动切前台重试一次并记住该应用。若回执显示「前台重试后仍无变化」，再截图确认，不要反复盲试同一动作。activate 动作本身就是切前台。\n" +
-		"- 画图/框选这类按住拖动：用 mouse_down → 多次 mouse_move（steps/duration_ms 控制平滑度）→ mouse_up，或直接用 drag（带 steps/duration_ms）。\n" +
-		"- 长文本输入：先 clipboard_set 写入剪贴板，再 key ctrl+v 粘贴，比逐字 type 快且稳。\n" +
-		"- 等窗口弹出/等按钮可用/等绘制完成：用 wait_for（condition=window / window_gone / element / stable，timeout_ms），不要用 sleep 硬等。\n" +
-		"- 细字号菜单或看不清的截图文字：用 ocr（对最近一次截图做文字识别）辅助核对。\n" +
-		"- 带修饰键的组合键（ctrl+a、alt+f4 等）后台 PostMessage 带不了修饰键，工具会自动切前台执行，不用手动传 background=false。\n" +
-		"- 下拉菜单/弹出菜单/菜单栏下拉属于独立弹出窗口，screenshot 已自动把同进程弹出层叠到窗口截图上，点开后直接 screenshot 就能看到菜单项；若仍看不到，先 list_windows 确认是否出现了新窗口。\n" +
-		"- 权限：安全页「电脑操作 · 允许访问」（按应用 exe 名匹配，不区分 action；白名单=名单内免确认、黑名单=名单内每次确认、每次询问=全部确认、免审=全部免确认）。需确认时会弹确认卡并阻塞等待用户——等待是正常流程，不要为躲避确认改用其他工具变相完成同一操作。用户同意后该应用记入本会话已授权列表，同应用下次免卡；被拒绝时理由作为工具结果返回，读理由后停手或换方案，不要原样重试、不要绕过拦截。\n" +
-		"- 每次动作带 reason（一句话说明这一步的目的）；一次只做一步，确认结果后再做下一步，不要连发多个盲操作。\n" +
+		"- 什么时候用：任务必须在用户桌面上的某个应用里完成（操作 GUI、看某个应用窗口里的内容），且没有 terminal、browser、read_file 能替代时；能用 terminal、browser、read_file 完成的事不要用 computer。\n" +
+		"- 动手前先 load_skill computer-use 看完整手册（标准流程、坐标、前后台、权限确认与排错）。速记：先 list_windows 拿 exe 名 → screenshot 看清画面 → 小图标/按钮优先 elements 按 role/name 定位 → 动作后看回执，有疑问再截图；不靠估算像素盲点。\n" +
+		"- 权限：按应用 exe 名的白名单判定（白名单=名单内免确认、名单外弹确认卡；免审=全部免确认），需确认时弹确认卡阻塞等待——等待是正常流程，不要为躲避确认改用其他工具硬凑；被拒后读理由停手或换方案，不要绕过拦截。\n" +
 		"- 平台不支持时调用返回「当前不支持 compute use」，如实告知用户即可。\n" +
 		"</tool-guide>"
 }

@@ -32,3 +32,16 @@ func NewGuide(name, text string) *Guide { return &Guide{name: name, text: text} 
 func (g *Guide) Name() string { return g.name }
 
 func (g *Guide) Guide() string { return g.text }
+
+/* FuncGuide 是每轮现算的 guide：清单/状态随轮更新，不随 system base 冻结。 */
+type FuncGuide struct {
+	name string
+	fn   func() string
+}
+
+/* NewFuncGuide fn 每轮组装期求值（读实时状态，空串则不输出）。 */
+func NewFuncGuide(name string, fn func() string) *FuncGuide { return &FuncGuide{name: name, fn: fn} }
+
+func (g *FuncGuide) Name() string { return g.name }
+
+func (g *FuncGuide) Guide() string { return g.fn() }

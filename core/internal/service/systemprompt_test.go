@@ -18,12 +18,11 @@ base 结构契约的可机检部分：段序固定、段间恰好一个空行、
 */
 func TestBuildSystemBaseStructure(t *testing.T) {
 	base := buildSystemBase(context.Background(), domain.Settings{},
-		osfs.OS{}, domain.ModelsConfig{}, domain.MediaConfig{}, "")
+		osfs.OS{}, domain.ModelsConfig{})
 
-	// 段序固定；<apps> 恒在（空清单也给占位），清单段可缺席时不破坏其余顺序
+	// 段序固定；能力指南（<tool-guide>）不在此——它们在组装期追加到 system 尾。
 	wantOrder := []string{
-		"你是 ezharness", "<workspace>", "<memory>", "<apps>",
-		"<media>", "<local_api>", "<action>", "<output>",
+		"你是 ezharness", "<workspace>", "<action>", "<output>",
 	}
 	last := -1
 	for _, mark := range wantOrder {
@@ -67,11 +66,11 @@ func TestCallbacksSectionKeepsSessionBinding(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := callbacksSection(ctx, fsys, "s1")
+	got := callbacksGuide(ctx, fsys, "s1")
 	if !strings.Contains(got, "每日总结") || !strings.Contains(got, "〔本会话〕") {
 		t.Fatalf("same session section = %s", got)
 	}
-	if other := callbacksSection(ctx, fsys, "s2"); strings.Contains(other, "〔本会话〕") {
+	if other := callbacksGuide(ctx, fsys, "s2"); strings.Contains(other, "〔本会话〕") {
 		t.Fatalf("other session must not mark: %s", other)
 	}
 }
@@ -89,13 +88,13 @@ func TestCallbacksSectionRendersScript(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := callbacksSection(ctx, fsys, "s1")
+	got := callbacksGuide(ctx, fsys, "s1")
 	if !strings.Contains(got, "每日同步") || !strings.Contains(got, "脚本 ./sync.sh") {
 		t.Fatalf("script section = %s", got)
 	}
 }
 
-/* 已完成的一次性任务不进清单；全部完成时整段缺席。 */
+/* 已完成的一次性任务不进清单（指南仍在，清单给「暂无」）；循环任务在列。 */
 func TestCallbacksSectionSkipsFinished(t *testing.T) {
 	chdirTemp(t)
 	ctx := context.Background()
@@ -109,8 +108,8 @@ func TestCallbacksSectionSkipsFinished(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if got := callbacksSection(ctx, fsys, "s1"); got != "" {
-		t.Fatalf("all finished must omit section: %s", got)
+	if got := callbacksGuide(ctx, fsys, "s1"); strings.Contains(got, "已完成提醒") || !strings.Contains(got, "暂无定时回调") {
+		t.Fatalf("finished task must not be listed: %s", got)
 	}
 	if _, err := st.Create(ctx, callback.Task{
 		ID: "cb-live", Title: "存活任务", Kind: callback.KindScript, Enabled: true,
@@ -119,7 +118,7 @@ func TestCallbacksSectionSkipsFinished(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	got := callbacksSection(ctx, fsys, "s1")
+	got := callbacksGuide(ctx, fsys, "s1")
 	if strings.Contains(got, "已完成提醒") {
 		t.Fatalf("finished task leaked into section: %s", got)
 	}
@@ -131,7 +130,7 @@ func TestCallbacksSectionSkipsFinished(t *testing.T) {
 /* 多媒体能力段：已配置列模型名，未配置显式标注“当前无此能力”。 */
 func TestMediaSectionCapabilities(t *testing.T) {
 	mc := domain.MediaConfig{Image: []domain.ModelEntry{{Name: "black-forest-labs/FLUX.1-schnell", Enabled: true}}}
-	got := mediaSection(mc)
+	got := mediaGuide(mc)
 	if !strings.Contains(got, "图片生成 - black-forest-labs/FLUX.1-schnell") {
 		t.Fatalf("configured image model missing: %s", got)
 	}

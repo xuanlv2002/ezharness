@@ -1,5 +1,5 @@
 /*
-记忆树目录布局与条目式存储（注入走 buildSystemBase 的 <memory> 段）：
+记忆树目录布局与条目式存储（注入走能力指南 guide-memory）：
 user（用户信息）/soul（agent 的灵魂：用户对 agent 的期望）是条目集合
 （数据库式，唯一键 ID 一条条），项目记忆 = 索引（projects.json）+ 每项目
 一个全文 md。agent 侧读写只能走 memory 工具，用户侧在记忆页结构化编辑

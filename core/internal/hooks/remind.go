@@ -16,8 +16,6 @@ import (
 	"github.com/xuanlv2002/ezloop/event"
 	"github.com/xuanlv2002/ezloop/ext/fs"
 	"github.com/xuanlv2002/ezloop/types"
-
-	"ezharness/core/internal/callback"
 )
 
 /* StatusTag 是水位快照记录的包裹标签。 */
@@ -83,6 +81,7 @@ type Remind struct {
 	modelList func() []StatusMcp // 可空：可选模型清单（名称+能力）；资源变更 diff + available 清单
 	modelOff  func() []string    // 可空：已关闭模型名（与可用清单互补，启停 diff 用）
 	media     func() []StatusMcp // 可空：多媒体三类能力清单（名称+生效模型/未配置）；变更 diff + available 清单
+	caps      func() []string    // 可空：当前开启的能力 id（能力开关 diff 与技能清单过滤）
 	planRoot  string             // 计划归属的分支根 ID（空=不注入计划）
 }
 
@@ -124,14 +123,17 @@ func (h *Remind) SetModelOff(fn func() []string) { h.modelOff = fn }
 */
 func (h *Remind) SetMedia(fn func() []StatusMcp) { h.media = fn }
 
+/* SetCapabilities 注入当前开启的能力 id（关闭/开启能力经 resource_change 告知）。 */
+func (h *Remind) SetCapabilities(fn func() []string) { h.caps = fn }
+
 /* SetPlanRoot 注入计划归属分支根（每轮若有计划则追加进 agent_status）。 */
 func (h *Remind) SetPlanRoot(rootID string) { h.planRoot = rootID }
 
 /* OnStart 轮首两段：变更段（有变化才说话）在前、快照段照旧每轮一条。 */
 func (h *Remind) OnStart(ctx context.Context, state *types.LoopState) error {
-	if items, skills, mcps, models, media, apps, callbacks := h.buildChanges(ctx); len(items) > 0 {
+	if items, skills, mcps, models := h.buildChanges(ctx); len(items) > 0 {
 		h.insertBeforeLastUser(state, types.Message{Role: types.RoleUser,
-			Content: renderResChange(items, skills, mcps, models, media, apps, callbacks)})
+			Content: renderResChange(items, skills, mcps, models)})
 		state.EmitEvent(EventResChange, items)
 	}
 	data := h.buildSnapshot(ctx)
@@ -274,18 +276,18 @@ func namesOrNone(names []string) string {
 
 /*
 renderResChange 渲染资源变更记录：变更条目行前缀 "- " 是前端解析契约；
-随后附变更后完整清单（available_ 行不带前缀，前端变更卡自然忽略，
-模型据此即时可知全部资源，不必读目录与配置文件发现）。desc 压平换行
-防伪造条目行。
+随后附变更后的技能/MCP/模型清单（不在能力指南里的静态清单，available_
+行不带前缀，前端变更卡自然忽略）。能力清单（快应用/回调/多媒体/记忆）
+住在各自的 <tool-guide> 里每轮现算，不在此重复。
 */
-func renderResChange(items []string, skills, mcps, models, media []StatusMcp, apps []StatusApp, callbacks []callback.Task) string {
+func renderResChange(items []string, skills, mcps, models []StatusMcp) string {
 	var b strings.Builder
 	b.WriteString("<" + ResChangeTag + ">")
 	b.WriteString("\n（系统检测到的本轮资源变更，非用户发言，无需回应，无需回溯处理）")
 	for _, it := range items {
 		b.WriteString("\n- " + it)
 	}
-	b.WriteString("\n变更后完整清单（技能、MCP 服务、多媒体能力、快应用与定时回调以此为准，不要读取 memory/skills、mcp.json、media.json、apps 目录或 callbacks.json 来发现资源）：")
+	b.WriteString("\n变更后清单（技能、MCP 服务与可用模型以此为准，不要读取 memory/skills、mcp.json 来发现；快应用、回调、多媒体与长期记忆的清单见各能力 <tool-guide> 段）：")
 	if len(skills) > 0 {
 		for _, s := range skills {
 			b.WriteString("\navailable_skill: " + s.Name + " - " + descOrNone(s.Desc))
@@ -300,47 +302,12 @@ func renderResChange(items []string, skills, mcps, models, media []StatusMcp, ap
 	} else {
 		b.WriteString("\navailable_mcp: （当前无可用 MCP 服务）")
 	}
-	if len(apps) > 0 {
-		for _, a := range apps {
-			line := "\navailable_app: " + a.Name
-			if a.Title != "" && a.Title != a.Name {
-				line += "（" + a.Title + "）"
-			}
-			if a.Version != "" {
-				line += " v" + a.Version
-			}
-			if a.Callable {
-				line += "〔可调用〕"
-			}
-			b.WriteString(line + " - " + descOrNone(a.Description))
-		}
-	} else {
-		b.WriteString("\navailable_app: （当前无快应用）")
-	}
-	if len(callbacks) > 0 {
-		for _, t := range callbacks {
-			line := "\navailable_callback: [" + t.ID + "] " + oneLine(t.Title, 80) + " - " + t.Schedule.Summary() + " · " + oneLine(t.TargetLabel(), 120)
-			if !t.Enabled {
-				line += "（停用）"
-			}
-			b.WriteString(line)
-		}
-	} else {
-		b.WriteString("\navailable_callback: （当前无定时回调）")
-	}
 	if len(models) > 0 {
 		var names []string
 		for _, m := range models {
 			names = append(names, m.Name+"（"+descOrNone(m.Desc)+"）")
 		}
 		b.WriteString("\navailable_model: " + strings.Join(names, "、"))
-	}
-	if len(media) > 0 {
-		var parts []string
-		for _, m := range media {
-			parts = append(parts, m.Name+"="+descOrNone(m.Desc))
-		}
-		b.WriteString("\navailable_media: " + strings.Join(parts, "；"))
 	}
 	b.WriteString("\n</" + ResChangeTag + ">")
 	return b.String()

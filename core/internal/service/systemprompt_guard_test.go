@@ -43,7 +43,7 @@ func TestActionSectionHasNoToolMechanics(t *testing.T) {
 /* 提示词里不能出现字面 \n（会印成反斜杠 n 两个字符，破坏排版）。 */
 func TestBaseHasNoLiteralBackslashN(t *testing.T) {
 	base := buildSystemBase(context.Background(), domain.Settings{},
-		osfs.OS{}, domain.ModelsConfig{}, domain.MediaConfig{}, "")
+		osfs.OS{}, domain.ModelsConfig{})
 	if strings.Contains(base, `\n`) {
 		i := strings.Index(base, `\n`)
 		lo := i - 60
@@ -64,11 +64,12 @@ func TestActionSectionConcise(t *testing.T) {
 /* 每个需要场景判断的工具都要有自己的 Guide，且不能是空壳。 */
 func TestToolGuidesExist(t *testing.T) {
 	for name, g := range map[string]string{
+		"apps":     appsGuide(osfs.OS{}),
 		"term":     tools.TermGuide(),
 		"browser":  tools.BrowserGuide(),
 		"plan":     tools.PlanGuide(),
-		"callback": tools.CallbackGuide(),
-		"media":    tools.MediaGuide(),
+		"callback": callbacksGuide(context.Background(), osfs.OS{}, ""),
+		"media":    mediaGuide(domain.MediaConfig{}),
 	} {
 		if !strings.Contains(g, "<tool-guide>") || !strings.Contains(g, "</tool-guide>") {
 			t.Errorf("%s guide 缺 <tool-guide> 标签", name)
@@ -96,7 +97,7 @@ func TestGuidesAreNotDuplicated(t *testing.T) {
 		t.Error("term guide 混进了浏览器核样式/截图说明")
 	}
 	// 生成参数只属于 media 技能，guide 里不该有参数表
-	media := tools.MediaGuide()
+	media := mediaGuide(domain.MediaConfig{})
 	for _, param := range []string{"batch_size", "negative_prompt", "image_size", "seed"} {
 		if strings.Contains(media, param) {
 			t.Errorf("media guide 出现了参数名 %q——那是 media 技能的事", param)

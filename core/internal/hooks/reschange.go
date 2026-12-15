@@ -25,6 +25,7 @@ import (
 
 	"ezharness/core/internal/builtinskill"
 	"ezharness/core/internal/callback"
+	"ezharness/core/internal/capability"
 	"ezharness/core/internal/quickapp"
 )
 
@@ -49,12 +50,29 @@ buildChanges 对比资源基线产出变更条目（中文完整短语，模型�
 prev 为 nil（首轮或旧格式）只建基线。技能/MCP/可选模型均按启用清单 +
 停用名单分列，区分「新增/移除」与「启用/停用」。
 */
-func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps, models, media []StatusMcp, apps []StatusApp, callbacks []callback.Task) {
+/* disabledCaps 返回当前关闭的能力 id（h.caps 未注入时视为全开）。 */
+func (h *Remind) disabledCaps() []string {
+	if h.caps == nil {
+		return nil
+	}
+	enabled := h.caps()
+	var off []string
+	for _, d := range capability.Defs() {
+		if !slices.Contains(enabled, d.ID) {
+			off = append(off, d.ID)
+		}
+	}
+	return off
+}
+
+func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps, models []StatusMcp) {
 	var off []string
 	if h.disabled != nil {
 		off = h.disabled()
 	}
 	isOff := func(path string) bool { return slices.Contains(off, skill.DirOf(path)) }
+	disabledCaps := h.disabledCaps()
+	capOn := func(id string) bool { return capability.IsEnabled(disabledCaps, id) }
 
 	// 全量收集（内建优先，与 <skills> 段同一归置），启停只标注不过滤
 	type skillState struct {
@@ -63,7 +81,7 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 		Off  bool
 	}
 	var all []skillState
-	for _, s := range builtinskill.Skills() {
+	for _, s := range builtinskill.EnabledSkills(disabledCaps) {
 		all = append(all, skillState{Name: s.Name, Desc: s.Description, Off: isOff(s.Path)})
 	}
 	if loaded, err := skill.LoadDir(ctx, h.fsys, SkillsDir); err == nil {
@@ -108,34 +126,37 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 	// 多媒体能力基线（三种能力固定存在；签名为 "能力|生效模型"，未配置为
 	// "（未配置）"）：启用/关闭/换模型都在 diff 中体现
 	mediaSigs := make([]string, 0, 3)
-	if h.media != nil {
-		media = h.media()
-		for _, m := range media {
+	if h.media != nil && capOn(capability.Media) {
+		for _, m := range h.media() {
 			mediaSigs = append(mediaSigs, m.Name+"|"+m.Desc)
 		}
 	}
 
 	// 长期记忆基线（memory 工具轮内改，下轮 diff 出变更）
-	memSigs := memorySignatures(ctx, h.fsys)
-	projSigs := projectSignatures(ctx, h.fsys)
+	var memSigs, projSigs []string
+	if capOn(capability.Memory) {
+		memSigs = memorySignatures(ctx, h.fsys)
+		projSigs = projectSignatures(ctx, h.fsys)
+	}
 
 	// 快应用基线（与技能同构：清单进 system，轮内增删改由 resource_change 报告）
 	appSigs := make([]string, 0)
-	for _, a := range quickapp.Scan(ctx, h.fsys) {
-		apps = append(apps, StatusApp{Name: a.Name, Title: a.Title, Version: a.Version,
-			Description: a.Description, Callable: a.Callable})
-		appSigs = append(appSigs, appSignature(a))
+	if capOn(capability.Apps) {
+		for _, a := range quickapp.Scan(ctx, h.fsys) {
+			appSigs = append(appSigs, appSignature(a))
+		}
 	}
 
 	// 定时回调基线（任务配置与启停；运行态不进签名，避免每次触发都报变更）。
 	// 已完成的一次性任务不算资源：不进签名与清单，完成当轮按「移除」报告一次。
 	callbackSigs := make([]string, 0)
-	for _, t := range callback.LoadTasks(ctx, h.fsys) {
-		if t.Finished() {
-			continue
+	if capOn(capability.Callbacks) {
+		for _, t := range callback.LoadTasks(ctx, h.fsys) {
+			if t.Finished() {
+				continue
+			}
+			callbackSigs = append(callbackSigs, t.Signature())
 		}
-		callbacks = append(callbacks, t)
-		callbackSigs = append(callbackSigs, t.Signature())
 	}
 
 	prev := h.store.ResSnap()
@@ -143,8 +164,24 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 	if h.model != nil {
 		curModel = h.model()
 	}
+	enabledCaps := capability.EnabledIDs(disabledCaps)
 	if prev != nil && prev.V == resSnapV {
-		items = append(items, diffToggleNames(prev.Skills, prev.SkillsOff, onNames, offNames, "技能")...)
+		// 旧基线无 Caps 字段（升级前的快照）：不把存量能力当变更报，只补写基线；
+		// capChanged 只看可关闭的能力（锁定能力恒开，进度升级新增不算变更）
+		capChanged := false
+		if len(prev.Caps) > 0 {
+			for _, d := range capability.Defs() {
+				if !d.Locked && slices.Contains(prev.Caps, d.ID) != slices.Contains(enabledCaps, d.ID) {
+					capChanged = true
+				}
+			}
+			items = append(items, diffCapabilities(prev.Caps, enabledCaps)...)
+		}
+		skillItems := diffToggleNames(prev.Skills, prev.SkillsOff, onNames, offNames, "技能")
+		if capChanged {
+			skillItems = filterCapSkillItems(skillItems)
+		}
+		items = append(items, skillItems...)
 		items = append(items, diffToggleNames(prev.Mcps, prev.McpsOff, names(mcps), mcpsOff, "MCP 服务")...)
 		items = append(items, diffToggleNames(prev.Models, prev.ModelsOff, names(models), modelsOff, "可选模型")...)
 		// 主模型切换同通道：轮首 diff 出变更条目（落盘 + 时间线卡 + 模型可见）
@@ -152,17 +189,24 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 			items = append(items, "切换模型到 "+curModel)
 		}
 		items = append(items, diffMediaSignatures(prev.Media, mediaSigs)...)
-		items = append(items, diffMemorySignatures(prev.Memory, memSigs)...)
-		items = append(items, diffProjectSignatures(prev.Projects, projSigs)...)
-		items = append(items, diffAppSignatures(prev.Apps, appSigs)...)
-		items = append(items, diffCallbackSignatures(prev.Callbacks, callbackSigs)...)
+		// 能力关闭时其清单不再采集（签名置空），不把「关闭」误报成一堆移除条目
+		if capOn(capability.Memory) {
+			items = append(items, diffMemorySignatures(prev.Memory, memSigs)...)
+			items = append(items, diffProjectSignatures(prev.Projects, projSigs)...)
+		}
+		if capOn(capability.Apps) {
+			items = append(items, diffAppSignatures(prev.Apps, appSigs)...)
+		}
+		if capOn(capability.Callbacks) {
+			items = append(items, diffCallbackSignatures(prev.Callbacks, callbackSigs)...)
+		}
 	}
 
 	// 推进基线（启用/停用分列）
 	h.store.SetResSnap(&ResSnapshot{V: resSnapV, Skills: onNames, SkillsOff: offNames,
 		Mcps: names(mcps), McpsOff: mcpsOff, Models: names(models), ModelsOff: modelsOff,
-		Media: mediaSigs, Model: curModel, Memory: memSigs, Projects: projSigs, Apps: appSigs, Callbacks: callbackSigs})
-	return items, skills, mcps, models, media, apps, callbacks
+		Media: mediaSigs, Model: curModel, Memory: memSigs, Projects: projSigs, Apps: appSigs, Callbacks: callbackSigs, Caps: enabledCaps})
+	return items, skills, mcps, models
 }
 
 /*
@@ -389,6 +433,60 @@ func diffProjectSignatures(oldS, newS []string) []string {
 		p := parts(s)
 		if !slices.ContainsFunc(newS, func(n string) bool { return parts(n)[0] == p[0] }) {
 			out = append(out, "移除项目记忆 "+p[0])
+		}
+	}
+	return out
+}
+
+/*
+diffCapabilities 对比能力开关：关闭/开启能力产出追加告知条目（已存在
+会话的 system 不会重建，经 resource_change 告知工具、技能、提示段已移除）。
+*/
+func diffCapabilities(oldOn, newOn []string) []string {
+	var out []string
+	for _, d := range capability.Defs() {
+		if d.Locked {
+			continue // 基础能力不可切换，旧基线没有这项也不当作变更
+		}
+		was, now := slices.Contains(oldOn, d.ID), slices.Contains(newOn, d.ID)
+		if was == now {
+			continue
+		}
+		if now {
+			out = append(out, "开启能力 "+d.Name+"（工具与技能已恢复："+strings.Join(append(slices.Clone(d.Tools), d.Skills...), "、")+"；指南恢复："+strings.Join(d.Prompts, "、")+"）")
+			continue
+		}
+		var parts []string
+		if len(d.Tools) > 0 {
+			parts = append(parts, "工具已移除："+strings.Join(d.Tools, "、"))
+		}
+		if len(d.Skills) > 0 {
+			parts = append(parts, "技能已关闭："+strings.Join(d.Skills, "、"))
+		}
+		if len(d.Prompts) > 0 {
+			parts = append(parts, "指南已停用："+strings.Join(d.Prompts, "、"))
+		}
+		out = append(out, "关闭能力 "+d.Name+"（"+strings.Join(parts, "；")+"）")
+	}
+	return out
+}
+
+/*
+filterCapSkillItems 去掉由能力开关顺带产生的技能条目（已在「关闭/开启
+能力 X（技能已关闭/恢复：…）」中说明，不重复报「移除/新增技能」）。
+*/
+func filterCapSkillItems(items []string) []string {
+	var out []string
+	for _, it := range items {
+		keep := true
+		for _, prefix := range []string{"新增技能 ", "移除技能 ", "停用技能 ", "启用技能 "} {
+			if name := strings.TrimPrefix(it, prefix); name != it && capability.SkillCapability(name) != "" {
+				keep = false
+				break
+			}
+		}
+		if keep {
+			out = append(out, it)
 		}
 	}
 	return out
