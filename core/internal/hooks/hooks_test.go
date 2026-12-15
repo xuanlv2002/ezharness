@@ -192,8 +192,12 @@ func TestRemindResChangeInsertedBeforeStatus(t *testing.T) {
 	if !strings.Contains(change, "available_skill: pdf - PDF 处理") {
 		t.Fatalf("available_skill line missing: %q", change)
 	}
-	if !strings.Contains(change, "available_mcp: ctx7 - 查库文档") {
-		t.Fatalf("available_mcp line missing: %q", change)
+	// 清单只附本轮有变化的类别：MCP 没变不再重复整份清单
+	if strings.Contains(change, "available_mcp: ctx7") {
+		t.Fatalf("unchanged mcp list should not be repeated: %q", change)
+	}
+	if !strings.Contains(change, "## 技能") {
+		t.Fatalf("group heading missing: %q", change)
 	}
 	if !strings.Contains(change, "<"+ResChangeTag+">") || strings.Contains(change, "<res_change>") {
 		t.Fatalf("tag must be %s: %q", ResChangeTag, change)
