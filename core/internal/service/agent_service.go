@@ -262,7 +262,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
-	// 电脑操作接管闸：action=active 必弹「接管电脑」确认卡，同意后本轮进入接管态（同步给 CuaService：overlay + Esc 急停）；
+	// 电脑操作接管闸：action=active 必弹「接管电脑」确认卡，同意后本轮进入接管态（同步给 CuaService：overlay + Esc 退出接管）；
 	// 接管态内有副作用的动作按应用 exe 名判定：白名单（安全页 computer 规则）或本会话已同意 → 直接放行，否则弹应用授权卡
 	cuaGate, cuaCh := hooks.NewCuaGate(
 		func(action, app string) bool { return cuaNeedsApprove(s, a, action, app) },
@@ -276,6 +276,10 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 				a.Cua.SetTakeover(s.RootID, active, app)
 			}
 		})
+	if a.Cua != nil {
+		// Esc 退出接管：把该会话的 gate 退出函数登记给 CuaService（等同 action=cancel，不取消本轮）
+		a.Cua.RegisterGate(s.RootID, cuaGate.Deactivate)
+	}
 
 	window := main.ContextWindow
 	if window <= 0 {

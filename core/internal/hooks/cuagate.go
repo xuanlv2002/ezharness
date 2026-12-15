@@ -7,8 +7,10 @@ cuagate 是电脑操作（computer use）的接管闸：computer 是一个「接
       应用在白名单（安全页 computer 规则，或本会话已同意过）→ 直接放行；
       否则弹确认卡（仅本会话 / 加入白名单并同意 / 拒绝）。
   - action=cancel：模型主动结束接管 → 退出接管态。
+  - 用户按 Esc：等同 action=cancel，退出接管态（本轮继续，不取消本轮）；
+    之后 computer 动作返回「尚未接管电脑」，需重新 active。
   - 未接管时其他 action 直接返回「尚未接管电脑」。
-  - 本轮结束（OnEnd）也退出接管态；用户按 Esc 急停由执行层取消本轮 → OnEnd 退出接管。
+  - 本轮结束（OnEnd）也退出接管态。
 */
 package hooks
 
@@ -52,7 +54,7 @@ type CuaGate struct {
 	waiters    map[string]chan CuaDecision  // callID → 决策等待者
 	needsApp   func(action, app string) bool // 该应用是否需弹确认卡（装配注入：看安全页白名单）
 	onApprove  func(app string, whitelist bool)
-	onTakeover func(active bool, app string) // 接管态变化（进入/退出；overlay + Esc 急停用）
+	onTakeover func(active bool, app string) // 接管态变化（进入/退出；overlay + Esc 退出接管用）
 }
 
 /*
@@ -76,6 +78,20 @@ func (h *CuaGate) Active() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.active
+}
+
+/*
+Deactivate 结束接管态（用户按 Esc / action=cancel / 本轮结束）：通知接管变化
+（overlay 隐藏、Esc 拦截解除），本轮继续。
+*/
+func (h *CuaGate) Deactivate() {
+	h.mu.Lock()
+	was := h.active
+	h.active = false
+	h.mu.Unlock()
+	if was && h.onTakeover != nil {
+		h.onTakeover(false, "")
+	}
 }
 
 /* OnToolStart 是接管闸主体：接管卡、应用授权卡、未接管拦截都在这里。 */
@@ -118,13 +134,7 @@ func (h *CuaGate) OnToolStart(ctx context.Context, state *types.LoopState, call 
 		return hook.Skip(msg + "。请向用户说明情况或改用其他办法完成任务；不要绕过拦截反复请求接管。"), nil
 	}
 	if action == "cancel" {
-		h.mu.Lock()
-		was := h.active
-		h.active = false
-		h.mu.Unlock()
-		if was && h.onTakeover != nil {
-			h.onTakeover(false, "")
-		}
+		h.Deactivate()
 		return hook.Proceed, nil
 	}
 	if !h.Active() {
@@ -169,13 +179,7 @@ func (h *CuaGate) OnToolStart(ctx context.Context, state *types.LoopState, call 
 
 /* OnEnd 本轮结束（正常/取消/出错）：退出接管态。会话授权（granted）保留在本 gate 实例上。 */
 func (h *CuaGate) OnEnd(_ context.Context, _ *types.LoopState) error {
-	h.mu.Lock()
-	was := h.active
-	h.active = false
-	h.mu.Unlock()
-	if was && h.onTakeover != nil {
-		h.onTakeover(false, "")
-	}
+	h.Deactivate()
 	return nil
 }
 

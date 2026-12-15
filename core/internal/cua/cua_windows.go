@@ -58,6 +58,7 @@ var (
 	procGetWindow                = user32.NewProc("GetWindow")
 	procWindowFromPoint          = user32.NewProc("WindowFromPoint")
 	procGetAncestor              = user32.NewProc("GetAncestor")
+	procEnumChildWindows         = user32.NewProc("EnumChildWindows")
 
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
 	procCreateCompatibleBitmap = gdi32.NewProc("CreateCompatibleBitmap")
@@ -91,8 +92,11 @@ type Window struct {
 	Height     int    `json:"h"`
 	Foreground bool   `json:"foreground,omitempty"`
 	Minimized  bool   `json:"minimized,omitempty"`
-	Dialog     bool   `json:"dialog,omitempty"` // 同进程模态/被拥有的子窗口（另存为等）
-	Class      string `json:"class,omitempty"`
+	Dialog     bool     `json:"dialog,omitempty"` // 同进程模态/被拥有的子窗口（另存为等）
+	Class      string   `json:"class,omitempty"`
+	/* Hosted 是窗口子控件里属于其他进程的 exe（UWP：顶层窗口属 ApplicationFrameHost.exe，
+	   真实应用 exe 在子窗口里，如 calculatorapp.exe）。app 匹配时两者都认。 */
+	Hosted []string `json:"hosted,omitempty"`
 
 	hwnd uintptr
 }
@@ -154,7 +158,8 @@ func ListWindows() []Window {
 		out = append(out, Window{
 			App: app, Title: title, PID: pid,
 			X: int(r.Left), Y: int(r.Top), Width: w, Height: h,
-			Foreground: hwnd == fg, Minimized: mn != 0, Dialog: isDialog(hwnd, cls), Class: cls, hwnd: hwnd,
+			Foreground: hwnd == fg, Minimized: mn != 0, Dialog: isDialog(hwnd, cls), Class: cls,
+			Hosted: hostedApps(hwnd, cls, app), hwnd: hwnd,
 		})
 		return 1
 	})
@@ -178,6 +183,45 @@ func ListWindows() []Window {
 		return out[i].Width*out[i].Height > out[j].Width*out[j].Height
 	})
 	return out
+}
+
+/* hostedApps 收集 UWP 宿主窗口（ApplicationFrameWindow）子控件里其他进程的 exe 名
+（如计算器：顶层 applicationframehost.exe，子窗口 calculatorapp.exe）。非宿主窗口返回 nil。 */
+func hostedApps(hwnd uintptr, cls, selfApp string) []string {
+	if cls != "ApplicationFrameWindow" {
+		return nil
+	}
+	var out []string
+	cb := windows.NewCallback(func(child uintptr, _ uintptr) uintptr {
+		if exe := processExe(windowPID(child)); exe != "" && exe != selfApp && !containsStr(out, exe) {
+			out = append(out, exe)
+		}
+		return 1
+	})
+	procEnumChildWindows.Call(hwnd, cb, 0)
+	return out
+}
+
+func containsStr(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+/* windowAppMatches 应用名是否命中窗口：顶层进程 exe 或 hosted 里的真实应用 exe 均可。 */
+func windowAppMatches(w *Window, wantNoExt string) bool {
+	if strings.TrimSuffix(normalizeApp(w.App), ".exe") == wantNoExt {
+		return true
+	}
+	for _, h := range w.Hosted {
+		if strings.TrimSuffix(normalizeApp(h), ".exe") == wantNoExt {
+			return true
+		}
+	}
+	return false
 }
 
 func windowText(hwnd uintptr) string {
@@ -226,11 +270,11 @@ FindWindow 按应用 exe 名（可省 .exe）与可选的标题子串找目标�
 */
 func FindWindow(app, title string) (Window, error) {
 	want := normalizeApp(app)
-	if want == "" {
+	wantTitle := strings.ToLower(strings.TrimSpace(title))
+	if want == "" && wantTitle == "" {
 		return Window{}, errors.New("app 不能为空（用 list_windows 查进程名，如 notepad.exe）")
 	}
 	wantNoExt := strings.TrimSuffix(want, ".exe")
-	wantTitle := strings.ToLower(strings.TrimSpace(title))
 	exact := func(w *Window) bool {
 		return strings.ToLower(strings.TrimSpace(w.Title)) == wantTitle
 	}
@@ -238,8 +282,7 @@ func FindWindow(app, title string) (Window, error) {
 	var best *Window
 	for i := range wins {
 		w := &wins[i]
-		appNoExt := strings.TrimSuffix(normalizeApp(w.App), ".exe")
-		if appNoExt != wantNoExt {
+		if want != "" && !windowAppMatches(w, wantNoExt) {
 			continue
 		}
 		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
@@ -253,6 +296,9 @@ func FindWindow(app, title string) (Window, error) {
 		}
 	}
 	if best == nil {
+		if want == "" {
+			return Window{}, fmt.Errorf("没找到标题包含 %q 的可见窗口（可先 computer action=list_windows 查看）", title)
+		}
 		return Window{}, fmt.Errorf("没找到应用 %s 的可见窗口（可先 computer action=list_windows 查看当前窗口与应用名）", app)
 	}
 	// 同进程有模态/被拥有的子窗口（如「另存为」对话框）时优先它：
@@ -274,6 +320,44 @@ func FindWindow(app, title string) (Window, error) {
 	}
 	if dlg != nil {
 		return *dlg, nil
+	}
+	return *best, nil
+}
+
+/*
+FindWindowLoose 在 FindWindow 精确匹配失败后再做宽松匹配：app 名按前缀互含比
+（如 calc → calculatorapp.exe），或 app 为空只按 window 标题。给 wait_for 用——
+模型常凭启动命令猜应用名（start calc → calc.exe，实际是 calculatorapp.exe）。
+*/
+func FindWindowLoose(app, title string) (Window, error) {
+	if w, err := FindWindow(app, title); err == nil {
+		return w, nil
+	}
+	want := strings.TrimSuffix(normalizeApp(app), ".exe")
+	wantTitle := strings.ToLower(strings.TrimSpace(title))
+	var best *Window
+	for _, w := range ListWindows() {
+		if wantTitle != "" && !strings.Contains(strings.ToLower(w.Title), wantTitle) {
+			continue
+		}
+		hit := false
+		for _, name := range append([]string{w.App}, w.Hosted...) {
+			n := strings.TrimSuffix(normalizeApp(name), ".exe")
+			if n == want || (len(want) >= 3 && strings.HasPrefix(n, want)) || (len(n) >= 3 && strings.HasPrefix(want, n)) {
+				hit = true
+				break
+			}
+		}
+		if !hit {
+			continue
+		}
+		if best == nil || (w.Foreground && !best.Foreground) {
+			ww := w
+			best = &ww
+		}
+	}
+	if best == nil {
+		return Window{}, fmt.Errorf("没找到应用 %s 的可见窗口（可先 computer action=list_windows 查看当前窗口与应用名）", app)
 	}
 	return *best, nil
 }
@@ -654,8 +738,8 @@ const (
 	keExtended   = 0x0001
 	wheelNotches = 120
 
-	/* cuaInjectTag 是模型自己注入事件的 dwExtraInfo 标记：Esc 急停钩子据此放行，
-	   不把模型发的 key esc 当成用户按 Esc 急停。 */
+	/* cuaInjectTag 是模型自己注入事件的 dwExtraInfo 标记：Esc 退出接管钩子据此放行，
+	   不把模型发的 key esc 当成用户按 Esc 退出接管。 */
 	cuaInjectTag = 0x455A4855
 )
 

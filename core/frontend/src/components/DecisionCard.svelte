@@ -89,7 +89,7 @@
         {#if data.purpose}
           <p class="cua-purpose">{data.purpose}</p>
         {/if}
-        <p class="cua-note">同意后本轮进入接管状态：屏幕显示「AI 正在控制电脑」提示并截获 Esc 急停；只读动作直接执行，有副作用的动作按应用判定（白名单内免确认，名单外再确认）。操作完成后 AI 会自己结束接管，本轮结束也自动退出。</p>
+        <p class="cua-note">同意后本轮进入接管状态：屏幕显示「AI 正在控制电脑」提示，按 Esc 退出接管（等同 action=cancel，本轮继续）；只读动作直接执行，有副作用的动作按应用判定（白名单内免确认，名单外再确认）。操作完成后 AI 会自己结束接管，本轮结束也自动退出。</p>
       {:else}
         <p class="question">
           申请在 <b>{data.cuaApp || data.args}</b>

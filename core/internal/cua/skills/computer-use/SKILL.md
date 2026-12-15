@@ -1,6 +1,6 @@
 ---
 name: computer-use
-description: 电脑操作（computer use）完整手册——接管（active/cancel）、桌面应用截图/点击/输入/UIA 元素定位/OCR 的标准流程、坐标、Esc 急停与确认规则
+description: 电脑操作（computer use）完整手册——接管（active/cancel）、桌面应用截图/点击/输入/UIA 元素定位/OCR 的标准流程、坐标、Esc 退出接管与确认规则
 ---
 
 # 电脑操作（computer use）
@@ -9,11 +9,11 @@ description: 电脑操作（computer use）完整手册——接管（active/can
 
 ## 接管态（先 active）
 
-- 开始操作前先调用 `computer action=active`（可在 `reason` 里写清要做什么）——这会弹「接管电脑」确认卡，**必须用户同意**才进入接管态；屏幕显示「AI 正在控制电脑 · 按 Esc 紧急退出」。
+- 开始操作前先调用 `computer action=active`（可在 `reason` 里写清要做什么）——这会弹「接管电脑」确认卡，**必须用户同意**才进入接管态；屏幕显示「AI 正在控制电脑 · 按 Esc 退出接管」。
 - 未接管时调用其他 action 会返回「尚未接管电脑」。
 - 接管态内：只读动作（list_windows / screenshot / elements / wait_for / ocr / clipboard_get）直接执行；有副作用的动作（click / drag / scroll / type / key / clipboard_set）按目标应用判定——安全页「电脑操作」白名单内免确认，名单外弹应用授权卡（仅本会话 / 加入白名单并同意 / 拒绝）。
 - 操作完成后主动调用 `computer action=cancel` 结束接管（退出接管态，屏幕提示消失）。
-- 用户按 Esc：立即中止当前整轮（接管态同时退出）；本轮结束（正常/取消/出错）也自动退出接管。被拒绝时读理由后停手或换方案，不要绕过拦截反复请求。
+- 用户按 Esc：仅退出接管（等同 `action=cancel`，本轮继续不取消）；之后的 computer 动作返回「尚未接管电脑」，需重新 `active`。本轮结束（正常/取消/出错）也自动退出接管。被拒绝时读理由后停手或换方案，不要绕过拦截反复请求。
 
 ## 标准流程
 
@@ -30,7 +30,7 @@ description: 电脑操作（computer use）完整手册——接管（active/can
 - 坐标以 screenshot 图片像素为准（左上角 0,0）；窗口被移动/改大小/切前台后旧坐标失效，必须重新截图。
 - 输入一律是真实鼠标键盘（SendInput）：动作前会自动激活目标窗口——会切前台、动鼠标，这正是接管提示存在的原因。
 - 长文本输入：先 `clipboard_set` 写入剪贴板，再 `key ctrl+v` 粘贴，比逐字 `type` 快且稳。
-- 等窗口弹出/按钮可用/绘制完成：用 `wait_for`（condition=window / window_gone / element / stable，timeout_ms），不要用 sleep 硬等。
+- 等窗口弹出/按钮可用/绘制完成：用 `wait_for`（condition=window / window_gone / element / stable，timeout_ms），不要用 sleep 硬等。`app` 填 list_windows 里看到的 exe 名；UWP 应用（计算器、设置、照片等）的顶层窗口常是 `applicationframehost.exe`，list_windows 的 `hosted` 字段给出真实应用 exe（如 calculatorapp.exe），两者都能当 `app` 用；给了 `window` 标题时 `app` 可省（按标题找任意窗口）。
 - 细字号菜单或看不清的截图文字：`ocr`（对截图做文字识别，可选 lang）辅助核对。
 - 下拉菜单/弹出菜单/菜单栏下拉属于独立弹出窗口；screenshot 已把同进程弹出层叠到窗口截图上，点开后直接 screenshot 就能看到；若仍看不到，先 list_windows 确认是否出现了新窗口。
 - 每次动作带 `reason`（一句话说明这一步的目的，展示在确认卡上）；一次只做一步，确认结果后再做下一步，不要连发多个盲操作。

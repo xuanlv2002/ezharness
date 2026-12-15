@@ -112,6 +112,40 @@ func TestCuaGateTakeoverAndApps(t *testing.T) {
 	}
 }
 
+/* TestCuaGateDeactivateLikeCancel：用户按 Esc 走 Deactivate → 等同 action=cancel：
+   退出接管态、通知 onTakeover(false)，本轮不取消；之后动作返回尚未接管。 */
+func TestCuaGateDeactivateLikeCancel(t *testing.T) {
+	var lastActive bool
+	takeovers := 0
+	h, ch := NewCuaGate(nil, nil, func(active bool, _ string) {
+		takeovers++
+		lastActive = active
+	})
+	state := newTestState(nil)
+	if _, err := runGateCall(t, h, ch, cuaCall("d1", "active", ""), CuaDecision{CallID: "d1", Action: CuaActionApprove}); err != nil {
+		t.Fatal(err)
+	}
+	if !h.Active() {
+		t.Fatal("应进入接管态")
+	}
+	h.Deactivate()
+	if h.Active() || lastActive {
+		t.Fatalf("Deactivate 应退出接管并通知 onTakeover(false)：active=%v last=%v", h.Active(), lastActive)
+	}
+	if takeovers != 2 {
+		t.Fatalf("onTakeover 次数=%d, want 2", takeovers)
+	}
+	act, err := h.OnToolStart(context.Background(), state, cuaCall("d2", "click", "notepad.exe"))
+	if err != nil || act.Kind != hook.KindSkip || !strings.Contains(act.Result, "尚未接管电脑") {
+		t.Fatalf("Deactivate 后动作应被拦: %v %+v", err, act)
+	}
+	// 幂等：再次 Deactivate 不重复通知
+	h.Deactivate()
+	if takeovers != 2 {
+		t.Fatalf("二次 Deactivate 不应重复通知: %d", takeovers)
+	}
+}
+
 /* TestCuaGateOtherTool：其他工具原样放行。 */
 func TestCuaGateOtherTool(t *testing.T) {
 	h, _ := NewCuaGate(nil, nil, nil)

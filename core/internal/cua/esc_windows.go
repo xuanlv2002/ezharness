@@ -1,8 +1,9 @@
 //go:build windows
 
 /*
-Esc 急停：AI 接管电脑期间（ArmEsc(true)）用低级键盘钩子（WH_KEYBOARD_LL）截获 Esc，
-不让它落到被控应用（避免关掉对方的对话框等副作用），并回调取消本轮。
+Esc 退出接管：AI 接管电脑期间（ArmEsc(true)）用低级键盘钩子（WH_KEYBOARD_LL）截获 Esc，
+不让它落到被控应用（避免关掉对方的对话框等副作用），并回调→退出接管态（等同
+computer action=cancel，本轮继续不取消）。
 接管结束即 ArmEsc(false)，Esc 原样放行。
 */
 package cua
@@ -50,12 +51,12 @@ type kbdLLHookStruct struct {
 	dwExtraInfo uintptr
 }
 
-/* escHookCallback 低级键盘钩子回调：接管态（Armed）下吞掉 Esc 并异步触发取消。 */
+/* escHookCallback 低级键盘钩子回调：接管态（Armed）下吞掉 Esc 并异步触发退出接管。 */
 func escHookCallback(nCode int, wParam, lParam uintptr) uintptr {
 	if nCode >= 0 && (wParam == wmKeyDown || wParam == wmSysKeyDown) && escArmed.Load() {
 		up := *(*unsafe.Pointer)(unsafe.Pointer(&lParam))
 		k := (*kbdLLHookStruct)(up)
-		// 模型自己发的 key esc（带注入标记）：不算急停，放行给被控应用
+		// 模型自己发的 key esc（带注入标记）：不算用户退出接管，放行给被控应用
 		if k != nil && k.vkCode == vkEscape && k.dwExtraInfo != cuaInjectTag {
 			escArmed.Store(false) // 一次按下只触发一次（长按重复不计）
 			escHookMu.Lock()

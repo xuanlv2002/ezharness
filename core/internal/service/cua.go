@@ -6,7 +6,8 @@
 image_loading 请求标记转成持久化图片消息，动作带回执（命中目标 + 动作前后
 像素差异）。输入一律是真实鼠标键盘（先激活窗口，再 SendInput）。
 接管态（谁正在控制电脑）由 hooks.CuaGate 驱动、记在这里供 overlay 轮询与
-Esc 急停使用：进入接管 → ArmEsc(true) 截获 Esc；退出接管/本轮结束 → 解除。
+Esc 退出接管使用：进入接管 → ArmEsc(true) 截获 Esc；按 Esc / 退出接管 /
+本轮结束 → 解除。按 Esc 只结束接管态（等同 action=cancel），不取消本轮。
 服务无状态，换代不重建。
 */
 package service
@@ -64,11 +65,25 @@ type CuaService struct {
 	shotDir    string
 	seesImages func() bool
 	takeover   cuaTakeover
+	gates      map[string]func() // rootID → 结束该会话接管态（CuaGate.Deactivate，Esc 用）
 }
 
 /* NewCuaService 构造（workDir 为 agent 工作区，截图落 workspace/cua）。 */
 func NewCuaService(workDir string) *CuaService {
-	return &CuaService{shotDir: filepath.Join(workDir, "cua")}
+	return &CuaService{shotDir: filepath.Join(workDir, "cua"), gates: map[string]func(){}}
+}
+
+/* RegisterGate 登记会话的接管闸退出函数（Esc 按下去结束该会话接管态，等同 action=cancel）。 */
+func (s *CuaService) RegisterGate(rootID string, off func()) {
+	if rootID == "" || off == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.gates == nil {
+		s.gates = map[string]func(){}
+	}
+	s.gates[rootID] = off
+	s.mu.Unlock()
 }
 
 /* Supported 返回当前平台是否支持电脑操作。 */
@@ -83,7 +98,8 @@ func (s *CuaService) TakeoverView() cuaTakeover {
 
 /*
 SetTakeover 进入/退出接管态（hooks.CuaGate 在用户同意接管 / 模型 cancel /
-轮结束 时调用）。进入即武装 Esc 急停钩子（接管态下 Esc 被吞掉并取消本轮）。
+用户按 Esc / 轮结束 时调用）。进入即武装 Esc 钩子（接管态下 Esc 被吞掉并
+结束接管态，不取消本轮）；退出即解除。
 */
 func (s *CuaService) SetTakeover(rootID string, on bool, app string) {
 	s.mu.Lock()
@@ -111,21 +127,27 @@ func (s *CuaService) SetTakeoverApp(app string) {
 	s.mu.Unlock()
 }
 
-/* StartEscHook 安装 Esc 急停钩子：接管态下按 Esc → 回调（取消接管会话的当前轮）。 */
-func (s *CuaService) StartEscHook(cancel func(rootID string)) {
+/*
+StartEscHook 安装 Esc 钩子：接管态下按 Esc → 结束接管（等同 computer
+action=cancel，本轮继续，不取消本轮）。
+*/
+func (s *CuaService) StartEscHook() {
 	if !cua.Supported() {
 		return
 	}
 	cua.StartEscHook(func() {
 		s.mu.Lock()
 		active, root := s.takeover.Active, s.takeover.RootID
-		if active {
-			s.takeover = cuaTakeover{}
-		}
+		off := s.gates[root]
 		s.mu.Unlock()
-		if active && cancel != nil {
-			cancel(root)
+		if !active {
+			return
 		}
+		if off != nil {
+			off() // CuaGate.Deactivate → onTakeover(false) → SetTakeover 清接管态并解除 Esc 拦截
+			return
+		}
+		s.SetTakeover(root, false, "") // 兜底：会话没有登记 gate（已结束/尚未装配）时直接清
 	})
 }
 
@@ -154,8 +176,9 @@ type cuaWinView struct {
 	H          int    `json:"h"`
 	Foreground bool   `json:"foreground,omitempty"`
 	Minimized  bool   `json:"minimized,omitempty"`
-	Dialog     bool   `json:"dialog,omitempty"`
-	Class      string `json:"class,omitempty"`
+	Dialog     bool     `json:"dialog,omitempty"`
+	Class      string   `json:"class,omitempty"`
+	Hosted     []string `json:"hosted,omitempty"` // UWP：子窗口里真实应用的 exe（如 calculatorapp.exe），可当 app 用
 }
 
 /* ListWindows 列出可见顶层窗口（JSON 数组；最多 40 条，前台优先）。 */
@@ -167,7 +190,7 @@ func (s *CuaService) ListWindows() (string, error) {
 	}
 	out := make([]cuaWinView, 0, len(wins))
 	for _, w := range wins {
-		out = append(out, cuaWinView{App: w.App, Title: w.Title, PID: w.PID, X: w.X, Y: w.Y, W: w.Width, H: w.Height, Foreground: w.Foreground, Minimized: w.Minimized, Dialog: w.Dialog, Class: w.Class})
+		out = append(out, cuaWinView{App: w.App, Title: w.Title, PID: w.PID, X: w.X, Y: w.Y, W: w.Width, H: w.Height, Foreground: w.Foreground, Minimized: w.Minimized, Dialog: w.Dialog, Class: w.Class, Hosted: w.Hosted})
 	}
 	b, err := json.Marshal(out)
 	if err != nil {
@@ -264,7 +287,11 @@ func (s *CuaService) doScreenshot(req tools.CuaRequest) (string, error) {
 		if w.Dialog {
 			kind = "，对话框窗口"
 		}
-		head = fmt.Sprintf("[窗口 %s（%s%s）截图 %dx%d 已生成；坐标原点 (0,0) 在图片左上角]", w.Title, w.App, kind, w.Width, w.Height)
+		hosted := ""
+		if len(w.Hosted) > 0 {
+			hosted = "，真实应用 " + strings.Join(w.Hosted, "/")
+		}
+		head = fmt.Sprintf("[窗口 %s（%s%s%s）截图 %dx%d 已生成；坐标原点 (0,0) 在图片左上角]", w.Title, w.App, hosted, kind, w.Width, w.Height)
 	}
 	if note != "" {
 		head += "\n看图目的：" + note
@@ -309,21 +336,21 @@ func (s *CuaService) doWaitFor(req tools.CuaRequest) (string, error) {
 	switch cond {
 	case "window":
 		for {
-			if w, err := cua.FindWindow(req.App, req.Window); err == nil {
+			if w, err := cua.FindWindowLoose(req.App, req.Window); err == nil {
 				return fmt.Sprintf("条件满足：窗口已出现 %s（%s，%dx%d，用时 %dms）", w.Title, w.App, w.Width, w.Height, timeout-int(time.Until(deadline).Milliseconds())), nil
 			}
 			if time.Now().After(deadline) {
-				return "", fmt.Errorf("等待窗口出现超时（%dms）：没找到应用 %s 的可见窗口（可 list_windows 查看）", timeout, req.App)
+				return "", fmt.Errorf("等待窗口出现超时（%dms）：没找到应用 %s 的可见窗口%s（可 list_windows 查看）", timeout, waitTarget(req), windowListHint())
 			}
 			time.Sleep(poll)
 		}
 	case "window_gone":
 		for {
-			if _, err := cua.FindWindow(req.App, req.Window); err != nil {
+			if _, err := cua.FindWindowLoose(req.App, req.Window); err != nil {
 				return fmt.Sprintf("条件满足：窗口已消失（用时 %dms）", timeout-int(time.Until(deadline).Milliseconds())), nil
 			}
 			if time.Now().After(deadline) {
-				return "", fmt.Errorf("等待窗口消失超时（%dms）", timeout)
+				return "", fmt.Errorf("等待窗口消失超时（%dms）：窗口仍存在（%s）", timeout, waitTarget(req))
 			}
 			time.Sleep(poll)
 		}
@@ -365,6 +392,43 @@ func (s *CuaService) doWaitFor(req tools.CuaRequest) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("未知 condition %q（window/window_gone/element/stable）", req.Condition)
+}
+
+/* waitTarget 把 wait_for 的目标渲染成文字（app 与 window 标题至少有一个）。 */
+func waitTarget(req tools.CuaRequest) string {
+	s := strings.TrimSpace(req.App)
+	if w := strings.TrimSpace(req.Window); w != "" {
+		if s != "" {
+			s += "/"
+		}
+		s += "标题含「" + w + "」"
+	}
+	return s
+}
+
+/* windowListHint 是 wait_for 超时提示里的当前可见窗口摘要（最多 8 条，带真实应用 exe），
+方便模型看清到底开在哪、下次该拿什么 app/标题来等。 */
+func windowListHint() string {
+	wins := cua.ListWindows()
+	if len(wins) == 0 {
+		return "；当前没有可见窗口"
+	}
+	var parts []string
+	for i, w := range wins {
+		if i >= 8 {
+			break
+		}
+		title := w.Title
+		if title == "" {
+			title = "（无标题）"
+		}
+		apps := w.App
+		if len(w.Hosted) > 0 {
+			apps += "/" + strings.Join(w.Hosted, "/")
+		}
+		parts = append(parts, fmt.Sprintf("%s[%s]", title, apps))
+	}
+	return "；当前可见窗口：" + strings.Join(parts, "、")
 }
 
 /* ── 剪贴板 ── */

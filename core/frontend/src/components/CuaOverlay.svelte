@@ -1,6 +1,6 @@
 <script lang="ts">
   /* 电脑接管提示覆盖层（独立透明窗 ?desktop=1&cua=1）：四边呼吸光晕 + 顶部胶囊。
-     不接收鼠标（窗口 setIgnoreMouseEvents），仅展示；Esc 急停在 core 侧。 */
+     不接收鼠标（窗口 setIgnoreMouseEvents），仅展示；Esc 退出接管的钩子在 core 侧。 */
   import { onMount } from 'svelte'
 
   type CuaState = { active?: boolean; app?: string; rootId?: string; since?: number }
@@ -31,7 +31,7 @@
       <span class="dot"></span>
       <span class="txt">AI 正在控制电脑{info.app ? ` · ${info.app}` : ''}</span>
       <span class="time">{secs}s</span>
-      <span class="esc"><kbd>Esc</kbd> 紧急退出</span>
+      <span class="esc"><kbd>Esc</kbd> 退出接管</span>
     </div>
   </div>
 {/if}

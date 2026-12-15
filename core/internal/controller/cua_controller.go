@@ -16,7 +16,7 @@ type CuaController struct {
 
 /*
 	Active GET /api/cua/active：当前是否处于电脑接管态（{active, rootId, app, since}）。
-	desktop 主进程轮询它显示/隐藏屏幕提示；Esc 急停在 core 侧（接管态下截获 Esc 取消本轮）。
+	desktop 主进程轮询它显示/隐藏屏幕提示；Esc 退出接管在 core 侧（接管态下截获 Esc，等同 action=cancel，不取消本轮）。
 */
 func (c *CuaController) Active(g *gin.Context) {
 	if c.Svc == nil {

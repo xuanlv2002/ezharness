@@ -114,16 +114,8 @@ func (a *app) buildRouter() *gin.Engine {
 	a.mcpAuth.SetRouter(a.mcpRouter)
 
 	cuaSvc := service.NewCuaService(service.ResolveWorkDir(hub.SettingsSnapshot().WorkDir))
-	/* Esc 急停：接管态下按 Esc → 取消当前接管会话的轮（本轮结束 OnEnd 同步退出接管态） */
-	cuaSvc.StartEscHook(func(rootID string) {
-		if s := hub.SessionOf(rootID); s != nil {
-			s.Cancel()
-			return
-		}
-		if s := hub.ActiveSession(); s != nil {
-			s.Cancel()
-		}
-	})
+	/* Esc：接管态下按 Esc 只退出接管（等同 computer action=cancel），本轮继续 */
+	cuaSvc.StartEscHook()
 	agents := &service.AgentService{Hub: hub, Term: termSvc, Browser: a.browser, McpRouter: a.mcpRouter, McpAuth: a.mcpAuth,
 		Media: service.NewMediaService(hub), Openapi: a.openapi, Cua: cuaSvc}
 	topicsSvc := &service.TopicService{Hub: hub, Agents: agents}

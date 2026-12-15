@@ -654,7 +654,10 @@ function createCuaOverlayWindow() {
     },
   })
   win.setAlwaysOnTop(true, 'screen-saver')
-  win.setIgnoreMouseEvents(true, { forward: true })
+  /* 不要用 { forward: true }：Electron 在 Windows 上会因此装一个低级鼠标钩子把移动事件
+     转发给该窗渲染层，光标就会在自定义手型与默认箭头之间疯狂闪烁（electron#35414/#48035）。
+     覆盖层是纯展示、pointer-events:none，根本不需要鼠标事件 → 只设 ignore。 */
+  win.setIgnoreMouseEvents(true)
   try {
     win.setVisibleOnAllWorkspaces(true)
   } catch {
@@ -674,13 +677,16 @@ function createCuaOverlayWindow() {
 function syncCuaOverlay(info) {
   cuaOverlayInfo = info && info.active ? info : { active: false }
   if (process.platform !== 'win32') return // 仅 Windows 抢占输入，才需要提示
-  if (cuaOverlayInfo.active) {
-    if (!cuaOverlay || cuaOverlay.isDestroyed()) cuaOverlay = createCuaOverlayWindow()
-    else if (!cuaOverlay.isVisible()) cuaOverlay.showInactive()
-    if (cuaOverlay && !cuaOverlay.isDestroyed()) cuaOverlay.webContents.send('ez:cua-state', cuaOverlayInfo)
-  } else if (cuaOverlay && !cuaOverlay.isDestroyed()) {
-    cuaOverlay.hide()
+  if (!cuaOverlayInfo.active) {
+    /* 退出接管时直接销毁覆盖窗（不是 hide）：窗口留着的话 ignore+forward 的鼠标钩子
+       会长期存在，之后光标在正常窗口上移动会一直闪（见 createCuaOverlayWindow 注释）。 */
+    if (cuaOverlay && !cuaOverlay.isDestroyed()) cuaOverlay.destroy()
+    cuaOverlay = null
+    return
   }
+  if (!cuaOverlay || cuaOverlay.isDestroyed()) cuaOverlay = createCuaOverlayWindow()
+  if (!cuaOverlay.isVisible()) cuaOverlay.showInactive()
+  if (cuaOverlay && !cuaOverlay.isDestroyed()) cuaOverlay.webContents.send('ez:cua-state', cuaOverlayInfo)
 }
 
 function startCuaOverlayWatcher() {
@@ -1048,11 +1054,13 @@ function registerIpc() {
     const pt = screen.getCursorScreenPoint()
     petDrag = { dx: pt.x - b.x, dy: pt.y - b.y }
   })
-  /* 宠物鼠标穿透：默认整窗穿透（透明区点击归下层应用，forward 保留
-     mousemove 转发），光标悬浮进圈后渲染层关穿透换实体可交互 */
+  /* 宠物鼠标穿透：默认整窗穿透（透明区点击归下层应用）。
+     不加 forward: true（Electron Windows 的转发鼠标钩子会让光标在箭头/手型间闪烁，
+     electron#35414/#48035）；悬浮判定本来就用主进程 60ms 推的 ez:pet-move，
+     不依赖转发的 DOM 鼠标事件 */
   ipcMain.on('ez:pet-passthrough', (_e, on) => {
     const win = petWindow
-    if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(!!on, { forward: true })
+    if (win && !win.isDestroyed()) win.setIgnoreMouseEvents(!!on)
   })
   /* 抽屉工具弹出窗口：view → BrowserWindow。popoutState 是各工具最新
      的 pane 状态快照（file 弹出时由弹窗持续上报），关窗回流给主窗口。 */
