@@ -81,6 +81,7 @@ type SessionSnap struct {
 	MsgCount       int             `json:"msgCount,omitempty"`     // 消息条数（树/列表免读 trace 全文）
 	SystemPrompt   string          `json:"systemPrompt"`           // 渲染后完整 system（恢复零逻辑）
 	SystemBase     string          `json:"systemBase"`             // 基础段（人格+记忆+skill/mcp 列表）
+	SystemGuides   string          `json:"systemGuides,omitempty"` // 会话创建时冻结的 tool-guide 附录（恢复后不变）
 	SummaryBlock   string          `json:"summaryBlock,omitempty"` // compact 摘要段
 	Tools          []string        `json:"tools,omitempty"`
 	Model          string          `json:"model,omitempty"`
@@ -392,6 +393,7 @@ func (h *Store) OnEnd(ctx context.Context, state *types.LoopState) error {
 	if sys != nil {
 		base, summary := sys.Parts()
 		out.SystemBase, out.SummaryBlock = base, summary
+		out.SystemGuides = sys.Guides()
 		out.SystemPrompt = finalSystem(state, sys)
 	}
 	if tool != "" {

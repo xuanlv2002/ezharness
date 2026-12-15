@@ -18,11 +18,12 @@ import (
 	"github.com/xuanlv2002/ezloop/types"
 )
 
-/* SysPrompt 持有当前会话的 system 两段式内容。 */
+/* SysPrompt 持有当前会话的 system 分段内容（base + 身份 + 摘要 + guide）。 */
 type SysPrompt struct {
 	mu         sync.Mutex
 	base       string
 	summary    string
+	guides     string // 会话创建时冻结的 tool-guide 附录（追加式上下文：同 session 内不变，资源变化走 resource_change）
 	identityFn func() string // 会话身份块（render 时求值：换代/承源后 ID 永远正确，不进落盘 base）
 }
 
@@ -43,6 +44,20 @@ func (s *SysPrompt) Parts() (base, summary string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.base, s.summary
+}
+
+/* Guides 返回冻结的 guide 附录。 */
+func (s *SysPrompt) Guides() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.guides
+}
+
+/* SetGuides 设置冻结的 guide 附录（仅在会话创建/恢复时调用一次）。 */
+func (s *SysPrompt) SetGuides(g string) {
+	s.mu.Lock()
+	s.guides = g
+	s.mu.Unlock()
 }
 
 /*
@@ -99,6 +114,9 @@ func (s *SysPrompt) render() string {
 	}
 	if s.summary != "" {
 		parts = append(parts, s.summary)
+	}
+	if s.guides != "" {
+		parts = append(parts, s.guides)
 	}
 	return strings.Join(parts, "\n\n")
 }

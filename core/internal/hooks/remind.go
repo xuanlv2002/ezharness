@@ -131,9 +131,9 @@ func (h *Remind) SetPlanRoot(rootID string) { h.planRoot = rootID }
 
 /* OnStart 轮首两段：变更段（有变化才说话）在前、快照段照旧每轮一条。 */
 func (h *Remind) OnStart(ctx context.Context, state *types.LoopState) error {
-	if items, skills, mcps, models := h.buildChanges(ctx); len(items) > 0 {
+	if items, lists := h.buildChanges(ctx); len(items) > 0 {
 		h.insertBeforeLastUser(state, types.Message{Role: types.RoleUser,
-			Content: renderResChange(items, skills, mcps, models)})
+			Content: renderResChange(items, lists)})
 		state.EmitEvent(EventResChange, items)
 	}
 	data := h.buildSnapshot(ctx)
@@ -280,34 +280,78 @@ renderResChange 渲染资源变更记录：变更条目行前缀 "- " 是前端�
 行不带前缀，前端变更卡自然忽略）。能力清单（快应用/回调/多媒体/记忆）
 住在各自的 <tool-guide> 里每轮现算，不在此重复。
 */
-func renderResChange(items []string, skills, mcps, models []StatusMcp) string {
+func renderResChange(items []string, l resChangeLists) string {
 	var b strings.Builder
 	b.WriteString("<" + ResChangeTag + ">")
 	b.WriteString("\n（系统检测到的本轮资源变更，非用户发言，无需回应，无需回溯处理）")
 	for _, it := range items {
 		b.WriteString("\n- " + it)
 	}
-	b.WriteString("\n变更后清单（技能、MCP 服务与可用模型以此为准，不要读取 memory/skills、mcp.json 来发现；快应用、回调、多媒体与长期记忆的清单见各能力 <tool-guide> 段）：")
-	if len(skills) > 0 {
-		for _, s := range skills {
+	b.WriteString("\n变更后清单（停用的只列名不可用，详细描述只写启用的；以此为准，不要读取 memory/skills、mcp.json、callbacks.json、apps 目录来发现）：")
+	if len(l.skills) > 0 {
+		for _, s := range l.skills {
 			b.WriteString("\navailable_skill: " + s.Name + " - " + descOrNone(s.Desc))
 		}
 	} else {
-		b.WriteString("\navailable_skill: （当前无可用技能）")
+		b.WriteString("\navailable_skill: （无）")
 	}
-	if len(mcps) > 0 {
-		for _, m := range mcps {
+	if len(l.skillsOff) > 0 {
+		b.WriteString("\navailable_skill_off: " + strings.Join(l.skillsOff, "、") + "（已停用，load_skill 会拒绝）")
+	}
+	if len(l.mcps) > 0 {
+		for _, m := range l.mcps {
 			b.WriteString("\navailable_mcp: " + m.Name + " - " + descOrNone(m.Desc))
 		}
 	} else {
-		b.WriteString("\navailable_mcp: （当前无可用 MCP 服务）")
+		b.WriteString("\navailable_mcp: （无）")
 	}
-	if len(models) > 0 {
+	if len(l.mcpsOff) > 0 {
+		b.WriteString("\navailable_mcp_off: " + strings.Join(l.mcpsOff, "、") + "（已停用）")
+	}
+	if len(l.models) > 0 {
 		var names []string
-		for _, m := range models {
+		for _, m := range l.models {
 			names = append(names, m.Name+"（"+descOrNone(m.Desc)+"）")
 		}
 		b.WriteString("\navailable_model: " + strings.Join(names, "、"))
+	}
+	if len(l.modelsOff) > 0 {
+		b.WriteString("\navailable_model_off: " + strings.Join(l.modelsOff, "、") + "（已停用）")
+	}
+	if len(l.apps) > 0 {
+		for _, a := range l.apps {
+			line := "\navailable_app: " + a.Name
+			if a.Title != "" && a.Title != a.Name {
+				line += "（" + a.Title + "）"
+			}
+			if a.Version != "" {
+				line += " v" + a.Version
+			}
+			if a.Callable {
+				line += "〔可调用〕"
+			}
+			b.WriteString(line + " - " + descOrNone(a.Description))
+		}
+	} else {
+		b.WriteString("\navailable_app: （无）")
+	}
+	if len(l.callbacks) > 0 {
+		for _, t := range l.callbacks {
+			line := "\navailable_callback: [" + t.ID + "] " + oneLine(t.Title, 80) + " - " + t.Schedule.Summary()
+			if !t.Enabled {
+				line += "（停用）"
+			}
+			b.WriteString(line)
+		}
+	} else {
+		b.WriteString("\navailable_callback: （无）")
+	}
+	if len(l.media) > 0 {
+		var parts []string
+		for _, m := range l.media {
+			parts = append(parts, m.Name+"="+descOrNone(m.Desc))
+		}
+		b.WriteString("\navailable_media: " + strings.Join(parts, "；"))
 	}
 	b.WriteString("\n</" + ResChangeTag + ">")
 	return b.String()

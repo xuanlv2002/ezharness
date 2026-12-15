@@ -65,7 +65,16 @@ func (h *Remind) disabledCaps() []string {
 	return off
 }
 
-func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps, models []StatusMcp) {
+/* resChangeLists 是 resource_change 附带的变更后清单（启用项带描述；停用项只列名）。 */
+type resChangeLists struct {
+	skills, mcps, models, media []StatusMcp
+	skillsOff, mcpsOff, modelsOff []string
+	apps                        []StatusApp
+	callbacks                   []callback.Task
+}
+
+func (h *Remind) buildChanges(ctx context.Context) (items []string, lists resChangeLists) {
+	var skills, mcps, models []StatusMcp
 	var off []string
 	if h.disabled != nil {
 		off = h.disabled()
@@ -127,7 +136,8 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 	// "（未配置）"）：启用/关闭/换模型都在 diff 中体现
 	mediaSigs := make([]string, 0, 3)
 	if h.media != nil && capOn(capability.Media) {
-		for _, m := range h.media() {
+		lists.media = h.media()
+		for _, m := range lists.media {
 			mediaSigs = append(mediaSigs, m.Name+"|"+m.Desc)
 		}
 	}
@@ -142,7 +152,12 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 	// 快应用基线（与技能同构：清单进 system，轮内增删改由 resource_change 报告）
 	appSigs := make([]string, 0)
 	if capOn(capability.Apps) {
-		for _, a := range quickapp.Scan(ctx, h.fsys) {
+		scan := quickapp.Scan(ctx, h.fsys)
+		for _, a := range scan {
+			lists.apps = append(lists.apps, StatusApp{Name: a.Name, Title: a.Title, Version: a.Version,
+				Description: a.Description, Callable: a.Callable})
+		}
+		for _, a := range scan {
 			appSigs = append(appSigs, appSignature(a))
 		}
 	}
@@ -155,6 +170,7 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 			if t.Finished() {
 				continue
 			}
+			lists.callbacks = append(lists.callbacks, t)
 			callbackSigs = append(callbackSigs, t.Signature())
 		}
 	}
@@ -206,7 +222,9 @@ func (h *Remind) buildChanges(ctx context.Context) (items []string, skills, mcps
 	h.store.SetResSnap(&ResSnapshot{V: resSnapV, Skills: onNames, SkillsOff: offNames,
 		Mcps: names(mcps), McpsOff: mcpsOff, Models: names(models), ModelsOff: modelsOff,
 		Media: mediaSigs, Model: curModel, Memory: memSigs, Projects: projSigs, Apps: appSigs, Callbacks: callbackSigs, Caps: enabledCaps})
-	return items, skills, mcps, models
+	lists.skills, lists.mcps, lists.models = skills, mcps, models
+	lists.skillsOff, lists.mcpsOff, lists.modelsOff = offNames, mcpsOff, modelsOff
+	return items, lists
 }
 
 /*
@@ -523,7 +541,11 @@ func diffToggleNames(oldOn, oldOff, newOn, newOff []string, label string) []stri
 	for _, n := range all {
 		switch {
 		case !slices.Contains(known, n):
-			out = append(out, "新增"+label+" "+n)
+			if slices.Contains(newOff, n) {
+				out = append(out, "新增"+label+" "+n+"（已停用）")
+			} else {
+				out = append(out, "新增"+label+" "+n)
+			}
 		case slices.Contains(oldOn, n) && slices.Contains(newOff, n):
 			out = append(out, "停用"+label+" "+n)
 		case slices.Contains(oldOff, n) && slices.Contains(newOn, n):
