@@ -35,6 +35,7 @@ type Controllers struct {
 	Workspace *WorkspaceController
 	Pinboard  *PinboardController
 	Media     *MediaController
+	Cua       *CuaController
 }
 
 /*
@@ -151,6 +152,7 @@ func NewRouter(c Controllers, dist fs.FS, auth *service.AuthStore, openapi *serv
 		api.POST("/media/video/call", c.Media.VideoCall)
 		api.GET("/media/jobs", c.Media.JobsGET)
 		api.GET("/media/jobs/:id", c.Media.JobGET)
+		api.GET("/cua/active", c.Cua.Active) // 电脑接管态（desktop overlay 轮询）
 		api.GET("/security", c.Settings.GetSecurity)
 		api.POST("/security", c.Settings.UpdateSecurity)
 		api.GET("/memory/config", c.Settings.GetMemoryConfig)

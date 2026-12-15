@@ -4,8 +4,9 @@
   import { store } from '../lib/store.svelte'
   import CapabilityBanner from './CapabilityBanner.svelte'
 
-  /* 电脑操作（compute use）：computer 工具的允许访问配置（单条规则，名单=应用 exe 名）+ 能力开关提示。
-     两档：白名单（名单内免确认、名单外每次确认）与免审（全部免确认）。
+  /* 电脑操作（compute use）：computer 工具的应用白名单配置（单条规则，名单=应用 exe 名）+ 能力开关提示。
+     接管态（action=active 经确认）内：只读动作免确认；有副作用的动作按应用判定——白名单内免确认、名单外弹应用授权卡。
+     两档：白名单（名单内免确认、名单外弹应用授权卡）与免审（所有应用动作免确认；接管卡仍必弹）。
      电脑操作独立于安全页的普通工具审批表与会话审批三档。 */
   type Level = ApproveLevel
 
@@ -17,8 +18,8 @@
   }
 
   const LEVEL_OPTS: { value: Level; label: string; desc: string }[] = [
-    { value: 'white', label: '白名单', desc: '名单内的应用免确认卡；名单外的应用每次调用都会弹出确认卡。' },
-    { value: 'auto', label: '免审', desc: '所有应用都不弹确认卡，直接执行（请确认你信任 agent 的桌面操作）。' },
+    { value: 'white', label: '白名单', desc: '接管后名单内的应用免确认卡；名单外的应用第一次操作弹应用授权卡（可选仅本会话/加入白名单）。' },
+    { value: 'auto', label: '免审', desc: '接管后所有应用的操作都免确认卡（接管确认卡仍必弹）。' },
   ]
 
   let rules = $state<RuleRow[]>([])
@@ -94,7 +95,7 @@
     <div class="section-head">
       <div>
         <h2>允许访问</h2>
-        <p class="section-desc">agent 用 computer 工具操控桌面应用（截图 / 点击 / 输入）。按应用 exe 名决定是否弹确认卡，不区分具体动作；这套配置独立于安全页的普通工具审批与会话审批三档。</p>
+        <p class="section-desc">agent 用 computer 工具操控桌面应用（截图 / 点击 / 输入）。接管态（先弹「接管电脑」确认卡）内按应用 exe 名决定是否弹应用授权卡，不区分具体动作；这套配置独立于安全页的普通工具审批与会话审批三档。</p>
       </div>
       {#if saving}<span class="saving">保存中…</span>{/if}
     </div>

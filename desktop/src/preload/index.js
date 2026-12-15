@@ -80,6 +80,10 @@ contextBridge.exposeInMainWorld('ez', {
     jump: (payload) => ipcRenderer.send('ez:notice-jump', payload),
     onJump: (cb) => ipcRenderer.on('ez:notice-jump', (_e, payload) => cb(payload)),
   },
+  /* 电脑接管提示（独立覆盖窗）：主进程轮询 /api/cua/active 后推状态 */
+  cua: {
+    onState: (cb) => ipcRenderer.on('ez:cua-state', (_e, info) => cb(info)),
+  },
   /* 便签：便签球开小窗；小窗点条目 → 主进程亮主窗并转发卡片 id
      （空串 = 只打开便签页，不定位） */
   pin: {

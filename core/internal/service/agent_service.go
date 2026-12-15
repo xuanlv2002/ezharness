@@ -262,20 +262,18 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
-	// 电脑操作权限闸：未加白/需审批 → 弹确认卡阻塞；
-	// 同意后按选择：仅本会话生效（记入 cuaApps）或加入安全页全局白名单
+	// 电脑操作接管闸：action=active 必弹「接管电脑」确认卡，同意后本轮进入接管态（同步给 CuaService：overlay + Esc 急停）；
+	// 接管态内有副作用的动作按应用 exe 名判定：白名单（安全页 computer 规则）或本会话已同意 → 直接放行，否则弹应用授权卡
 	cuaGate, cuaCh := hooks.NewCuaGate(
 		func(action, app string) bool { return cuaNeedsApprove(s, a, action, app) },
 		func(app string, whitelist bool) {
 			if whitelist {
 				_ = addCuaWhitelist(a, s.Fsys, app)
-				return
 			}
-			p := s.Sess.Prefs()
-			if !tools.CuaAppInList(app, p.CuaApps) {
-				p.CuaApps = append(append([]string{}, p.CuaApps...), app)
-				s.Sess.SetPrefs(p)
-				_ = hooks.SavePrefs(context.Background(), s.Fsys, s.ID, p)
+		},
+		func(active bool, app string) {
+			if a.Cua != nil {
+				a.Cua.SetTakeover(s.RootID, active, app)
 			}
 		})
 
@@ -629,18 +627,15 @@ func (a *AgentService) needsApprove(c *types.ToolCall) bool {
 }
 
 /*
-	cuaNeedsApprove 判定一次 computer 调用（非 list_windows）是否需弹确认卡。
+	cuaNeedsApprove 判定接管态内一次有副作用动作的目标应用是否需弹确认卡（只读动作不经此判定）。
 
-	电脑操作单独隔离，不看通用工具审批表，也不看会话审批三档；只看两样：
-	  1. 应用已在本会话已授权列表（cuaApps）→ 免确认卡（同应用同意过一次后不再弹）；
-	  2. 电脑操作页「允许访问」规则的档位（名单=应用 exe 名）：
-	     white = 名单内免确认 / 名单外确认；auto（免审）= 全部免确认。
+	看安全页「电脑操作」规则（key=computer，名单=应用 exe 名）：
+	  white（默认）= 名单内免确认 / 名单外弹确认卡；auto（免审）= 全部免确认。
+	本会话已同意过的应用由 CuaGate 自己记（不放这里）。
 */
 func cuaNeedsApprove(s *domain.Session, a *AgentService, action, app string) bool {
-	p := s.Sess.Prefs()
-	if app != "" && tools.CuaAppInList(app, p.CuaApps) {
-		return false
-	}
+	_ = s
+	_ = action
 	var rule *domain.ToolRule
 	for _, r := range a.Hub.ToolRulesSnapshot() {
 		if r.Key == "computer" {

@@ -113,9 +113,19 @@ func (a *app) buildRouter() *gin.Engine {
 	}
 	a.mcpAuth.SetRouter(a.mcpRouter)
 
+	cuaSvc := service.NewCuaService(service.ResolveWorkDir(hub.SettingsSnapshot().WorkDir))
+	/* Esc 急停：接管态下按 Esc → 取消当前接管会话的轮（本轮结束 OnEnd 同步退出接管态） */
+	cuaSvc.StartEscHook(func(rootID string) {
+		if s := hub.SessionOf(rootID); s != nil {
+			s.Cancel()
+			return
+		}
+		if s := hub.ActiveSession(); s != nil {
+			s.Cancel()
+		}
+	})
 	agents := &service.AgentService{Hub: hub, Term: termSvc, Browser: a.browser, McpRouter: a.mcpRouter, McpAuth: a.mcpAuth,
-		Media: service.NewMediaService(hub), Openapi: a.openapi,
-		Cua: service.NewCuaService(service.ResolveWorkDir(hub.SettingsSnapshot().WorkDir))}
+		Media: service.NewMediaService(hub), Openapi: a.openapi, Cua: cuaSvc}
 	topicsSvc := &service.TopicService{Hub: hub, Agents: agents}
 	appsSvc := &service.AppsService{Fsys: hub.Fsys, Term: termSvc, Hub: hub}
 	chatSvc := &service.ChatService{Hub: hub}
@@ -151,6 +161,7 @@ func (a *app) buildRouter() *gin.Engine {
 		Pinboard:  &controller.PinboardController{Svc: &service.PinboardService{Fsys: hub.Fsys}},
 		Media: &controller.MediaController{Svc: agents.Media,
 			Settings: &service.SettingsService{Hub: hub, Agents: agents}},
+		Cua: &controller.CuaController{Svc: cuaSvc},
 	}
 	return controller.NewRouter(controllers, distFS(), a.auth, a.openapi)
 }

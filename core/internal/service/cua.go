@@ -1,11 +1,13 @@
 /*
-魔法看板·电脑操作（computer use）——core 侧门面：实现 tools.CuaIO。
+电脑操作（computer use）——core 侧门面：实现 tools.CuaIO。
 
-执行层在 internal/cua（Windows 原生系统调用：窗口枚举/激活/截图/输入/UIA/OCR），
+执行层在 internal/cua（Windows 原生系统调用：窗口枚举/截图/输入/UIA/OCR），
 这里负责工具结果编排：截图落盘 workspace/cua/<app>-<时间戳>.png 并走
-image_loading 请求标记转成持久化图片消息（与共享浏览器截图同一套路），
-动作自带回执（命中目标 + 动作前后像素差异，后台无变化自动切前台重试一次），
-其余动作返回一句人读结果。服务无状态，换代不重建。
+image_loading 请求标记转成持久化图片消息，动作带回执（命中目标 + 动作前后
+像素差异）。输入一律是真实鼠标键盘（先激活窗口，再 SendInput）。
+接管态（谁正在控制电脑）由 hooks.CuaGate 驱动、记在这里供 overlay 轮询与
+Esc 急停使用：进入接管 → ArmEsc(true) 截获 Esc；退出接管/本轮结束 → 解除。
+服务无状态，换代不重建。
 */
 package service
 
@@ -48,35 +50,84 @@ func nonNilStrings(in []string) []string {
 	return in
 }
 
+/* cuaTakeover 接管态视图（GET /api/cua/active；desktop overlay 轮询）。 */
+type cuaTakeover struct {
+	Active bool   `json:"active"`
+	RootID string `json:"rootId,omitempty"`
+	App    string `json:"app,omitempty"`
+	Since  int64  `json:"since,omitempty"`
+}
+
 /* CuaService 是电脑操作门面（实现 tools.CuaIO）。 */
 type CuaService struct {
 	mu         sync.Mutex
 	shotDir    string
 	seesImages func() bool
-	bgBad      map[string]bool // 已实测后台无效的应用（自动回退成功后记住，后续直接前台）
+	takeover   cuaTakeover
 }
 
 /* NewCuaService 构造（workDir 为 agent 工作区，截图落 workspace/cua）。 */
 func NewCuaService(workDir string) *CuaService {
-	return &CuaService{shotDir: filepath.Join(workDir, "cua"), bgBad: map[string]bool{}}
-}
-
-/* bgKnownBad 该应用是否已实测过后台无效。 */
-func (s *CuaService) bgKnownBad(app string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.bgBad[cuaSafeName(app)]
-}
-
-/* markBgBad 记住某应用后台无效（后续直接前台，不再白试一次）。 */
-func (s *CuaService) markBgBad(app string) {
-	s.mu.Lock()
-	s.bgBad[cuaSafeName(app)] = true
-	s.mu.Unlock()
+	return &CuaService{shotDir: filepath.Join(workDir, "cua")}
 }
 
 /* Supported 返回当前平台是否支持电脑操作。 */
 func (s *CuaService) Supported() bool { return cua.Supported() }
+
+/* TakeoverView 当前接管态（overlay 轮询）。 */
+func (s *CuaService) TakeoverView() cuaTakeover {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.takeover
+}
+
+/*
+SetTakeover 进入/退出接管态（hooks.CuaGate 在用户同意接管 / 模型 cancel /
+轮结束 时调用）。进入即武装 Esc 急停钩子（接管态下 Esc 被吞掉并取消本轮）。
+*/
+func (s *CuaService) SetTakeover(rootID string, on bool, app string) {
+	s.mu.Lock()
+	if on {
+		s.takeover = cuaTakeover{Active: true, RootID: rootID, App: strings.TrimSpace(app), Since: time.Now().UnixMilli()}
+	} else {
+		s.takeover = cuaTakeover{}
+	}
+	s.mu.Unlock()
+	if cua.Supported() {
+		cua.ArmEsc(on)
+	}
+}
+
+/* SetTakeoverApp 更新当前接管的目标应用（overlay 文案用）。 */
+func (s *CuaService) SetTakeoverApp(app string) {
+	app = strings.TrimSpace(app)
+	if app == "" {
+		return
+	}
+	s.mu.Lock()
+	if s.takeover.Active {
+		s.takeover.App = app
+	}
+	s.mu.Unlock()
+}
+
+/* StartEscHook 安装 Esc 急停钩子：接管态下按 Esc → 回调（取消接管会话的当前轮）。 */
+func (s *CuaService) StartEscHook(cancel func(rootID string)) {
+	if !cua.Supported() {
+		return
+	}
+	cua.StartEscHook(func() {
+		s.mu.Lock()
+		active, root := s.takeover.Active, s.takeover.RootID
+		if active {
+			s.takeover = cuaTakeover{}
+		}
+		s.mu.Unlock()
+		if active && cancel != nil {
+			cancel(root)
+		}
+	})
+}
 
 /* SetVisionProbe 注入主模型视觉判定（Assemble 时调用，截图返回形态实时裁决）。 */
 func (s *CuaService) SetVisionProbe(fn func() bool) {
@@ -149,25 +200,13 @@ func (s *CuaService) savePNG(app, prefix string, png []byte) (string, error) {
 	return filepath.ToSlash(path), nil
 }
 
-/* modeNote 给工具结果标注操作方式：后台（不抢焦点）还是前台（真实鼠标键盘）。 */
-func modeNote(background bool) string {
-	if background {
-		return "（后台模式）"
-	}
-	return "（前台模式）"
-}
-
 /*
-Do 是 computer 的全部动作统一入口（req.Action 已在 tools 层校验）。
+Do 是 computer 的全部动作统一入口（req.Action 已在 tools 层校验；接管态由 CuaGate 判定）。
 */
 func (s *CuaService) Do(req tools.CuaRequest) (string, error) {
 	switch req.Action {
-	case "activate":
-		return s.doActivate(req)
 	case "screenshot":
 		return s.doScreenshot(req)
-	case "screen":
-		return s.doScreen(req)
 	case "elements":
 		return s.doElements(req)
 	case "wait_for":
@@ -184,108 +223,54 @@ func (s *CuaService) Do(req tools.CuaRequest) (string, error) {
 		return s.doKey(req)
 	case "scroll":
 		return s.doScroll(req)
-	case "hover":
-		return s.doHover(req)
 	case "click":
 		return s.doClick(req)
 	case "drag":
 		return s.doDrag(req)
-	case "mouse_down":
-		return s.doMouseDown(req)
-	case "mouse_move":
-		return s.doMouseMove(req)
-	case "mouse_up":
-		return s.doMouseUp(req)
 	}
 	return "", fmt.Errorf("未知 action %q", req.Action)
 }
 
 /*
-preflight 后台预判：返回应改写的后台标记与说明。
-  - 窗口类属于典型自绘/MFC 应用（Afx:/Chrome_WidgetWin/MSPaintApp 等）→ 直接前台；
-  - 该应用已在本服务内实测过后台无效 → 直接前台。
-*/
-func (s *CuaService) preflight(req *tools.CuaRequest) string {
-	if !req.Background {
-		return ""
-	}
-	if s.bgKnownBad(req.App) {
-		req.Background = false
-		return "（已记住该应用后台无效，直接前台执行）"
-	}
-	w, err := cua.FindWindow(req.App, req.Window)
-	if err != nil {
-		return ""
-	}
-	if cua.SelfDrawnClass(w.Class) {
-		req.Background = false
-		return fmt.Sprintf("（窗口类 %s 为自绘/MFC 窗口，后台消息不可靠，直接前台执行）", w.Class)
-	}
-	return ""
-}
-
-/* ── 基础动作（无回执） ── */
-
-func (s *CuaService) doActivate(req tools.CuaRequest) (string, error) {
-	w, err := cua.ActivateApp(req.App, req.Window)
-	if err != nil {
-		return "", err
-	}
-	return fmt.Sprintf("已把窗口切到前台：%s（%s，%dx%d）", w.Title, w.App, w.Width, w.Height), nil
-}
-
-/*
-doScreenshot 截图，PNG 落盘 workspace/cua/<app>-<时间戳>.png。background=true 时
-用 PrintWindow 离屏渲染（不切前台、被遮挡也能截；失败自动回退前台抓屏）。
-主模型有视觉时返回 image_loading 请求标记（filetools 的 OnLoop 转成图片消息）；
-无视觉则返回路径文字引导。
+doScreenshot 截图：app 非空截该窗口（PrintWindow 离屏优先，失败回退激活+抓屏），
+app 为空截整屏（多窗口/多层对话框并存时用）。PNG 落盘 workspace/cua/。
+主模型有视觉时返回 image_loading 请求标记；无视觉则返回路径文字引导。
 */
 func (s *CuaService) doScreenshot(req tools.CuaRequest) (string, error) {
-	png, w, usedBg, err := cua.Screenshot(req.App, req.Window, req.Background)
-	if err != nil {
-		return "", err
-	}
-	path, err := s.savePNG(w.App, "", png)
-	if err != nil {
-		return "", err
-	}
-	mode := "后台离屏渲染，未切换前台"
-	if !usedBg {
-		mode = "前台抓屏（已切到前台）"
-	}
-	kind := ""
-	if w.Dialog {
-		kind = "，对话框窗口"
-	}
 	note := strings.TrimSpace(req.Note)
-	head := fmt.Sprintf("[窗口 %s（%s%s）截图 %dx%d 已生成（%s）；坐标原点 (0,0) 在图片左上角]",
-		w.Title, w.App, kind, w.Width, w.Height, mode)
+	var head, path string
+	if req.App == "" {
+		png, sr, serr := cua.ScreenShot()
+		if serr != nil {
+			return "", serr
+		}
+		var err error
+		path, err = s.savePNG("screen", "", png)
+		if err != nil {
+			return "", err
+		}
+		head = fmt.Sprintf("[整屏截图 %dx%d 已生成（屏幕原点 %d,%d；图片左上角=屏幕左上角，坐标为此屏幕物理像素）]", sr.W, sr.H, sr.X, sr.Y)
+	} else {
+		png, w, serr := cua.Screenshot(req.App, req.Window)
+		if serr != nil {
+			return "", serr
+		}
+		var err error
+		path, err = s.savePNG(w.App, "", png)
+		if err != nil {
+			return "", err
+		}
+		kind := ""
+		if w.Dialog {
+			kind = "，对话框窗口"
+		}
+		head = fmt.Sprintf("[窗口 %s（%s%s）截图 %dx%d 已生成；坐标原点 (0,0) 在图片左上角]", w.Title, w.App, kind, w.Width, w.Height)
+	}
 	if note != "" {
 		head += "\n看图目的：" + note
 	}
 	if !s.ModelSeesImages() {
 		return head + "\n已保存至 " + path + "；当前模型无多模态能力，如需识别请在设置·模型为主模型勾选\"支持视觉\"", nil
-	}
-	return head + "\n" + imageLoadingMarker(path, note), nil
-}
-
-/* doScreen 截整个桌面（虚拟屏幕），多窗口/多层对话框并存时用。 */
-func (s *CuaService) doScreen(req tools.CuaRequest) (string, error) {
-	png, sr, err := cua.ScreenShot()
-	if err != nil {
-		return "", err
-	}
-	path, err := s.savePNG("screen", "", png)
-	if err != nil {
-		return "", err
-	}
-	note := strings.TrimSpace(req.Note)
-	head := fmt.Sprintf("[整屏截图 %dx%d 已生成（屏幕原点 %d,%d；图片左上角=屏幕左上角，坐标为此屏幕物理像素）]", sr.W, sr.H, sr.X, sr.Y)
-	if note != "" {
-		head += "\n看图目的：" + note
-	}
-	if !s.ModelSeesImages() {
-		return head + "\n已保存至 " + path + "；当前模型无多模态能力", nil
 	}
 	return head + "\n" + imageLoadingMarker(path, note), nil
 }
@@ -358,17 +343,13 @@ func (s *CuaService) doWaitFor(req tools.CuaRequest) (string, error) {
 		var prev *image.RGBA
 		start := time.Now()
 		for {
-			img, _, err := cua.Peek(req.App, req.Window)
+			img, _, err := cua.Snapshot(req.App, req.Window)
 			if err != nil {
-				// 离屏不可用时退到前台抓屏
-				img, _, _, err = cua.Snapshot(req.App, req.Window, false)
-				if err != nil {
-					if time.Now().After(deadline) {
-						return "", fmt.Errorf("等待画面稳定超时（%dms）：抓图失败 %v", timeout, err)
-					}
-					time.Sleep(poll)
-					continue
+				if time.Now().After(deadline) {
+					return "", fmt.Errorf("等待画面稳定超时（%dms）：抓图失败 %v", timeout, err)
 				}
+				time.Sleep(poll)
+				continue
 			}
 			if prev != nil {
 				ch := cua.Diff(prev, img)
@@ -485,45 +466,26 @@ func hitFrag(env receiptEnv, x, y int) string {
 
 /*
 mutate 执行一次会改变状态的鼠标/键盘动作并生成回执：
-步骤 = 动作前离屏抓图 → 执行（后台/前台）→ 动作后抓图求像素差异 →
-后台模式且画面无变化时自动切前台重试一次 → 输出「命中 + 变化 + 前后图路径」。
+步骤 = 动作前离屏抓图 → 执行（真实输入）→ 动作后抓图求像素差异 → 输出「命中 + 变化 + 前后图路径」。
 point 非 nil 时附加命中测试（x,y 为窗口截图坐标）。
-allowRetry=false 用于鼠标原子动作的中间步骤（不能重复按下/松开）。
 */
-func (s *CuaService) mutate(req tools.CuaRequest, desc string, point *int2, allowRetry bool, run func(bg bool) error) (string, error) {
-	pre := s.preflight(&req)
+func (s *CuaService) mutate(req tools.CuaRequest, desc string, point *int2, run func() error) (string, error) {
 	env := s.envBefore(req)
-	if err := run(req.Background); err != nil {
+	if err := run(); err != nil {
 		return "", err
 	}
 	frag, changed, ok := s.diffAgainstBefore(req, env)
-	prefix := desc + pre + modeNote(req.Background)
-	hint := ""
-	if req.Background && ok && !changed && allowRetry {
-		// 后台操作画面无变化：自动切前台重试一次（对自绘应用后台消息无效的兜底）
-		if err := run(false); err != nil {
-			return "", err
-		}
-		frag2, changed2, _ := s.diffAgainstBefore(req, env)
-		prefix = desc + "（后台模式，画面无变化 → 已自动切前台重试一次）"
-		frag = "前台重试后：" + frag2
-		if changed2 {
-			s.markBgBad(req.App) // 实测后台无效：后续对该应用直接前台
-			frag += "（之后对该应用直接前台执行）"
-		} else {
-			hint = "\n提示：切前台重试后画面仍无变化——该应用可能不响应模拟输入（自绘/需要真实交互），或该操作本身不改变画面；请 screenshot 确认后再决定下一步。"
-		}
-	} else if req.Background && !ok && allowRetry {
-		hint = "\n提示：无法离屏抓图，未做自动回退判定；如怀疑后台无效，请传 background=false 重试或 screenshot 确认。"
-	}
-	parts := []string{"已" + prefix}
+	parts := []string{"已" + desc}
 	if point != nil {
 		if h := hitFrag(env, point.x, point.y); h != "" {
 			parts = append(parts, h)
 		}
 	}
 	parts = append(parts, "回执："+frag)
-	return strings.Join(parts, "；") + hint, nil
+	if ok && !changed {
+		parts = append(parts, "\n提示：画面无变化——可能该操作本身不改变画面，或应用不响应模拟输入；请 screenshot 确认后再决定下一步。")
+	}
+	return strings.Join(parts, "；"), nil
 }
 
 /* int2 是窗口截图坐标点。 */
@@ -556,10 +518,11 @@ func (s *CuaService) doClick(req tools.CuaRequest) (string, error) {
 	if req.Button == "" {
 		req.Button = "left"
 	}
+	s.SetTakeoverApp(req.App)
 	desc := fmt.Sprintf("在 %s 窗口坐标 (%d,%d) 用 %s 键点击 %d 次%s", req.App, req.X, req.Y, req.Button, req.Count, src)
 	pt := &int2{req.X, req.Y}
-	return s.mutate(req, desc, pt, true, func(bg bool) error {
-		return cua.Click(req.App, req.Window, req.X, req.Y, req.Button, req.Count, bg)
+	return s.mutate(req, desc, pt, func() error {
+		return cua.Click(req.App, req.Window, req.X, req.Y, req.Button, req.Count)
 	})
 }
 
@@ -571,78 +534,20 @@ func (s *CuaService) doDrag(req tools.CuaRequest) (string, error) {
 	if req.Button == "" {
 		req.Button = "left"
 	}
+	s.SetTakeoverApp(req.App)
 	desc := fmt.Sprintf("在 %s 窗口从 (%d,%d) 拖到 (%d,%d)（%s 键）%s", req.App, req.X, req.Y, req.X2, req.Y2, req.Button, src)
 	pt := &int2{req.X, req.Y}
-	return s.mutate(req, desc, pt, true, func(bg bool) error {
-		return cua.DragEx(req.App, req.Window, req.X, req.Y, req.X2, req.Y2, req.Button, req.Steps, req.DurationMs, bg)
-	})
-}
-
-func (s *CuaService) doHover(req tools.CuaRequest) (string, error) {
-	src, err := resolvePoint(&req)
-	if err != nil {
-		return "", err
-	}
-	desc := fmt.Sprintf("在 %s 窗口 (%d,%d) 悬停%s", req.App, req.X, req.Y, src)
-	pt := &int2{req.X, req.Y}
-	return s.mutate(req, desc, pt, true, func(bg bool) error {
-		return cua.Hover(req.App, req.Window, req.X, req.Y, bg)
-	})
-}
-
-func (s *CuaService) doMouseDown(req tools.CuaRequest) (string, error) {
-	src, err := resolvePoint(&req)
-	if err != nil {
-		return "", err
-	}
-	if req.Button == "" {
-		req.Button = "left"
-	}
-	desc := fmt.Sprintf("在 %s 窗口 (%d,%d) 按下 %s 键（原子动作 mouse_down）%s", req.App, req.X, req.Y, req.Button, src)
-	pt := &int2{req.X, req.Y}
-	return s.mutate(req, desc, pt, false, func(bg bool) error {
-		return cua.MouseDown(req.App, req.Window, req.X, req.Y, req.Button, bg)
-	})
-}
-
-func (s *CuaService) doMouseMove(req tools.CuaRequest) (string, error) {
-	if req.Button == "" {
-		req.Button = "left"
-	}
-	steps, dur := req.Steps, req.DurationMs
-	if steps <= 0 {
-		steps = 8
-	}
-	if dur <= 0 {
-		dur = 120
-	}
-	desc := fmt.Sprintf("在 %s 窗口按住移动到 (%d,%d)（steps=%d duration_ms=%d）", req.App, req.X2, req.Y2, steps, dur)
-	pt := &int2{req.X2, req.Y2}
-	return s.mutate(req, desc, pt, false, func(bg bool) error {
-		return cua.MouseMove(req.App, req.Window, req.X2, req.Y2, req.Button, req.Steps, req.DurationMs, bg)
-	})
-}
-
-func (s *CuaService) doMouseUp(req tools.CuaRequest) (string, error) {
-	src, err := resolvePoint(&req)
-	if err != nil {
-		return "", err
-	}
-	if req.Button == "" {
-		req.Button = "left"
-	}
-	desc := fmt.Sprintf("在 %s 窗口 (%d,%d) 松开 %s 键（原子动作 mouse_up）%s", req.App, req.X, req.Y, req.Button, src)
-	pt := &int2{req.X, req.Y}
-	return s.mutate(req, desc, pt, false, func(bg bool) error {
-		return cua.MouseUp(req.App, req.Window, req.X, req.Y, req.Button, bg)
+	return s.mutate(req, desc, pt, func() error {
+		return cua.Drag(req.App, req.Window, req.X, req.Y, req.X2, req.Y2, req.Button)
 	})
 }
 
 func (s *CuaService) doScroll(req tools.CuaRequest) (string, error) {
+	s.SetTakeoverApp(req.App)
 	desc := fmt.Sprintf("在 %s 窗口 (%d,%d) 滚动 %d 格", req.App, req.X, req.Y, req.Amount)
 	pt := &int2{req.X, req.Y}
-	return s.mutate(req, desc, pt, true, func(bg bool) error {
-		return cua.Scroll(req.App, req.Window, req.X, req.Y, req.Amount, bg)
+	return s.mutate(req, desc, pt, func() error {
+		return cua.Scroll(req.App, req.Window, req.X, req.Y, req.Amount)
 	})
 }
 
@@ -650,40 +555,11 @@ func (s *CuaService) doType(req tools.CuaRequest) (string, error) {
 	if req.Text == "" {
 		return "", fmt.Errorf("text 不能为空")
 	}
+	s.SetTakeoverApp(req.App)
 	desc := fmt.Sprintf("向 %s 窗口输入 %d 个字符", req.App, len([]rune(req.Text)))
-	// type 的输入位置在焦点控件，不强做坐标命中测试；回执用画面变化判定
-	run := func(bg bool) error {
-		if err := cua.Type(req.App, req.Window, req.Text, bg); err != nil {
-			return err
-		}
-		// 整个文本一次性发完后等画面刷新，避免逐字判定
-		return nil
-	}
-	pre := s.preflight(&req)
-	env := s.envBefore(req)
-	if err := run(req.Background); err != nil {
-		return "", err
-	}
-	frag, changed, ok := s.diffAgainstBefore(req, env)
-	prefix := desc + pre + modeNote(req.Background)
-	hint := ""
-	if req.Background && ok && !changed {
-		if err := run(false); err != nil {
-			return "", err
-		}
-		frag2, changed2, _ := s.diffAgainstBefore(req, env)
-		prefix = desc + "（后台模式，画面无变化 → 已自动切前台重试一次）"
-		frag = "前台重试后：" + frag2
-		if changed2 {
-			s.markBgBad(req.App)
-			frag += "（之后对该应用直接前台执行）"
-		} else {
-			hint = "\n提示：切前台重试后画面仍无变化——请 screenshot 确认或尝试先 click 聚焦编辑区。"
-		}
-	} else if req.Background && !ok {
-		hint = "\n提示：无法离屏抓图，未做自动回退判定；如怀疑后台无效，请传 background=false 重试或 screenshot 确认。"
-	}
-	return fmt.Sprintf("已%s；回执：%s%s", prefix, frag, hint), nil
+	return s.mutate(req, desc, nil, func() error {
+		return cua.Type(req.App, req.Window, req.Text)
+	})
 }
 
 func (s *CuaService) doKey(req tools.CuaRequest) (string, error) {
@@ -691,43 +567,17 @@ func (s *CuaService) doKey(req tools.CuaRequest) (string, error) {
 	if combo == "" {
 		return "", fmt.Errorf("keys 不能为空（如 enter、ctrl+a、alt+f4）")
 	}
+	s.SetTakeoverApp(req.App)
 	desc := fmt.Sprintf("向 %s 窗口发送按键 %s", req.App, combo)
-	if req.Background && cua.KeyNeedsForeground(combo) {
-		req.Background = false
-		desc += "；带修饰键的组合键后台无效，已自动切前台执行"
-	} else {
-		desc += s.preflight(&req)
-	}
-	env := s.envBefore(req)
-	if err := cua.Key(req.App, req.Window, combo, req.Background); err != nil {
-		return "", err
-	}
-	frag, changed, ok := s.diffAgainstBefore(req, env)
-	prefix := desc + modeNote(req.Background)
-	hint := ""
-	if req.Background && ok && !changed {
-		if err := cua.Key(req.App, req.Window, combo, false); err != nil {
-			return "", err
-		}
-		frag2, changed2, _ := s.diffAgainstBefore(req, env)
-		prefix = desc + "（后台模式，画面无变化 → 已自动切前台重试一次）"
-		frag = "前台重试后：" + frag2
-		if changed2 {
-			s.markBgBad(req.App)
-			frag += "（之后对该应用直接前台执行）"
-		} else {
-			hint = "\n提示：切前台重试后画面仍无变化——可能该按键本就不改变画面（如方向键已到底），或应用不响应模拟输入；请 screenshot 确认。"
-		}
-	} else if req.Background && !ok {
-		hint = "\n提示：无法离屏抓图，未做自动回退判定；如怀疑后台无效，请传 background=false 重试或 screenshot 确认。"
-	}
-	return fmt.Sprintf("已%s；回执：%s%s", prefix, frag, hint), nil
+	return s.mutate(req, desc, nil, func() error {
+		return cua.Key(req.App, req.Window, combo)
+	})
 }
 
 /* ── OCR ── */
 
 func (s *CuaService) doOCR(req tools.CuaRequest) (string, error) {
-	png, w, _, err := cua.Screenshot(req.App, req.Window, true)
+	png, w, err := cua.Screenshot(req.App, req.Window)
 	if err != nil {
 		return "", err
 	}

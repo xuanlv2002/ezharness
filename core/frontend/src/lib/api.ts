@@ -775,8 +775,8 @@ export const api = {
   decidePlan: (id: string, callId: string, action: 'confirm' | 'feedback', feedback: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/plan`, { callId, action, feedback }),
 
-  /* 电脑操作审批卡：session=同意（本会话生效）/ whitelist=同意并加入全局白名单 / deny=拒绝 */
-  decideCua: (id: string, callId: string, action: 'session' | 'whitelist' | 'deny', reason: string) =>
+  /* 电脑操作确认卡：approve=接管（接管卡）/ session=同意本会话生效 / whitelist=同意并加入全局白名单 / deny=拒绝 */
+  decideCua: (id: string, callId: string, action: 'approve' | 'session' | 'whitelist' | 'deny', reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/cua`, { callId, action, reason }),
 
   decideMcpAuth: (id: string, callId: string, ok: boolean, reason: string) =>

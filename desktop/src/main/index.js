@@ -64,6 +64,9 @@ let activeBase = ''
 let petWindow = null
 let noticeWindow = null
 let pinWindow = null
+let cuaOverlay = null // 电脑接管提示窗（透明置顶，不抢焦点/鼠标穿透）
+let cuaOverlayInfo = { active: false }
+let cuaPollTimer = null
 const PET_SIZE = 288
 /* 头像（悬浮球）在宠物窗内的可见尺寸与居中偏移：拖拽钳制以「球」为准，
    窗口可以越过屏幕顶，但球必须留在工作区内 */
@@ -618,6 +621,86 @@ function createPetWindow() {
   return win
 }
 
+/*
+电脑接管提示（Windows）：desktop 主进程每 400ms 轮询 core 的
+/api/cua/active；接管态（computer action=active 经用户同意）显示透明
+置顶全屏覆盖层——四边呼吸光晕 + 顶部胶囊「AI 正在控制电脑 · 按 Esc 紧急退出」。
+不抢焦点、鼠标穿透、不进任务栏；Esc 急停在 core（低级键盘钩子）里取消本轮。
+*/
+function createCuaOverlayWindow() {
+  const d = screen.getPrimaryDisplay()
+  const b = d.bounds
+  const win = new BrowserWindow({
+    x: b.x,
+    y: b.y,
+    width: b.width,
+    height: b.height,
+    frame: false,
+    transparent: true,
+    resizable: false,
+    movable: false,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    focusable: false,
+    hasShadow: false,
+    enableLargerThanScreen: true,
+    show: false,
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/index.js'),
+    },
+  })
+  win.setAlwaysOnTop(true, 'screen-saver')
+  win.setIgnoreMouseEvents(true, { forward: true })
+  try {
+    win.setVisibleOnAllWorkspaces(true)
+  } catch {
+    /* 部分平台不支持，忽略 */
+  }
+  win.loadURL(pageUrl('/?desktop=1&cua=1'))
+  guardWebContents(win.webContents)
+  win.webContents.on('did-finish-load', () => {
+    if (!win.isDestroyed()) win.webContents.send('ez:cua-state', cuaOverlayInfo)
+  })
+  win.on('closed', () => {
+    cuaOverlay = null
+  })
+  return win
+}
+
+function syncCuaOverlay(info) {
+  cuaOverlayInfo = info && info.active ? info : { active: false }
+  if (process.platform !== 'win32') return // 仅 Windows 抢占输入，才需要提示
+  if (cuaOverlayInfo.active) {
+    if (!cuaOverlay || cuaOverlay.isDestroyed()) cuaOverlay = createCuaOverlayWindow()
+    else if (!cuaOverlay.isVisible()) cuaOverlay.showInactive()
+    if (cuaOverlay && !cuaOverlay.isDestroyed()) cuaOverlay.webContents.send('ez:cua-state', cuaOverlayInfo)
+  } else if (cuaOverlay && !cuaOverlay.isDestroyed()) {
+    cuaOverlay.hide()
+  }
+}
+
+function startCuaOverlayWatcher() {
+  if (cuaPollTimer) return
+  const poll = async () => {
+    try {
+      const res = await coreFetch('/api/cua/active')
+      if (!res.ok) {
+        syncCuaOverlay({ active: false })
+        return
+      }
+      syncCuaOverlay(await res.json())
+    } catch {
+      syncCuaOverlay({ active: false })
+    }
+  }
+  void poll()
+  cuaPollTimer = setInterval(() => void poll(), 400)
+}
+
 /* createNoticeWindow 独立通知窗（铃铛球打开）：复用客户端通知面板，普通
    有边框窗口——不用 alwaysOnTop/opacity/focusable（那些在 Windows 上会让
    合成面白屏）。单例，已开则聚焦；位置摆在宠物窗左侧并夹进工作区。 */
@@ -1093,6 +1176,7 @@ app.whenReady().then(async () => {
   if (!testMode) {
     const settings = await coreSettings()
     if (settings.petEnabled !== false) petWindow = createPetWindow()
+    startCuaOverlayWatcher()
   }
 }).catch((err) => {
   console.error('启动失败:', err)

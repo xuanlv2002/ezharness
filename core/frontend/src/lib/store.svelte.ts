@@ -120,6 +120,7 @@ export interface DecisionData {
   verify: string
   /* cua：电脑操作授权申请（应用 exe 名 / 目的 / 打算做的步骤） */
   cuaApp?: string
+  cuaMode?: 'takeover' | 'app' // 接管卡（action=active）/ 应用授权卡（操作某 app）
   purpose?: string
   steps?: string[]
   forkId: string
@@ -1531,14 +1532,22 @@ class AppStore {
     await api.decidePlan(this.activeId, block.id, action, fb).catch(() => {})
   }
 
-  /* decideCua 电脑操作审批卡：三选一——session 仅本会话生效（记入 cuaApps）、
-     whitelist 加入安全页全局白名单、deny 拒绝（可带理由回到模型）。先乐观结算卡片再回传 */
-  async decideCua(block: DecisionData, action: 'session' | 'whitelist' | 'deny', reason: string) {
+  /* decideCua 电脑操作确认卡：接管卡用 approve（接管）/ deny；应用授权卡用 session（仅本会话）、
+     whitelist（加入安全页全局白名单）/ deny（可带理由回到模型）。先乐观结算卡片再回传 */
+  async decideCua(block: DecisionData, action: 'approve' | 'session' | 'whitelist' | 'deny', reason: string) {
     if (!this.activeId) return
     const r = reason.trim()
     block.resolved = true
     block.resolution =
-      action === 'session' ? '已同意（本会话生效）' : action === 'whitelist' ? '已同意并加入白名单' : r ? `已拒绝：${r}` : '已拒绝'
+      action === 'approve'
+        ? '已接管电脑'
+        : action === 'session'
+          ? '已同意（本会话生效）'
+          : action === 'whitelist'
+            ? '已同意并加入白名单'
+            : r
+              ? `已拒绝：${r}`
+              : '已拒绝'
     this.markToolDecision(block.id, block.resolution)
     this.removeResolvedDecisions(block.id)
     await api.decideCua(this.activeId, block.id, action, r).catch(() => {})
@@ -1712,7 +1721,14 @@ class AppStore {
             kind: it.kind,
             source: g.rootId === 'callbacks' ? '定时回调' : it.forkId ? '分身' : name || 'agent',
             forkId: it.forkId || '',
-            title: it.kind === 'plan' ? '任务计划待确认' : it.kind === 'cua' ? '电脑操作待确认' : it.tool,
+            title:
+              it.kind === 'plan'
+                ? '任务计划待确认'
+                : it.kind === 'cua'
+                  ? captureActionOf(it.args) === 'active'
+                    ? '电脑接管待确认'
+                    : '电脑操作待确认'
+                  : it.tool,
             detail: done ? info : question,
             time: new Date(it.ts || Date.now()).toTimeString().slice(0, 5),
             status: done ? 'done' : 'pending',
@@ -1773,7 +1789,7 @@ class AppStore {
     try {
       if (n.kind === 'approve') await api.decideApprove(n.rootId, n.id, action === 'approve', '')
       else if (n.kind === 'plan') await api.decidePlan(n.rootId, n.id, 'confirm', '')
-      else if (n.kind === 'cua') await api.decideCua(n.rootId, n.id, action === 'whitelist' ? 'whitelist' : action === 'approve' ? 'session' : 'deny', '')
+      else if (n.kind === 'cua') await api.decideCua(n.rootId, n.id, action === 'whitelist' ? 'whitelist' : action === 'approve' ? 'approve' : 'deny', '')
       else await api.decideAnswer(n.rootId, n.id, input ?? '')
     } catch {
       await this.refreshNotices()
@@ -2245,12 +2261,18 @@ class AppStore {
         let cuaApp = ''
         let purpose = ''
         let steps: string[] = []
+        let cuaMode: 'takeover' | 'app' = 'app'
         try {
           const a = typeof args === 'string' && args ? JSON.parse(args) : {}
           cuaApp = typeof a.app === 'string' ? a.app : ''
           purpose = typeof a.reason === 'string' ? a.reason : typeof a.purpose === 'string' ? a.purpose : ''
           if (a.action === 'screenshot' && typeof a.note === 'string') purpose = purpose || a.note
-          if (typeof a.action === 'string') steps = [`动作：${a.action}`]
+          if (a.action === 'active') {
+            cuaMode = 'takeover'
+            steps = []
+          } else if (typeof a.action === 'string') {
+            steps = [`动作：${a.action}`]
+          }
         } catch {
           /* 非法 JSON 忽略 */
         }
@@ -2269,6 +2291,7 @@ class AppStore {
           progress: [],
           verify: '',
           cuaApp,
+          cuaMode,
           purpose,
           steps,
           forkId: ev.forkId || '',
@@ -2640,3 +2663,14 @@ class AppStore {
 }
 
 export const store = new AppStore()
+
+/* captureActionOf 从通知条目的 args JSON 里取 computer 的 action（区分接管卡 / 应用授权卡）。 */
+function captureActionOf(args?: string): string {
+  if (!args) return ''
+  try {
+    const a = JSON.parse(args)
+    return typeof a.action === 'string' ? a.action : ''
+  } catch {
+    return ''
+  }
+}
