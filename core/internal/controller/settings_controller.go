@@ -44,6 +44,31 @@ func (c *SettingsController) UpdateSettings(g *gin.Context) {
 	g.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+/* GetCapabilities GET /api/capabilities（能力开关定义与当前状态）。 */
+func (c *SettingsController) GetCapabilities(g *gin.Context) {
+	g.JSON(http.StatusOK, gin.H{"items": c.Settings.Capabilities()})
+}
+
+/* ToggleCapability POST /api/capabilities/:id/enabled（开关能力并重建 agent）。 */
+func (c *SettingsController) ToggleCapability(g *gin.Context) {
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := g.ShouldBindJSON(&body); err != nil {
+		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := c.Settings.ToggleCapability(g.Request.Context(), g.Param("id"), body.Enabled); err != nil {
+		if errors.Is(err, domain.ErrBusy) {
+			g.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+			return
+		}
+		g.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	g.JSON(http.StatusOK, gin.H{"ok": true})
+}
+
 /* GetModels GET /api/models。 */
 func (c *SettingsController) GetModels(g *gin.Context) {
 	g.JSON(http.StatusOK, c.Settings.GetModels())

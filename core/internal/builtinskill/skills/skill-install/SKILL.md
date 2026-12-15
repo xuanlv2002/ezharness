@@ -18,7 +18,7 @@ description: 导入已有技能——口述整理成文、用户拖入的 zip �
 
 ## 做法
 
-技能库 = `<数据目录>/memory/skills`（绝对路径见 system `<workspace>` 段技能库行），技能 = `<技能库>/<目录>/SKILL.md`（+ 可选 `scripts/` 等子资源）。写入后**下个新会话**进 `<skills>` 清单，当前会话不回填。
+技能库 = `<数据目录>/memory/skills`（绝对路径见 system `<workspace>` 段技能库行），技能 = `<技能库>/<目录>/SKILL.md`（+ 可选 `scripts/` 等子资源）。写入后**下个新会话**进 `guide-skills` 清单，当前会话不回填。
 
 **① 口述/整理**：直接 `write_file` 写 `<技能库>/<名>/SKILL.md`（绝对路径）。
 
@@ -32,7 +32,7 @@ description: 导入已有技能——口述整理成文、用户拖入的 zip �
 ## 验证
 
 - `read_file` 回读 SKILL.md 存在且 frontmatter 可解析（name/description 齐全）
-- 告知用户：技能名、一句话用途、**下个新会话生效**；停用/启用在记忆页
+- 告知用户：技能名、一句话用途、**下个新会话生效**；停用/启用在技能页
 
 ## 排错
 

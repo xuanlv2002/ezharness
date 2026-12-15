@@ -134,6 +134,9 @@ func LoadSettings(ctx context.Context, fsys osfs.OS) domain.Settings {
 	if v, ok := raw["disabledSkills"]; ok && json.Unmarshal(v, &list) == nil {
 		out.DisabledSkills = list
 	}
+	if v, ok := raw["disabledCapabilities"]; ok && json.Unmarshal(v, &list) == nil {
+		out.DisabledCapabilities = list
+	}
 	if v, ok := raw["maxIterations"]; ok && json.Unmarshal(v, &i) == nil {
 		out.MaxIterations = clamp(i, 0, 128)
 	}
@@ -184,6 +187,9 @@ func SaveSettings(ctx context.Context, fsys osfs.OS, s domain.Settings) error {
 	}
 	if len(s.DisabledSkills) > 0 {
 		m["disabledSkills"] = s.DisabledSkills
+	}
+	if len(s.DisabledCapabilities) > 0 {
+		m["disabledCapabilities"] = s.DisabledCapabilities
 	}
 	if s.MaxIterations != d.MaxIterations {
 		m["maxIterations"] = s.MaxIterations

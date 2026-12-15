@@ -18,12 +18,12 @@ description: 从零造一个 MCP 服务端——stdio（本机自用，即配即
 
 ## 做法 · stdio
 
-1. 写服务端脚本，放 `<数据目录>/apps/<名>/server.py`（cwd=数据目录，相对路径可用）
+1. 写服务端脚本，放工作目录下（如 `<工作目录>/my-tools/server.py`；cwd=数据目录，相对路径可用）
 2. mcp.json 加条目（配置细节见 mcp-config 技能）：
 
 ```json
 { "name": "my-tools", "description": "…", "type": "stdio",
-  "command": "python3", "args": ["apps/my-tools/server.py"] }
+  "command": "python3", "args": ["my-tools/server.py"] }
 ```
 
 3. 下一轮迭代热加载即连，按「验证」走通
@@ -77,7 +77,7 @@ for line in sys.stdin:                      # JSON-RPC 2.0，一行一条
 ## 做法 · http（含 OAuth）
 
 - 端点：StreamableHTTP（`POST` 收 JSON-RPC，方法同 stdio：initialize/tools/list/tools/call），带 `Authorization: Bearer <token>`
-- **生命周期**：先起服务才能连。建议做成快应用（`backend` 声明启动命令），用户点卡片即拉起——见 quick-app 技能
+- **生命周期**：先起服务才能连。建议做成快应用（`backend` 声明启动命令），用户点卡片即拉起（`guide-skills` 里有 quick-app 技能时照它的约定写）
 - 排错顺序：**先无鉴权跑通**（下一节验证全绿），再叠 OAuth，一步一验
 
 要 OAuth 时，core 作为客户端认以下契约（服务端必须全部满足）：

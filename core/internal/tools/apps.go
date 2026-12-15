@@ -1,6 +1,6 @@
 /*
 快应用的 agent 侧工具：load_app 读应用文档。应用清单与增删改和技能
-同构——清单注入 system 的 <apps> 段，轮内变化由 remind 的
+同构——清单在 guide-apps（<tool-guide>），增删改由 remind 的
 <resource_change> 报告；不提供 list_apps（技能也没有 list_skills）。
 
 应用能不能被 agent 调用不由工具判断——只看它自己的文档有没有
@@ -22,7 +22,7 @@ import (
 )
 
 type loadAppArgs struct {
-	Name string `json:"name" desc:"应用目录名（<apps> 清单可查）"`
+	Name string `json:"name" desc:"应用目录名（guide-apps 清单可查）"`
 }
 
 /* LoadApp 读取应用元数据与调用文档。 */
@@ -35,7 +35,7 @@ func LoadApp(fsys osfs.OS) types.Tool {
 			name := strings.TrimSpace(in.Name)
 			info, err := quickapp.Load(ctx, fsys, name)
 			if errors.Is(err, quickapp.ErrNotFound) {
-				return "", fmt.Errorf("无快应用 %q（见 <apps> 清单）", name)
+				return "", fmt.Errorf("无快应用 %q（见 guide-apps 清单）", name)
 			}
 			if err != nil {
 				return "", err
@@ -59,7 +59,7 @@ func renderAppDocument(ctx context.Context, fsys osfs.OS, info quickapp.Info) st
 		b.WriteString("\nbackend: " + info.Backend)
 	}
 	if len(info.Callbacks) > 0 {
-		b.WriteString("\n定时回调端点（callback 工具按 name 引用）：")
+		b.WriteString("\n定时回调端点（按 name 引用）：")
 		for _, c := range info.Callbacks {
 			line := "\n- " + c.Name
 			if c.Title != "" {
