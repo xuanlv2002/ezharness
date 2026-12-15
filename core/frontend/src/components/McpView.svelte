@@ -757,16 +757,7 @@
 {/if}
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    /* 全宽滚动容器（滚动条贴窗口右缘）；内容由直接子项各自限宽居中 */
-    overflow-y: auto;
-    padding: 40px 48px 60px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
+
   .head h1 {
     font-size: var(--font-size-page);
     font-weight: 700;

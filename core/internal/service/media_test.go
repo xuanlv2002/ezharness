@@ -289,3 +289,93 @@ func TestMediaJobListAndStatus(t *testing.T) {
 		t.Fatal("不存在的 id 应 miss")
 	}
 }
+
+/*
+	TestMediaPollinationsJobs 厂商 pollinations：图片走 /v1/images/generations（data[] 响应、
+	逐张请求）、语音不补模型前缀（默认音色 alloy）、视频 GET /video/{prompt} 直接返回 mp4。
+*/
+func TestMediaPollinationsJobs(t *testing.T) {
+	png := "iVBORw0KGgo="
+	var imageReqs []map[string]any
+	var speechBody map[string]any
+	var videoQuery string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/v1/images/generations") && r.Method == "POST":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			imageReqs = append(imageReqs, body)
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"created":1,"data":[{"b64_json":%q,"media_type":"image/png"}]}`, png)))
+		case strings.HasSuffix(r.URL.Path, "/v1/audio/speech") && r.Method == "POST":
+			_ = json.NewDecoder(r.Body).Decode(&speechBody)
+			_, _ = w.Write([]byte("fake-mp3-bytes"))
+		case strings.HasPrefix(r.URL.Path, "/video/") && r.Method == "GET":
+			videoQuery = r.URL.RawQuery
+			w.Header().Set("Content-Type", "video/mp4")
+			_, _ = w.Write([]byte("fakemp4bytes"))
+		default:
+			t.Errorf("意外请求: %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	defer up.Close()
+
+	t.Chdir(t.TempDir())
+	hub := domain.NewHub()
+	hub.Fsys = osfs.OS{}
+	entry := func(name string) domain.ModelEntry {
+		return domain.ModelEntry{Name: name, BaseURL: up.URL, APIKey: "sk-test", Enabled: true, Provider: domain.MediaProviderPollinations}
+	}
+	hub.ApplyMedia(domain.MediaConfig{
+		Image: []domain.ModelEntry{entry("tongyi-mai/z-image-turbo")},
+		Audio: []domain.ModelEntry{entry("openai/tts-1")},
+		Video: []domain.ModelEntry{entry("google/veo-3.1-fast")},
+	})
+	st := hub.SettingsSnapshot()
+	st.GenQuotaImage = 10
+	hub.ApplySettings(st)
+	svc := NewMediaService(hub)
+
+	// 图片：batch=2 → 两次请求，n=1，size 透传，seed 递增
+	job, err := svc.SubmitImage(context.Background(), "", "一只猫", "", "1024x768", "", true, 2, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	final := waitDone(t, svc, job.ID, 30*time.Second)
+	if final.Status != domain.JobDone || len(final.Files) != 2 {
+		t.Fatalf("pollinations 图片应出 2 张: %+v", final)
+	}
+	if len(imageReqs) != 2 || imageReqs[0]["size"] != "1024x768" || imageReqs[0]["model"] != "tongyi-mai/z-image-turbo" ||
+		imageReqs[0]["response_format"] != "url" || imageReqs[0]["seed"].(float64) != 7 || imageReqs[1]["seed"].(float64) != 8 {
+		t.Fatalf("pollinations 图片请求不对: %+v", imageReqs)
+	}
+
+	// 语音：不补 "<model>:" 前缀，默认 alloy
+	jobS, err := svc.SubmitSpeech(context.Background(), "", "你好", "", "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	finalS := waitDone(t, svc, jobS.ID, 30*time.Second)
+	if finalS.Status != domain.JobDone || len(finalS.Files) != 1 {
+		t.Fatalf("pollinations 语音应完成: %+v", finalS)
+	}
+	if speechBody["voice"] != "alloy" || speechBody["model"] != "openai/tts-1" || speechBody["response_format"] != "mp3" {
+		t.Fatalf("pollinations 语音请求不对: %+v", speechBody)
+	}
+
+	// 视频：GET /video/{prompt} + 查询参数
+	jobV, err := svc.SubmitVideo(context.Background(), "", "a cat", "", "", 5, "480p", "16:9")
+	if err != nil {
+		t.Fatal(err)
+	}
+	finalV := waitDone(t, svc, jobV.ID, 30*time.Second)
+	if finalV.Status != domain.JobDone || len(finalV.Files) != 1 {
+		t.Fatalf("pollinations 视频应完成: %+v", finalV)
+	}
+	if !strings.Contains(videoQuery, "model=google%2Fveo-3.1-fast") || !strings.Contains(videoQuery, "duration=5") ||
+		!strings.Contains(videoQuery, "aspectRatio=16%3A9") || !strings.Contains(videoQuery, "resolution=480p") {
+		t.Fatalf("pollinations 视频查询参数不对: %s", videoQuery)
+	}
+	if !strings.HasSuffix(finalV.Files[0].Path, ".mp4") {
+		t.Fatalf("视频落盘应为 mp4: %s", finalV.Files[0].Path)
+	}
+}

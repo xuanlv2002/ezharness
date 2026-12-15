@@ -135,9 +135,28 @@ body {
   overflow-x: hidden; /* 页面级禁横滚：超宽内容一律换行/内滚 */
 }
 
-/* 管理页滚动容器与内容都占满宽度，卡片按可用宽度铺开 */
+/* 管理页统一版心：页面占满可用高度，内容列限宽居中，统一留白与节奏 */
+.page {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  overflow-y: auto;
+  padding: 28px 36px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
 .page > * {
   width: 100%;
+  max-width: 1080px;
+  margin-left: auto;
+  margin-right: auto;
+  min-width: 0;
+}
+/* 固定分栏页（多媒体工作台）：页面本身不滚动，滚动交给内部 pane */
+.page-fixed {
+  overflow: hidden;
 }
 
 /* 主时间线与各管理页：滚动条槽常驻，内容加载不横向晃动 */

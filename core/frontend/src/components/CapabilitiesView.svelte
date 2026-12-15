@@ -97,12 +97,7 @@
 </div>
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 40px 48px 60px;
-  }
+
   .head {
     margin-bottom: 24px;
   }

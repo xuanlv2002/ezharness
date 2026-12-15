@@ -1144,15 +1144,7 @@
 
 
 <style>
-  .page {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-    padding: 40px 48px 60px;
-    display: flex;
-    flex-direction: column;
-    gap: 16px;
-  }
+
   .head {
     display: flex;
     align-items: flex-start;
@@ -2097,9 +2089,7 @@
     opacity: 0.5;
   }
   @media (max-width: 980px) {
-    .page {
-      padding: 24px 18px 48px;
-    }
+
     .overview {
       grid-template-columns: 1fr 1fr;
     }

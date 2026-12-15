@@ -57,4 +57,4 @@ description: 多媒体生成（图片/语音/视频）的任务提交与查询�
 
 ## 配置
 
-模型在 **多媒体 · 模型与限额** 页维护（`media.json`）：每类可配多个模型，启用其一即获得该能力；关闭后工具保留、调用返回“当前无 X 能力”。不要让用户手改 `media.json`，指引到页面。
+模型在 **多媒体 · 模型与限额** 页维护（`media.json`）：每类可配多个模型，启用其一即获得该能力；关闭后工具保留、调用返回“当前无 X 能力”。每个模型条目有 `provider` 字段（生成厂商）：`siliconflow`（缺省，OpenAI 兼容 `/images/generations`、`/audio/speech`、`/video/submissions`）或 `pollinations`（`https://gen.pollinations.ai`：`/v1/images/generations`、`/v1/audio/speech`、`GET /video/{prompt}`；模型名如 `tongyi-mai/z-image-turbo`、`openai/tts-1`、`google/veo-3.1-fast`，语音音色默认 `alloy`）。不要让用户手改 `media.json`，指引到页面。

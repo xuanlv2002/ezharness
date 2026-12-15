@@ -45,6 +45,25 @@
   let seed = $state<number | ''>('')
   let ttsText = $state('')
   let voice = $state('alex')
+  /* 音色按当前启用的语音模型厂商给（硅基流动: alex…；Pollinations: alloy…） */
+  const VOICE_OPTS_SF = [
+    { value: 'alex', label: 'alex（男）' },
+    { value: 'benjamin', label: 'benjamin（男）' },
+    { value: 'charles', label: 'charles（男）' },
+    { value: 'david', label: 'david（男）' },
+    { value: 'anna', label: 'anna（女）' },
+    { value: 'bella', label: 'bella（女）' },
+    { value: 'claire', label: 'claire（女）' },
+    { value: 'diana', label: 'diana（女）' },
+  ]
+  const VOICE_OPTS_POLL = [
+    { value: 'alloy', label: 'alloy' },
+    { value: 'echo', label: 'echo' },
+    { value: 'fable', label: 'fable' },
+    { value: 'onyx', label: 'onyx' },
+    { value: 'nova', label: 'nova' },
+    { value: 'shimmer', label: 'shimmer' },
+  ]
   let format = $state('mp3')
   let speed = $state(1)
   let vPrompt = $state('')
@@ -60,6 +79,11 @@
     (media?.[k] ?? []).find((m) => m.enabled && !m.disabled)
 
   const activeModel = $derived(activeOf(kind))
+  const audioProvider = $derived(activeOf('audio')?.provider || 'siliconflow')
+  const voiceOpts = $derived(audioProvider === 'pollinations' ? VOICE_OPTS_POLL : VOICE_OPTS_SF)
+  $effect(() => {
+    if (!voiceOpts.some((o) => o.value === voice)) voice = voiceOpts[0].value
+  })
   const filtered = $derived(filter === 'all' ? jobs : jobs.filter((j) => j.kind === filter))
   const running = $derived(jobs.filter((j) => j.status === 'queued' || j.status === 'running').length)
   const counts = $derived({
@@ -327,14 +351,9 @@
           <label class="field">
             <span>音色</span>
             <select bind:value={voice}>
-              <option value="alex">alex（男）</option>
-              <option value="benjamin">benjamin（男）</option>
-              <option value="charles">charles（男）</option>
-              <option value="david">david（男）</option>
-              <option value="anna">anna（女）</option>
-              <option value="bella">bella（女）</option>
-              <option value="claire">claire（女）</option>
-              <option value="diana">diana（女）</option>
+              {#each voiceOpts as o (o.value)}
+                <option value={o.value}>{o.label}</option>
+              {/each}
             </select>
           </label>
           <label class="field">

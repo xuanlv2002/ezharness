@@ -11,41 +11,66 @@
   type Kind = 'image' | 'audio' | 'video'
   type HeaderPair = { key: string; value: string }
 
-  const KINDS: {
-    key: Kind
-    title: string
-    hint: string
-    presets: { label: string; name: string }[]
-  }[] = [
+  type Preset = { label: string; name: string }
+  const KINDS: { key: Kind; title: string; hint: string }[] = [
     {
       key: 'image',
       title: '图片生成',
       hint: '文生图。启用后 agent 经 media 工具（action=image）调用；按张计费，默认每次审批 + 每日配额。',
-      presets: [
-        { label: 'FLUX.1-schnell（快）', name: 'black-forest-labs/FLUX.1-schnell' },
-        { label: 'Kolors', name: 'Kwai-Kolors/Kwai-Kolors' },
-      ],
     },
     {
       key: 'audio',
       title: '语音合成',
       hint: '文字转语音。启用后 agent 经 media 工具（action=audio）调用；按输入计费，默认每次审批 + 每日配额。',
-      presets: [{ label: 'CosyVoice2', name: 'FunAudioLLM/CosyVoice2-0.5B' }],
     },
     {
       key: 'video',
       title: '视频生成',
       hint: '文生视频。启用后 agent 经 media 工具（action=video）调用；数分钟出片，单价最高，默认每次审批 + 每日配额。',
-      presets: [{ label: 'MiniMax-H3', name: 'MiniMaxAI/MiniMax-H3' }],
     },
   ]
 
-  const SF_BASE = 'https://api.siliconflow.cn/v1'
+  /* 生成厂商：接口形态不同（路径、载荷、响应字段），一个模型条目归属一个厂商 */
+  const VENDORS: { key: string; label: string; base: string }[] = [
+    { key: 'siliconflow', label: '硅基流动（SiliconFlow）', base: 'https://api.siliconflow.cn/v1' },
+    { key: 'pollinations', label: 'Pollinations', base: 'https://gen.pollinations.ai' },
+  ]
+  const VENDOR_PRESETS: Record<string, Partial<Record<Kind, Preset[]>>> = {
+    siliconflow: {
+      image: [
+        { label: 'FLUX.1-schnell（快）', name: 'black-forest-labs/FLUX.1-schnell' },
+        { label: 'Kolors', name: 'Kwai-Kolors/Kwai-Kolors' },
+      ],
+      audio: [{ label: 'CosyVoice2', name: 'FunAudioLLM/CosyVoice2-0.5B' }],
+      video: [{ label: 'MiniMax-H3', name: 'MiniMaxAI/MiniMax-H3' }],
+    },
+    pollinations: {
+      image: [
+        { label: 'Z-Image Turbo', name: 'tongyi-mai/z-image-turbo' },
+        { label: 'FLUX.1 schnell', name: 'black-forest-labs/flux.1-schnell' },
+      ],
+      audio: [
+        { label: 'OpenAI TTS-1', name: 'openai/tts-1' },
+        { label: 'MAI-Voice 2.1', name: 'microsoft/mai-voice-2.1' },
+      ],
+      video: [
+        { label: 'Veo 3.1 Fast', name: 'google/veo-3.1-fast' },
+        { label: 'Seedance 2.5 Flash', name: 'bytedance/seedance-2.5-flash' },
+      ],
+    },
+  }
+  function defaultBase(provider: string): string {
+    return VENDORS.find((v) => v.key === provider)?.base ?? VENDORS[0].base
+  }
+  function vendorLabel(provider?: string): string {
+    return VENDORS.find((v) => v.key === (provider || 'siliconflow'))?.label ?? '硅基流动（SiliconFlow）'
+  }
+
 
   let saving = $state(false)
 
   let form = $state<{ kind: Kind; idx: number } | null>(null)
-  let draft = $state({ name: '', baseUrl: SF_BASE, apiKey: '', pairs: [] as HeaderPair[] })
+  let draft = $state({ provider: 'siliconflow', name: '', baseUrl: defaultBase('siliconflow'), apiKey: '', pairs: [] as HeaderPair[] })
 
   /* 配额（挂在设置里，多媒体页统一管理） */
   let systemExtra = $state('')
@@ -124,7 +149,7 @@
   }
 
   function blankDraft(): void {
-    draft = { name: '', baseUrl: SF_BASE, apiKey: '', pairs: [] }
+    draft = { provider: 'siliconflow', name: '', baseUrl: defaultBase('siliconflow'), apiKey: '', pairs: [] }
   }
 
   function openAdd(k: Kind): void {
@@ -136,17 +161,22 @@
     const m = listOf(k)[idx]
     if (!m) return
     draft = {
+      provider: m.provider || 'siliconflow',
       name: m.name,
-      baseUrl: m.baseUrl,
+      baseUrl: m.baseUrl || defaultBase(m.provider || 'siliconflow'),
       apiKey: m.apiKey,
       pairs: Object.entries(m.headers ?? {}).map(([key, value]) => ({ key, value })),
     }
     form = { kind: k, idx }
   }
 
-  function applyPreset(p: { label: string; name: string }): void {
+  function applyPreset(p: Preset): void {
     draft.name = p.name
-    draft.baseUrl = SF_BASE
+  }
+
+  function setVendor(key: string): void {
+    draft.provider = key
+    draft.baseUrl = defaultBase(key)
   }
 
   function submitForm(): void {
@@ -160,6 +190,7 @@
     const headers: Record<string, string> = {}
     for (const p of draft.pairs) if (p.key.trim()) headers[p.key.trim()] = p.value
     const patch: Partial<ModelEntry> = {
+      provider: draft.provider,
       name,
       baseUrl,
       apiKey: draft.apiKey.trim(),
@@ -211,7 +242,7 @@
 
 <div class="cfg">
   <header class="cfg-head">
-    <p>三类生成模型独立配置（media.json），同一类只启用一个；关闭该类开关后 agent 调用会返回“当前无此能力”。</p>
+    <p>三类生成模型独立配置（media.json），每个模型选厂商（硅基流动 / Pollinations）；同一类只启用一个，关闭该类开关后 agent 调用会返回“当前无此能力”。</p>
     {#if saving}<span class="saving">保存中…</span>{/if}
   </header>
 
@@ -240,7 +271,7 @@
             ><span></span></button>
             <div class="info">
               <span class="name">{m.name}</span>
-              <span class="meta">{m.disabled ? '已关闭 · ' : ''}{m.baseUrl} · {maskKey(m.apiKey)}</span>
+              <span class="meta">{m.disabled ? '已关闭 · ' : ''}{vendorLabel(m.provider)} · {m.baseUrl} · {maskKey(m.apiKey)}</span>
             </div>
             <div class="ops">
               <button onclick={() => openEdit(k.key, i)}>编辑</button>
@@ -289,15 +320,23 @@
     <header class="modal-head">
       <div>
         <h3>{form.idx < 0 ? '添加' : '编辑'}{KINDS.find((k) => k.key === form!.kind)?.title}模型</h3>
-        <p>baseUrl 填 SiliconFlow 兼容端点（默认已填）；保存后下一轮生效。</p>
+        <p>选厂商后自动填默认 API 端点（可改）；保存后下一轮生效。</p>
       </div>
       <button class="close" onclick={() => (form = null)} title="关闭">✕</button>
     </header>
     <div class="modal-body">
+      <label class="field">
+        <span>厂商</span>
+        <select value={draft.provider} onchange={(e) => setVendor(e.currentTarget.value)}>
+          {#each VENDORS as v (v.key)}
+            <option value={v.key}>{v.label}</option>
+          {/each}
+        </select>
+      </label>
       {#if form.idx < 0}
         <div class="presets">
           <span>预设</span>
-          {#each KINDS.find((k) => k.key === form!.kind)?.presets ?? [] as p (p.name)}
+          {#each VENDOR_PRESETS[draft.provider]?.[form!.kind] ?? [] as p (p.name)}
             <button type="button" class:on={draft.name === p.name} onclick={() => applyPreset(p)}>{p.label}</button>
           {/each}
         </div>
@@ -308,7 +347,7 @@
       </label>
       <label class="field">
         <span>API 端点</span>
-        <input type="text" bind:value={draft.baseUrl} placeholder={SF_BASE} />
+        <input type="text" bind:value={draft.baseUrl} placeholder={defaultBase(draft.provider)} />
       </label>
       <label class="field">
         <span>API Key</span>
@@ -521,7 +560,8 @@
     font-size: var(--font-size-small);
     color: var(--muted);
   }
-  input {
+  input,
+  select {
     width: 100%;
     box-sizing: border-box;
     border: 1px solid var(--line);
@@ -533,7 +573,8 @@
     padding: 7px 9px;
     outline: none;
   }
-  input:focus {
+  input:focus,
+  select:focus {
     border-color: var(--accent, #2563eb);
   }
   .primary,

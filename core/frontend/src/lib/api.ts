@@ -324,6 +324,7 @@ export interface ModelEntry {
   cacheTokens?: number // 累计缓存命中 tokens（输入子集）
   cost?: number
   contextWindow?: number
+  provider?: string // 多媒体生成厂商：siliconflow（缺省）| pollinations
   protocol?: string // '' | 'openai'（默认）| 'responses' | 'anthropic'
 }
 
