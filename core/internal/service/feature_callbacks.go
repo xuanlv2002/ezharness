@@ -40,14 +40,11 @@ func callbacksGuide(ctx context.Context, fsys osfs.OS, sessionID string) string 
 	}
 	var b strings.Builder
 	b.WriteString("<tool-guide>\n# 定时回调 callback\n")
-	b.WriteString("- 用户说「每天/每周/每隔一段时间做什么」、「到时候提醒我」时用它；一次性提醒也用 once。\n" +
-		"- 会话任务默认绑当前会话（用户下次继续在这里看到结果）；要独立开启就在 mode=new。\n" +
-		"- 建之前把计划与时点跟用户对一遍（时区按本机，别自己换算）；别建一个用户没要求的定时任务。\n" +
-		"- 只要短期一次性的，任务触发后会自动转已完成，不必手动删。\n" +
-		"（清单以此为准，不要读取 callbacks.json 来发现；用 callback 工具 list/create/update/delete/enable/disable/run 管理。" +
-		"已完成的一次性任务不进本清单（页面「回调」可见，可删除）；循环任务停用的也在列。" +
-		"计划语法：once {at} / interval {every} / cron \"分 时 日 月 周\"（本机时区）；会话任务绑定 sessionId 指定的会话（工具缺省当前会话），到点若正在跑轮由 chat 发送逻辑先打断，归档/compact 换代后该任务失败且不会继承到新会话；" +
-		"投递到会话的回调消息以 <scheduled_callback>{json}</scheduled_callback> 开头，标签后是任务正文，按正文执行；快应用任务触发时自动启动后端并调用声明端点；脚本任务在工作目录执行 shell 命令；增删改进 <resource_change>）")
+	b.WriteString("- 用户说「每天/每周/每隔一段时间做什么」「到时候提醒我」时用它；一次性提醒也用 once。\n" +
+		"- 会话任务默认绑当前会话；要独立开启就在 mode=new。\n" +
+		"- 建之前把计划与时点跟用户对一遍（本机时区）；别建用户没要求的定时任务。\n" +
+		"- 计划语法、各 kind 参数与注意点：load_skill callback。\n" +
+		"（清单以此为准，不要读取 callbacks.json 来发现；已完成的一次性任务不进清单；轮内变更见 <resource_change>）")
 	if len(alive) == 0 {
 		b.WriteString("\n（暂无定时回调）")
 	}

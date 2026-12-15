@@ -140,23 +140,14 @@ func Computer(c CuaIO) []types.Tool {
 		return nil
 	}
 	computer := types.NewTool("computer",
-		"操作用户桌面上的应用（截图/点击/输入/滚动/UIA 元素定位/OCR）。"+
-			"action：list_windows=列出可见窗口（app 进程名 + 标题 + 位置尺寸 + 是否前台/是否对话框，恒免确认）；activate=把窗口切到前台；"+
-			"screenshot=截窗口（返回 image_loading，模型直接看图；note 必填：这次看图要确认什么）；screen=截整个桌面（多窗口/多层对话框并存时用，返回 image_loading；不用 app）；"+
-			"click=点击（x/y 是截图图片上的像素坐标，左上角 0,0；button=left/right/middle；count 次）；"+
-			"drag=从 (x,y) 拖到 (x2,y2)（steps/duration_ms 控制平滑度）；scroll=在 (x,y) 滚轮（amount 格，正=向上）；hover=悬停；"+
-			"mouse_down/mouse_move/mouse_up=鼠标原子动作（按住—移动—松开，用于画图类拖拽画形状）；"+
-			"type=输入文本（\\n 换行）；key=组合键（enter/tab/esc/ctrl+a/ctrl+shift+s/alt+f4…）；"+
-			"clipboard_get/clipboard_set=读/写系统剪贴板（长文本先 clipboard_set 再 key ctrl+v 粘贴）；"+
-			"elements=列出窗口 UIA 可访问元素（role/name/aid/x/y/w/h/enabled，坐标同为截图坐标；可按 role/name 过滤）；"+
-			"wait_for=条件等待（condition=window 窗口出现 / window_gone 消失 / element 元素可用 / stable 画面稳定，timeout_ms 默认 5000）；"+
-			"ocr=对最近截图做 OCR 输出文字（可选 lang，如 zh-Hans-CN）。"+
-			"坐标一律以最近一次 screenshot 返回的图片像素为准（图片左上角=窗口左上角）；先截图看清楚再点，别按估算坐标盲点；小图标/按钮优先用 elements 查 role/name 再用 role/name 定位点击，别猜像素。"+
-			"除 list_windows、screen、clipboard_get、clipboard_set 外都要 app（exe 名，如 notepad.exe）。reason 可选：一句话说明这步操作的目的（展示在审批确认卡上）。"+
-			"background 默认 true=后台操作（不切前台/不动鼠标）：screenshot 离屏渲染、其余动作发窗口消息；"+
-			"对 Chromium/Electron/WinUI/MFC 等自绘应用后台可能无效：工具按窗口类预判（这些类直接前台执行并注明），其他应用则靠动作回执（命中目标 + 前后像素差异）自动判定——后台无变化时自动切前台重试一次，并在同一进程内记住该应用后续直接前台执行；"+
-			"带修饰键的组合键（ctrl+a 等）后台无效，会自动切前台执行；screenshot 会合成同进程弹出层（下拉菜单/弹出菜单），同进程模态对话框（另存为等）自动指向对话框。"+
-			"权限：电脑操作页「允许访问」按应用 exe 名的白名单 + 两档（白名单=名单内免确认、名单外每次确认；免审=全部免确认），不区分 action；本会话同意过的应用记入已授权列表免卡——需确认时会弹确认卡并阻塞，用户可选「仅本会话」「加入白名单并同意」或「拒绝」；被拒时理由会作为工具结果返回。",
+		"操作用户桌面上的应用(截图/点击/输入/滚动/UIA 元素定位/OCR)。"+
+			"action：list_windows=列可见窗口(app 进程名+标题+位置尺寸+是否前台/对话框);activate=切前台;"+
+			"screenshot=截窗口(note 必填);screen=整屏截图(不用 app);click=点击(x/y 是截图图片像素坐标,左上角 0,0;count=2 双击);"+
+			"drag=从 x,y 拖到 x2,y2;scroll=滚轮;hover=悬停;mouse_down/mouse_move/mouse_up=鼠标原子动作;"+
+			"type=输入文本;key=组合键(enter/tab/ctrl+a…);clipboard_get/clipboard_set=读/写剪贴板(不用 app);"+
+			"elements=列窗口 UIA 元素(可按 role/name 过滤);wait_for=条件等待(window/window_gone/element/stable);ocr=对最近截图做 OCR。"+
+			"除 list_windows、screen、clipboard_get、clipboard_set 外都要 app(exe 名,如 notepad.exe)。"+
+			"参数默认值、前后台(background)、权限与确认卡见 <tool-guide>;完整手册 load_skill computer-use。",
 		func(ctx context.Context, in *computerArgs) (string, error) {
 			if !c.Supported() {
 				return cuaUnsupportedMsg + "（当前平台不支持，仅 Windows 实现了电脑操作）", nil
@@ -198,9 +189,10 @@ func Computer(c CuaIO) []types.Tool {
 func CuaGuide() string {
 	return "<tool-guide>\n" +
 		"# 电脑操作 computer\n" +
-		"- 什么时候用：任务必须在用户桌面上的某个应用里完成（操作 GUI、看某个应用窗口里的内容），且没有 terminal、browser、read_file 能替代时；能用 terminal、browser、read_file 完成的事不要用 computer。\n" +
-		"- 动手前先 load_skill computer-use 看完整手册（标准流程、坐标、前后台、权限确认与排错）。速记：先 list_windows 拿 exe 名 → screenshot 看清画面 → 小图标/按钮优先 elements 按 role/name 定位 → 动作后看回执，有疑问再截图；不靠估算像素盲点。\n" +
-		"- 权限：按应用 exe 名的白名单判定（白名单=名单内免确认、名单外弹确认卡；免审=全部免确认），需确认时弹确认卡阻塞等待——等待是正常流程，不要为躲避确认改用其他工具硬凑；被拒后读理由停手或换方案，不要绕过拦截。\n" +
-		"- 平台不支持时调用返回「当前不支持 compute use」，如实告知用户即可。\n" +
+		"- 什么时候用：任务必须在用户桌面上的某个应用里完成（操作 GUI、看某个窗口的内容），且 terminal、browser、read_file 替代不了时；能用它们完成的事不要用 computer。\n" +
+		"- 流程：先 list_windows 拿 exe 名 → screenshot 看清画面 → 小图标/按钮优先 elements 按 role/name 定位 → 动作后看回执，有疑问再截图；不靠估算像素盲点。\n" +
+		"- 权限：按应用 exe 名白名单判定（名单内免确认、名单外弹确认卡）；screen / list_windows / 剪贴板恒免审；等待确认是正常流程，被拒后读理由停手或换方案。\n" +
+		"- 平台不支持时返回「当前不支持 compute use」，如实告知用户。\n" +
+		"- 坐标约定、前后台、回执与排错：load_skill computer-use。\n" +
 		"</tool-guide>"
 }
