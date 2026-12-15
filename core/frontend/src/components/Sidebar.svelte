@@ -7,7 +7,7 @@
   import { openAppInside } from '../lib/apps'
   import { quickApp } from '../lib/quickApp.svelte'
 
-  type View = 'chat' | 'pinboard' | 'models' | 'media' | 'memory' | 'tools' | 'app' | 'callbacks' | 'mcp' | 'security' | 'settings'
+  type View = 'chat' | 'pinboard' | 'models' | 'media' | 'memory' | 'skills' | 'sessions' | 'cua' | 'capabilities' | 'tools' | 'app' | 'callbacks' | 'mcp' | 'security' | 'settings'
 
   let {
     view,
@@ -44,8 +44,18 @@
     },
     {
       key: 'memory',
-      label: '记忆',
+      label: '长期记忆',
       icon: '<path d="M12 6.5C10.5 5 8.5 4.5 4.5 4.5v13c4 0 6 .5 7.5 2 1.5-1.5 3.5-2 7.5-2v-13c-4 0-6 .5-7.5 2z"/><path d="M12 6.5v13"/>',
+    },
+    {
+      key: 'skills',
+      label: '技能',
+      icon: '<path d="M12 3l1.9 5.6L20 10l-5 3.6L16.5 20 12 16.6 7.5 20 9 13.6 4 10l6.1-1.4L12 3z"/>',
+    },
+    {
+      key: 'sessions',
+      label: '会话',
+      icon: '<path d="M4 5h16v10H8l-4 4V5z"/><path d="M8 9h8M8 12h5"/>',
     },
     {
       key: 'tools',
@@ -63,9 +73,19 @@
       icon: '<circle cx="5" cy="12" r="2"/><circle cx="19" cy="5" r="2"/><circle cx="19" cy="19" r="2"/><path d="M7 12h4M11 12l6-6M11 12l6 6"/>',
     },
     {
+      key: 'cua',
+      label: '电脑操作',
+      icon: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
+    },
+    {
       key: 'security',
       label: '安全',
       icon: '<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6l7-3z"/>',
+    },
+    {
+      key: 'capabilities',
+      label: '能力',
+      icon: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>',
     },
   ]
 

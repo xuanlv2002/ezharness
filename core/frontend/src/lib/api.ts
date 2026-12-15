@@ -471,6 +471,9 @@ export interface MemorySkillEntry {
   desc: string
   enabled: boolean
   builtin?: boolean
+  capability?: string // 所属能力 id（功能模块内建技能）
+  capabilityName?: string // 所属能力名
+  capabilityOff?: boolean // 所属能力已关闭：技能随之不可用，开关被锁
 }
 /* 技能详情：清单字段 + SKILL.md 正文（已剥离 frontmatter） */
 export interface MemorySkillContent extends MemorySkillEntry {
@@ -480,6 +483,18 @@ export interface MemorySkillContent extends MemorySkillEntry {
 export interface MemoryConfig {
   skills: { dir: string; items: MemorySkillEntry[] }
   topics: { dir: string }
+}
+
+/* 能力开关（能力页）：定义 + 当前开关状态；关闭=解除与 agent 的结合（工具/技能/提示段），页面人工使用不受影响 */
+export interface CapabilityItem {
+  id: string
+  name: string
+  desc: string
+  locked?: boolean
+  tools?: string[]
+  skills?: string[]
+  prompts?: string[]
+  enabled: boolean
 }
 
 /* 条目式长期记忆（user/soul 条目 + 项目索引） */
@@ -937,6 +952,11 @@ export const api = {
     post<GenResult>('/api/media/video/call', { prompt, ...opts }),
 
   mediaJobs: (limit = 20) => fetch(`/api/media/jobs?limit=${limit}`).then(json<{ jobs: MediaJob[] }>),
+
+  getCapabilities: () => fetch('/api/capabilities').then(json<{ items: CapabilityItem[] }>),
+
+  toggleCapability: (id: string, enabled: boolean) =>
+    post<{ ok: boolean }>(`/api/capabilities/${encodeURIComponent(id)}/enabled`, { enabled }),
 
   getMemoryConfig: () => fetch('/api/memory/config').then(json<MemoryConfig>),
 

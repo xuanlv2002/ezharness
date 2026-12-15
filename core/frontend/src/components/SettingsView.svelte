@@ -609,11 +609,11 @@
             <span class="value">{cfg.memory.longterm}</span>
           </div>
           <div class="path-row">
-            <span class="label">能力记忆<i>memory/skills</i></span>
+            <span class="label">技能<i>memory/skills</i></span>
             <span class="value">{cfg.memory.skills}</span>
           </div>
           <div class="path-row">
-            <span class="label">话题记忆<i>sessions/</i></span>
+            <span class="label">会话<i>sessions/</i></span>
             <span class="value">{cfg.memory.topics}</span>
           </div>
         {:else}
