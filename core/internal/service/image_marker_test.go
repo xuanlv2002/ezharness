@@ -103,17 +103,20 @@ func TestBrowserScreenshotEmitsImageLoading(t *testing.T) {
 	if strings.Contains(code, `<image_loaded path=`) {
 		t.Error("browser.go 仍产出 image_loaded 请求标记——应改为 image_loading，否则 OnLoop 不会转换")
 	}
-	if !strings.Contains(code, `<image_loading path=`) {
-		t.Error("browser.go 应产出 image_loading 请求标记")
+	if !strings.Contains(code, `imageLoadTag`) {
+		t.Error("browser.go 应通过拼装 imageLoadTag 产出 image_loading 请求标记")
+	}
+	/* 源码里不能出现完整的 `<image_loading path="` 字面量：模型 read_file 读本文件时，
+	   工具结果里的模板源码会被 OnLoop 的 image_loading 正则误当成真的请求，
+	   凭空多出图片加载行（幽灵图）。 */
+	if strings.Contains(code, `<image_loading path="`) {
+		t.Error("browser.go 源码里不应出现完整开头标记字面量，否则读源码会被误认成图片请求")
 	}
 }
 
 /*
-imageLoadingMarker 的格式必须匹配 ezloop OnLoop 的正则：
-<image_loading path="..." note="..."/>（note 可省）。
-
-曾经写成带 error="..." 属性的形式——OnLoop 正则只认 path + 可选 note，
-整条标记不匹配，截图结果就退化成"加载失败"，模型拿不到图。
+imageLoadingMarker 的格式必须匹配 ezloop OnLoop 的正则（只认 path 与可选的 note
+两个属性；写成其他属性整条标记不匹配，模型拿不到图）。
 browser_action screenshot 与 computer screenshot 共用本函数。
 */
 func TestImageLoadingMarkerFormat(t *testing.T) {

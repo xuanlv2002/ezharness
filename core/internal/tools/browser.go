@@ -36,6 +36,8 @@ type BrowserIO interface {
 	ReadBrowser(ctx context.Context, tabID, mode, selector string, chars, timeoutMs int) (string, error)
 	/* ScreenshotBrowser 截图(默认视口,fullPage=true 截整页;落盘+image_loading 请求标记;note=看图目的;timeoutMs=等首帧上限) */
 	ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error)
+	/* FilmstripBrowser 连续多帧截图（seconds 秒内 frames 帧，看加载/动画/过渡过程） */
+	FilmstripBrowser(ctx context.Context, tabID string, seconds, frames int, note string, timeoutMs int) (string, error)
 	/* EvalBrowser 页面内执行 JS(改 DOM / 读状态;返回求值结果) */
 	EvalBrowser(ctx context.Context, tabID, js string) (string, error)
 	/* ConsoleBrowser 读/清控制台(errorsOnly 只留 error;mode=read|clear) */
@@ -58,7 +60,7 @@ type BrowserIO interface {
 安全策略表的键必须与之一一对应（TestToolRulesCoverActions 校验）。
 */
 var BrowserTabActions = []string{"open", "list", "select", "close"}
-var BrowserActionActions = []string{"navigate", "read", "eval", "console", "network", "screenshot", "upload"}
+var BrowserActionActions = []string{"navigate", "read", "eval", "console", "network", "screenshot", "filmstrip", "upload"}
 
 type browserTabArgs struct {
 	Action    string `json:"action" desc:"open=新建标签(可带首跳网址);list=列出全部标签;select=切到前台(用户也会看到);close=关闭标签"`
@@ -83,6 +85,8 @@ type browserActionArgs struct {
 	Filter     string `json:"filter,omitempty" desc:"network:URL 子串过滤"`
 	Chars      int    `json:"chars,omitempty" desc:"read:text/html/elements/links:返回字符数上限(从头保留),默认 4000,上限 20000"`
 	Note       string `json:"note,omitempty" desc:"screenshot:本次看图要确认什么(验证哪个假设/看哪个区域);目的会随图片一起写入上下文"`
+	Seconds    int    `json:"seconds,omitempty" desc:"filmstrip:连续截图的总时长秒数(默认 3，1-10)"`
+	Frames     int    `json:"frames,omitempty" desc:"filmstrip:截多少帧(默认 4，2-6；帧数硬上限 6，避免一次进太多图)"`
 	JS         string `json:"js,omitempty" desc:"eval:在页面内执行的 JS(自动按 async 函数包裹:顶层可直接 await,末尾表达式自动作为返回值(同浏览器 console),也可显式 return;真实异常含堆栈会回传。已注入 __ezOne/__ezAll 深查询辅助)"`
 	Files      string `json:"files,omitempty" desc:"upload:本机文件绝对路径,多个用逗号分隔"`
 }
@@ -115,7 +119,7 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 		types.NewTool("browser_action",
 			"操作/观察一个浏览器标签页(tabId 必填,browser_tab 的 list 可查)。"+
 				"navigate=打开网址并等加载;read=读页面(mode=text/html/elements/links/element/frames,selector 只读该子树);"+
-				"screenshot=截图(fullPage/selector/zoom;note 必填);eval=页面内执行 JS(已注入 __ezOne/__ezAll,可 await);"+
+				"screenshot=截图(fullPage/selector/zoom;note 必填);filmstrip=连续多帧截图(seconds 秒内 frames 帧,默认 3 秒 4 帧,帧数限 2-6,看加载/动画/过渡过程);eval=页面内执行 JS(已注入 __ezOne/__ezAll,可 await);"+
 				"console=读/清控制台;network=读请求(index 省略给清单);upload=给 <input type=file> 传本机文件。"+
 				"参数含义见各字段;选型与坑见 <tool-guide>,手册 load_skill browser。",
 			func(ctx context.Context, in *browserActionArgs) (string, error) {
@@ -132,6 +136,8 @@ func SharedBrowser(b BrowserIO) []types.Tool {
 					return b.NetworkBrowser(ctx, in.TabID, in.Index, in.Filter, in.ErrorsOnly)
 				case "screenshot":
 					return b.ScreenshotBrowser(ctx, in.TabID, in.FullPage, in.Selector, in.Zoom, in.Note, in.TimeoutMs)
+				case "filmstrip":
+					return b.FilmstripBrowser(ctx, in.TabID, in.Seconds, in.Frames, in.Note, in.TimeoutMs)
 				case "upload":
 					return b.UploadBrowser(ctx, in.TabID, in.Selector, in.Files)
 				}
@@ -148,7 +154,7 @@ func BrowserGuide() string {
 		"- 提到标签说 **label**（标签条上那行「网页标题 · 标签名」）；建标签 name 起可认的（查竞品、看文档）；" +
 		"入口 <$supper_url>browser://标签id</$supper_url>。\n" +
 		"- 观察用 read（给 selector 限定区域；mode=text 找不到就 mode=elements 探结构），改页面/点击用 eval，" +
-		"报错看 console，接口看 network。\n" +
+		"报错看 console，接口看 network。看加载/动画/过渡过程用 filmstrip（seconds 秒内 frames 帧，默认 3 秒 4 帧，帧数限 2-6）。\n" +
 		"- 核样式/坐标/可见性用 eval 读 getComputedStyle/getBoundingClientRect，别靠截图猜；改过 zoom/transform 用完置空。\n" +
 		"- 首次打开/冷启动很慢：timeoutMs 给 600000，别用默认 20s 当失败。\n" +
 		"- 用户接管后写操作会先弹「接管请求」审批框：用户同意则本次调用继续（接管锁释放），拒绝则返回用户拒绝（停下如实告知，不要反复请求）；只读操作照常可用。\n" +

@@ -67,6 +67,7 @@ func DefaultToolRules() []ToolRule {
 		{Key: "browser_action:console", Level: LevelAuto},
 		{Key: "browser_action:network", Level: LevelAuto},
 		{Key: "browser_action:screenshot", Level: LevelAuto},
+		{Key: "browser_action:filmstrip", Level: LevelAuto}, // 连续多帧截图（只读观察）
 		{Key: "browser_action:upload", Level: LevelAsk},
 		/* 系统自带：两档，默认免审（save_app 会覆盖应用文件，默认审批） */
 		{Key: "task", Level: LevelAuto},
@@ -205,6 +206,7 @@ var ruleDescs = map[string]string{
 	"browser_action:console":    "读取页面控制台（只读）",
 	"browser_action:network":    "读取页面网络请求（只读）",
 	"browser_action:screenshot": "截图（只读）",
+	"browser_action:filmstrip":  "连续多帧截图（只读）",
 	"browser_action:upload":     "向页面上传本机文件",
 	"task":                      "派生分身执行子任务",
 	"save_app":                  "保存快应用清单与前端",

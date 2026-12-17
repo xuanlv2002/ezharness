@@ -31,5 +31,6 @@ description: 共享浏览器（browser_tab / browser_action）使用手册——
 
 ## 接管与锁
 
-- 用户接管后写操作返回「用户已接管页面」：停下并如实告知，不要重试抢回。**只读操作照常可用**（read/screenshot/console/network/list）——用户接管期间想看页面现状，直接读，不用等释放。
+- 用户接管后写操作会先弹「接管请求」审批框：用户同意则本次调用继续（接管锁释放），拒绝则返回用户拒绝——停下并如实告知，不要重试抢回。**只读操作照常可用**（read/screenshot/filmstrip/console/network/list）——用户接管期间想看页面现状，直接读，不用等释放。
 - 页面被 AI 锁住期间用户输入被屏蔽（人只能点「接管」）；锁保持到本轮结束或用户接管。
+- 看加载/动画/过渡过程：`browser_action action=filmstrip`（`seconds` 秒内 `frames` 帧，默认 3 秒 4 帧，帧数硬限 2–6）——一次拿到多帧图，比反复 screenshot 省轮次。

@@ -378,35 +378,96 @@ image_loading 请求标记(filetools 的 OnLoop 会把批内全部标记合并�
 消息),无视觉返回路径文字引导。
 */
 func (s *BrowserService) ScreenshotBrowser(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, note string, timeoutMs int) (string, error) {
-	images, shotNote := []string(nil), ""
-	if h := s.hd(); h != nil {
-		imgs, n, err := h.ScreenshotRaw(ctx, tabID, fullPage, selector, zoom, timeoutMs)
-		if err != nil {
-			return "", err
-		}
-		images, shotNote = imgs, n
-	} else {
-		/* timeoutMs 透传:desktop 先等加载收尾(默认 10000ms)再截,消除
-		"返回即截图"撞首帧未合成的竞态;桥上限必须大于 desktop 内部的
-		等待 + 首帧护栏 + 兜底截图,否则桌面端还没收口就被 core 判 30s
-		超时,报错只剩一句没信息量的"操作超时" */
-		waitMs := timeoutMs
-		if waitMs <= 0 {
-			waitMs = 10000
-		}
-		timeout := time.Duration(waitMs+30000) * time.Millisecond
-		reply, err := s.call(ctx, "screenshot", map[string]any{
-			"tabId": tabID, "fullPage": fullPage, "selector": selector, "zoom": zoom, "timeoutMs": timeoutMs,
-		}, timeout)
-		if err != nil {
-			return "", err
-		}
-		if len(reply.Images) == 0 {
-			return "", fmt.Errorf("截图失败:desktop 未回传图像数据")
-		}
-		images, shotNote = reply.Images, reply.Note
+	images, shotNote, err := s.grabShots(ctx, tabID, fullPage, selector, zoom, timeoutMs)
+	if err != nil {
+		return "", err
 	}
 	return s.saveShots(tabID, images, shotNote, note)
+}
+
+/* grabShots 取截图原始数据（两个后端择一，不落盘）。 */
+func (s *BrowserService) grabShots(ctx context.Context, tabID string, fullPage bool, selector string, zoom int, timeoutMs int) ([]string, string, error) {
+	if h := s.hd(); h != nil {
+		return h.ScreenshotRaw(ctx, tabID, fullPage, selector, zoom, timeoutMs)
+	}
+	/* timeoutMs 透传:desktop 先等加载收尾(默认 10000ms)再截,消除
+	"返回即截图"撞首帧未合成的竞态;桥上限必须大于 desktop 内部的
+	等待 + 首帧护栏 + 兜底截图,否则桌面端还没收口就被 core 判 30s
+	超时,报错只剩一句没信息量的"操作超时" */
+	waitMs := timeoutMs
+	if waitMs <= 0 {
+		waitMs = 10000
+	}
+	timeout := time.Duration(waitMs+30000) * time.Millisecond
+	reply, err := s.call(ctx, "screenshot", map[string]any{
+		"tabId": tabID, "fullPage": fullPage, "selector": selector, "zoom": zoom, "timeoutMs": timeoutMs,
+	}, timeout)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(reply.Images) == 0 {
+		return nil, "", fmt.Errorf("截图失败:desktop 未回传图像数据")
+	}
+	return reply.Images, reply.Note, nil
+}
+
+/*
+FilmstripBrowser 连续多帧截图（filmstrip）：seconds 秒内均匀抓 frames 帧视口截图，
+看加载/动画/过渡过程。帧数硬限 2..6（默认 4）、时长限 1..10 秒（默认 3），避免一次
+进太多图；每帧一张 PNG + 一个 image_loading 请求标记，带「第 i/n 帧」说明。
+*/
+func (s *BrowserService) FilmstripBrowser(ctx context.Context, tabID string, seconds, frames int, note string, timeoutMs int) (string, error) {
+	if frames <= 0 {
+		frames = 4
+	}
+	if frames < 2 {
+		frames = 2
+	}
+	if frames > 6 {
+		frames = 6
+	}
+	if seconds <= 0 {
+		seconds = 3
+	}
+	if seconds > 10 {
+		seconds = 10
+	}
+	interval := time.Duration(seconds*1000/(frames-1)) * time.Millisecond
+	if interval < 80*time.Millisecond {
+		interval = 80 * time.Millisecond
+	}
+	var out []string
+	for i := 0; i < frames; i++ {
+		if i > 0 {
+			select {
+			case <-ctx.Done():
+				return "", fmt.Errorf("连续截图已取消: %w", ctx.Err())
+			case <-time.After(interval):
+			}
+		}
+		images, shotNote, err := s.grabShots(ctx, tabID, false, "", 0, timeoutMs)
+		if err != nil {
+			if len(out) == 0 {
+				return "", err
+			}
+			out = append(out, fmt.Sprintf("(第 %d/%d 帧失败: %v)", i+1, frames, err))
+			break
+		}
+		fnote := fmt.Sprintf("第 %d/%d 帧", i+1, frames)
+		if n := strings.TrimSpace(note); n != "" {
+			fnote += "：" + n
+		}
+		if shotNote != "" {
+			fnote += "（" + shotNote + "）"
+		}
+		txt, serr := s.saveShots(tabID, images, fnote, fnote)
+		if serr != nil {
+			return "", serr
+		}
+		out = append(out, txt)
+	}
+	head := fmt.Sprintf("[连续截图 %d 帧，间隔约 %dms，总时长 %d 秒]", frames, interval.Milliseconds(), seconds)
+	return head + "\n" + strings.Join(out, "\n"), nil
 }
 
 /* saveShots 截图落盘与返回文本（两个后端共用）。 */
@@ -450,15 +511,19 @@ func (s *BrowserService) saveShots(tabID string, images []string, shotNote, note
 
 /*
 	imageLoadingMarker 生成工具结果里的“请求加载”标记，格式必须匹配 filetools
-	OnLoop 的正则：<image_loading path="..." note="..."/>（note 可省）。只能带
-	path 与 note 两个属性——写成 error= 之类的其他属性整条标记不会被识别，
-	图片就加载失败。
+	OnLoop 的正则：<image_load… path="…" note="…"/>（note 可省）。只能带
+	path 与 note 两个属性——写成其他属性整条标记不会被识别。
+	imageLoadTag 拆成两段拼接：源码里不出现完整的开始标记字面量，否则模型
+	read_file 读本文件时，工具结果里的模板源码会被 OnLoop 正则误当成真的请求。
 */
+const imageLoadTag = "image_" + "loading"
+
 func imageLoadingMarker(path, note string) string {
+	s := "<" + imageLoadTag + ` path="` + path + `"`
 	if n := imageNote(note); n != "" {
-		return `<image_loading path="` + path + `" note="` + n + `"/>`
+		s += ` note="` + n + `"`
 	}
-	return `<image_loading path="` + path + `"/>`
+	return s + "/>"
 }
 
 /*
