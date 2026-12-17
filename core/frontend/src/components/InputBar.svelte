@@ -418,7 +418,7 @@
           {#if !store.mainModels.length}
             <p class="model-empty">main 槽暂无模型（设置 · 模型添加）</p>
           {:else}
-            {#each store.mainModels as m (m.name)}
+            {#each store.mainModels as m, i (m.name + '#' + i)}
               <button class="model-item" class:on={m.name === store.status?.model} onclick={() => { modelOpen = false; void store.activateModel(m.name) }}>
                 <span class="model-name">{m.name}</span>
                 {#if m.vision}<i class="vis" title="支持视觉输入"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg></i>{:else}<i class="vis off" title="不支持视觉输入"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg></i>{/if}
