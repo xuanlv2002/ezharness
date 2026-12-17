@@ -507,6 +507,11 @@ class AppStore {
     this.unsub?.()
     this.unsub = subscribe(this.activeId, (ev) => this.apply(ev))
     this.refreshNotices()
+    /* 窗口重新聚焦 = 回到「正在看当前会话」：把当前会话的完成通知消费掉 */
+    window.addEventListener('focus', () => {
+      this.readCompletions(this.activeId)
+      void this.refreshNotices()
+    })
     void this.refreshUpdate() // 启动静默查版本：有新版 → 侧栏设置钮红点
     setInterval(() => {
       // 未决通知出没联动分支拉取（待审批角标数据源）：出现期间持续拉、
@@ -1796,8 +1801,9 @@ class AppStore {
           return c.id === n.id && c.rootId === n.rootId && c.detail === n.detail && c.time === n.time
         })
       if (!same) this.notices = [...local, ...out]
-      // 当前会话的完成通知即刻已读（正在看它，不必刷红点）
-      this.readCompletions(this.activeId)
+      // 完成通知的「已读」口径：只有窗口聚焦、且是当前正在看的会话才视为「看到了」并即时消费；
+      // 窗口失焦（切到别的应用/最小化）或后台分支完成时保留红点与桌面通知，等点开会话/回到窗口时消费
+      if (typeof document === 'undefined' || document.hasFocus()) this.readCompletions(this.activeId)
     } catch {
       /* 后端不可达静默（下一轮重试） */
     }
@@ -1887,6 +1893,8 @@ class AppStore {
   private activate(rootId: string) {
     this.activeId = rootId
     this.readCompletions(rootId)
+    /* 同步给桌面壳（桌面系统通知据此跳过「正在看」的会话的完成通知） */
+    ;(window as any).ez?.app?.setActiveSession?.(rootId)
   }
 
   /* readCompletions 把某会话的完成通知标记已读（本地移除 + 服务端置空） */

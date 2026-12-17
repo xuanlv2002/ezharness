@@ -73,6 +73,10 @@ contextBridge.exposeInMainWorld('ez', {
     /* 设置页保存成功后通知主进程切显隐（持久化由设置页直连 core 完成） */
     setEnabled: (on) => ipcRenderer.send('ez:pet-set-enabled', !!on),
   },
+  /* 桌面通知用：把当前活动会话同步给主进程（正在看的会话完成时不弹系统通知） */
+  app: {
+    setActiveSession: (rootId) => ipcRenderer.send('ez:active-session', String(rootId || '')),
+  },
   /* 通知：铃铛球开独立通知窗（open）；通知窗点条目 → 主进程亮主窗并把
      跳转载荷（{rootId,forkId,id,target}）转给主窗渲染层（jump / onJump） */
   notice: {

@@ -43,6 +43,11 @@
   let closeToTray = $state(false)
   let savingTray = $state(false)
 
+  /* 桌面通知（desktop 壳轮询读取 /api/notifications 与设置；开启后右下角弹系统通知） */
+  let desktopNotify = $state(true)
+  let notifySound = $state(true)
+  let savingNotify = $state(false)
+
   /* 桌面悬浮球（desktop 壳启动时读取；保存成功后 IPC 通知主进程切显隐，web 端自动跳过） */
   let petEnabled = $state(true)
   let savingPet = $state(false)
@@ -129,6 +134,8 @@
       origExtra = st.systemExtra ?? ''
       closeToTray = st.closeToTray ?? false
       petEnabled = st.petEnabled ?? true
+      desktopNotify = st.desktopNotify ?? true
+      notifySound = st.notifySound ?? true
       debugMode = st.debugMode ?? false
       /* 0 = 用默认值：直接显示生效值，别让输入框停在 0 */
       const rawIters = st.maxIterations ?? 0
@@ -172,6 +179,19 @@
       /* 保存失败回滚开关（下次加载以服务端为准） */
     } finally {
       savingPet = false
+    }
+  }
+
+  async function saveNotify(patch: { desktopNotify?: boolean; notifySound?: boolean }) {
+    savingNotify = true
+    try {
+      await api.saveSettings({ systemExtra: origExtra, ...patch })
+      if (patch.desktopNotify !== undefined) desktopNotify = patch.desktopNotify
+      if (patch.notifySound !== undefined) notifySound = patch.notifySound
+    } catch {
+      /* 保存失败回滚开关（下次加载以服务端为准） */
+    } finally {
+      savingNotify = false
     }
   }
 
@@ -542,6 +562,32 @@
     {/if}
   </section>
 
+  <section id="set-notify">
+    <h2 title="桌面通知：有新的待处理请求（工具审批 / 提问 / 计划确认 / 电脑操作 / 接管请求等）时，在屏幕右下角弹系统通知；点击通知回到主窗口。仅桌面端生效。">桌面通知</h2>
+    <label class="switch-row" title="开启后右下角弹系统通知">
+      <span>桌面通知提醒</span>
+      <input
+        type="checkbox"
+        checked={desktopNotify}
+        disabled={savingNotify}
+        onchange={(e) => saveNotify({ desktopNotify: (e.currentTarget as HTMLInputElement).checked })}
+      />
+    </label>
+    {#if desktopNotify}
+      <div class="sub-config">
+        <label class="switch-row sub" title="弹出通知时播放系统提示音">
+          <span>提示音</span>
+          <input
+            type="checkbox"
+            checked={notifySound}
+            disabled={savingNotify}
+            onchange={(e) => saveNotify({ notifySound: (e.currentTarget as HTMLInputElement).checked })}
+          />
+        </label>
+      </div>
+    {/if}
+  </section>
+
   <section id="set-debug">
     <h2 title="调试模式：把每次发给模型的完整输入（消息 + 工具清单）写进 data/logs/core-日期.log，排查上下文问题用；关闭时日志不记模型输入。dev.bat 启动时默认开启。">调试</h2>
     <label class="switch-row">
@@ -822,6 +868,19 @@
     height: 16px;
     accent-color: var(--bg-invert);
     cursor: pointer;
+  }
+  /* 展开的子配置（如桌面通知开启后的提示音）：缩进 + 左侧竖线，从属于上一行 */
+  .sub-config {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-left: 14px;
+    padding-left: 14px;
+    border-left: 2px solid var(--line);
+  }
+  .switch-row.sub {
+    padding: 8px 12px;
+    font-size: var(--font-size-ui);
   }
   .field {
     display: flex;

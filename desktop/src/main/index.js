@@ -2,7 +2,7 @@
 ezharness desktop：Electron 壳主进程——拉起 core sidecar，健康就绪后开主窗口加载 core 伺服的页面。
 core 是唯一业务后端，本进程只做壳与桌面资产，不做业务。
 */
-const { app, BrowserWindow, Tray, Menu, ipcMain, shell, nativeImage, screen, dialog } = require('electron')
+const { app, BrowserWindow, Tray, Menu, ipcMain, shell, nativeImage, screen, dialog, Notification } = require('electron')
 const path = require('path')
 const fs = require('fs')
 const http = require('http')
@@ -23,6 +23,8 @@ const testMode = process.env.EZHARNESS_TEST === '1'
 /* 应用名先行确定：mac/Linux 的用户数据目录由 app.getPath('userData') 推导，
    不设置时开发态会用 package.json 的 name（ezharness-desktop）。 */
 app.setName('ezharness')
+/* Windows 系统通知（右下角弹窗）需要 AppUserModelID 与安装包的 appId 对应 */
+if (process.platform === 'win32') app.setAppUserModelId('ezharness')
 
 /*
 userData 的归属决定"这是不是同一个应用"——单实例锁、窗口状态、登录项都按它算。
@@ -63,6 +65,9 @@ let activeBase = ''
    距离"的圆判定：那样圈内整片透明白区都会被吃掉，垃圾桶这类就点不到。 */
 let petWindow = null
 let noticeWindow = null
+let notifyTimer = null
+/* 渲染层当前活动会话（前端 activate 时经 IPC 同步）：桌面完成通知据此跳过「正在看」的会话 */
+let activeRootId = ''
 let pinWindow = null
 let cuaOverlay = null // 电脑接管提示窗（透明置顶，不抢焦点/鼠标穿透）
 let cuaOverlayInfo = { active: false }
@@ -744,6 +749,88 @@ function createNoticeWindow() {
   noticeWindow = win
 }
 
+/*
+startNotifyWatcher 桌面通知：轮询 core 的未决人机请求（/api/notifications），
+出现新的待处理请求时在屏幕右下角弹系统通知（Electron Notification）。
+设置页开关：desktopNotify（总开关）/ notifySound（提示音，传 !sound 给 silent）。
+点击通知唤回主窗口。只在桌面端生效；自测模式不跑。
+*/
+const notifiedKeys = new Set()
+function notifyTitleBody(it) {
+  let a = {}
+  try { a = it.args ? JSON.parse(it.args) : {} } catch { /* 非法 JSON 忽略 */ }
+  const tool = it.tool || ''
+  switch (it.kind) {
+    case 'approve':
+      return { title: '工具审批请求', body: `${tool} 等待确认` }
+    case 'ask':
+      return { title: 'AI 想问你', body: a.question || tool }
+    case 'plan':
+      return { title: '任务计划待确认', body: a.goal || tool }
+    case 'cua':
+      return { title: a.action === 'active' ? '电脑接管待确认' : '电脑操作待确认', body: a.purpose || a.app || tool }
+    case 'takeover':
+      return { title: '接管请求', body: `${a.kind === 'browser' ? '浏览器页面' : '共享终端'} ${a.target || ''}`.trim() }
+    case 'mcp_auth':
+      return { title: 'MCP 需要授权', body: tool }
+    case 'memory':
+      return { title: '记忆待确认', body: tool }
+    case 'info':
+      return { title: '执行完成', body: a.detail || tool }
+  }
+  return { title: 'ezharness', body: tool }
+}
+
+function startNotifyWatcher() {
+  if (notifyTimer) return
+  /* 需要弹的通知：待处理交互请求 + 后台会话的执行完成（info）；
+     完成通知只弹「没看到的」：主窗口聚焦且当前正看着该会话时不弹（由前端当已读消费） */
+  const NOTIFIABLE = new Set(['approve', 'ask', 'plan', 'cua', 'takeover', 'mcp_auth', 'memory', 'info'])
+  const poll = async () => {
+    try {
+      const [sres, nres] = await Promise.all([coreFetch('/api/settings'), coreFetch('/api/notifications')])
+      if (!nres.ok) return
+      const settings = sres.ok ? await sres.json() : {}
+      const notifyOn = settings.desktopNotify !== false
+      const soundOn = settings.notifySound !== false
+      const groups = await nres.json()
+      const alive = new Set()
+      for (const g of groups || []) {
+        for (const it of g.items || []) {
+          if (!NOTIFIABLE.has(it.kind)) continue
+          const key = `${g.rootId}:${it.callId || it.id || ''}:${it.kind}`
+          alive.add(key)
+          if (notifiedKeys.has(key)) continue
+          /* 正在看的会话完成：不弹通知（不算已通知，留给前端聚焦/切换时消费） */
+          if (it.kind === 'info' && g.rootId === activeRootId && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()) continue
+          notifiedKeys.add(key)
+          if (!notifyOn) continue
+          const { title, body } = notifyTitleBody(it)
+          try {
+            const n = new Notification({ title, body, silent: !soundOn })
+            n.on('click', () => {
+              showMain()
+              /* 执行完成通知：点通知直接切到那个会话（打开即消费掉完成通知） */
+              if (it.kind === 'info' && mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('ez:notice-jump', { rootId: g.rootId, forkId: it.forkId || '', id: it.callId || it.id || '', target: '' })
+              }
+            })
+            n.show()
+          } catch {
+            /* 系统不支持通知时忽略 */
+          }
+        }
+      }
+      /* 已处理/消失的请求从已通知集合移除，避免集合无限增长 */
+      for (const k of [...notifiedKeys]) if (!alive.has(k)) notifiedKeys.delete(k)
+    } catch {
+      /* core 不可达：下一轮重试 */
+    }
+  }
+  void poll()
+  notifyTimer = setInterval(() => void poll(), 3000)
+}
+
 /* createPinWindow 便签小窗（便签球打开）：轮询便签板的小列表，普通有边框
    窗口；单例，已开则聚焦。位置在宠物窗左侧，通知窗也开着时再往左让一格。 */
 function createPinWindow() {
@@ -971,6 +1058,10 @@ function registerIpc() {
       petWindow.hide()
     }
   })
+  /* 渲染层同步当前活动会话（切会话/启动时）：桌面通知跳过正在看的会话的完成通知 */
+  ipcMain.on('ez:active-session', (_e, rootId) => {
+    activeRootId = String(rootId || '')
+  })
   /* 通知：铃铛球开独立通知窗；通知窗点条目 → 亮主窗 + 把跳转载荷转给主窗渲染层 */
   ipcMain.on('ez:notice-open', () => createNoticeWindow())
   ipcMain.on('ez:notice-jump', (_e, payload) => {
@@ -1185,6 +1276,7 @@ app.whenReady().then(async () => {
     const settings = await coreSettings()
     if (settings.petEnabled !== false) petWindow = createPetWindow()
     startCuaOverlayWatcher()
+    startNotifyWatcher()
   }
 }).catch((err) => {
   console.error('启动失败:', err)

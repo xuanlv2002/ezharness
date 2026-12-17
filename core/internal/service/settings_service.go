@@ -47,6 +47,8 @@ type SettingsView struct {
 	WorkDir          *string `json:"workDir,omitempty"`
 	CloseToTray      *bool   `json:"closeToTray,omitempty"`
 	PetEnabled       *bool   `json:"petEnabled,omitempty"`
+	DesktopNotify    *bool   `json:"desktopNotify,omitempty"` // 桌面通知（右下角系统通知）
+	NotifySound      *bool   `json:"notifySound,omitempty"`   // 通知提示音
 	MaxIterations    *int    `json:"maxIterations,omitempty"`
 	DebugMode        *bool   `json:"debugMode,omitempty"`
 	OffloadThreshold *int    `json:"offloadThreshold,omitempty"` // 工具结果卸载阈值（字节，0=默认 10240）
@@ -61,7 +63,7 @@ func (s *SettingsService) Get() SettingsView {
 	p := st.TrimPercent
 	w := st.WorkDir
 	return SettingsView{SystemExtra: st.SystemExtra, TrimPercent: &p, WorkDir: &w,
-		CloseToTray: &st.CloseToTray, PetEnabled: &st.PetEnabled, DebugMode: &st.DebugMode,
+		CloseToTray: &st.CloseToTray, PetEnabled: &st.PetEnabled, DesktopNotify: &st.DesktopNotify, NotifySound: &st.NotifySound, DebugMode: &st.DebugMode,
 		MaxIterations: &st.MaxIterations, OffloadThreshold: &st.OffloadThreshold,
 		GenQuotaImage: &st.GenQuotaImage, GenQuotaAudio: &st.GenQuotaAudio, GenQuotaVideo: &st.GenQuotaVideo} // 回读必须带——漏了它前端回落默认 64，表现为"切页后被重置"
 }
@@ -84,6 +86,12 @@ func (s *SettingsService) Update(ctx context.Context, v SettingsView) error {
 	}
 	if v.PetEnabled != nil {
 		st.PetEnabled = *v.PetEnabled
+	}
+	if v.DesktopNotify != nil {
+		st.DesktopNotify = *v.DesktopNotify
+	}
+	if v.NotifySound != nil {
+		st.NotifySound = *v.NotifySound
 	}
 	if v.DebugMode != nil {
 		st.DebugMode = *v.DebugMode

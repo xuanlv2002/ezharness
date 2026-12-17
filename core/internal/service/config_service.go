@@ -131,6 +131,12 @@ func LoadSettings(ctx context.Context, fsys osfs.OS) domain.Settings {
 	if v, ok := raw["petEnabled"]; ok && json.Unmarshal(v, &b) == nil {
 		out.PetEnabled = b
 	}
+	if v, ok := raw["desktopNotify"]; ok && json.Unmarshal(v, &b) == nil {
+		out.DesktopNotify = b
+	}
+	if v, ok := raw["notifySound"]; ok && json.Unmarshal(v, &b) == nil {
+		out.NotifySound = b
+	}
 	if v, ok := raw["disabledSkills"]; ok && json.Unmarshal(v, &list) == nil {
 		out.DisabledSkills = list
 	}
@@ -184,6 +190,12 @@ func SaveSettings(ctx context.Context, fsys osfs.OS, s domain.Settings) error {
 	}
 	if s.PetEnabled != d.PetEnabled {
 		m["petEnabled"] = s.PetEnabled
+	}
+	if s.DesktopNotify != d.DesktopNotify {
+		m["desktopNotify"] = s.DesktopNotify
+	}
+	if s.NotifySound != d.NotifySound {
+		m["notifySound"] = s.NotifySound
 	}
 	if len(s.DisabledSkills) > 0 {
 		m["disabledSkills"] = s.DisabledSkills
