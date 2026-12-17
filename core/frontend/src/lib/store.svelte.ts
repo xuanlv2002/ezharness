@@ -107,7 +107,7 @@ export interface ForkState {
 
 export interface DecisionData {
   id: string
-  dtype: 'approve' | 'ask' | 'plan' | 'mcp-auth' | 'cua'
+  dtype: 'approve' | 'ask' | 'plan' | 'mcp-auth' | 'cua' | 'takeover'
   name: string
   args: string
   question: string
@@ -121,6 +121,9 @@ export interface DecisionData {
   /* cua：电脑操作授权申请（应用 exe 名 / 目的 / 打算做的步骤） */
   cuaApp?: string
   cuaMode?: 'takeover' | 'app' // 接管卡（action=active）/ 应用授权卡（操作某 app）
+  /* takeover：接管请求（目标终端/浏览器页面已被用户接管；用户同意后清掉用户锁让本次调用继续） */
+  takeoverKind?: 'terminal' | 'browser'
+  takeoverTarget?: string
   purpose?: string
   steps?: string[]
   forkId: string
@@ -133,7 +136,7 @@ export interface DecisionData {
 export interface NoticeData {
   id: string // 决策回传键（工具调用 ID）
   rootId: string // 所属分支根（跳转与决策端点路由键）
-  kind: 'approve' | 'ask' | 'plan' | 'info' | 'callback' | 'mcp_auth' | 'memory' | 'cua'
+  kind: 'approve' | 'ask' | 'plan' | 'info' | 'callback' | 'mcp_auth' | 'memory' | 'cua' | 'takeover'
   source: string // 'agent'、分支名或 fork 标识
   forkId: string // 非空＝分身请求：跳转打开分身抽屉而非主时间线
   title: string
@@ -504,6 +507,11 @@ class AppStore {
     this.unsub?.()
     this.unsub = subscribe(this.activeId, (ev) => this.apply(ev))
     this.refreshNotices()
+    /* 窗口重新聚焦 = 回到「正在看当前会话」：把当前会话的完成通知消费掉 */
+    window.addEventListener('focus', () => {
+      this.readCompletions(this.activeId)
+      void this.refreshNotices()
+    })
     void this.refreshUpdate() // 启动静默查版本：有新版 → 侧栏设置钮红点
     setInterval(() => {
       // 未决通知出没联动分支拉取（待审批角标数据源）：出现期间持续拉、
@@ -1557,6 +1565,17 @@ class AppStore {
     await api.decidePlan(this.activeId, block.id, action, fb).catch(() => {})
   }
 
+  /* decideTakeover 接管审批：allow 同意接管（清用户锁，本次调用继续），deny 拒绝 */
+  async decideTakeover(block: DecisionData, action: 'allow' | 'deny', reason: string) {
+    if (!this.activeId) return
+    const r = reason.trim()
+    block.resolved = true
+    block.resolution = action === 'allow' ? '已同意接管' : r ? `已拒绝：${r}` : '已拒绝'
+    this.markToolDecision(block.id, block.resolution)
+    this.removeResolvedDecisions(block.id)
+    await api.decideTakeover(this.activeId, block.id, action, r).catch(() => {})
+  }
+
   /* decideCua 电脑操作确认卡：接管卡用 approve（接管）/ deny；应用授权卡用 session（仅本会话）、
      whitelist（加入安全页全局白名单）/ deny（可带理由回到模型）。先乐观结算卡片再回传 */
   async decideCua(block: DecisionData, action: 'approve' | 'session' | 'whitelist' | 'deny', reason: string) {
@@ -1732,8 +1751,8 @@ class AppStore {
           let jump = ''
           try {
             const a = it.args ? JSON.parse(it.args) : {}
-            /* 计划通知用「目标」当摘要（计划参数里没有 question） */
-            question = a.question || (it.kind === 'plan' && typeof a.goal === 'string' ? a.goal : '') || (it.kind === 'cua' && typeof a.purpose === 'string' ? `${a.app || ''} · ${a.purpose}` : '')
+            /* 计划通知用「目标」当摘要（计划参数里没有 question）；接管请求用目标展示名 */
+            question = a.question || (it.kind === 'plan' && typeof a.goal === 'string' ? a.goal : '') || (it.kind === 'cua' && typeof a.purpose === 'string' ? `${a.app || ''} · ${a.purpose}` : '') || (it.kind === 'takeover' && typeof a.target === 'string' ? `${a.kind === 'browser' ? '浏览器页面' : '共享终端'} ${a.target}` : '')
             info = a.detail || ''
             jump = typeof a.target === 'string' ? a.target : ''
           } catch {
@@ -1753,8 +1772,10 @@ class AppStore {
                   ? captureActionOf(it.args) === 'active'
                     ? '电脑接管待确认'
                     : '电脑操作待确认'
-                  : it.tool,
-            detail: done ? info : question,
+                  : it.kind === 'takeover'
+                    ? '接管请求'
+                    : it.tool,
+            detail: done ? info : it.kind === 'takeover' ? question : question,
             time: new Date(it.ts || Date.now()).toTimeString().slice(0, 5),
             status: done ? 'done' : 'pending',
             resolution: done ? '已完成' : '',
@@ -1780,8 +1801,9 @@ class AppStore {
           return c.id === n.id && c.rootId === n.rootId && c.detail === n.detail && c.time === n.time
         })
       if (!same) this.notices = [...local, ...out]
-      // 当前会话的完成通知即刻已读（正在看它，不必刷红点）
-      this.readCompletions(this.activeId)
+      // 完成通知的「已读」口径：只有窗口聚焦、且是当前正在看的会话才视为「看到了」并即时消费；
+      // 窗口失焦（切到别的应用/最小化）或后台分支完成时保留红点与桌面通知，等点开会话/回到窗口时消费
+      if (typeof document === 'undefined' || document.hasFocus()) this.readCompletions(this.activeId)
     } catch {
       /* 后端不可达静默（下一轮重试） */
     }
@@ -1815,6 +1837,7 @@ class AppStore {
       if (n.kind === 'approve') await api.decideApprove(n.rootId, n.id, action === 'approve', '')
       else if (n.kind === 'plan') await api.decidePlan(n.rootId, n.id, 'confirm', '')
       else if (n.kind === 'cua') await api.decideCua(n.rootId, n.id, action === 'whitelist' ? 'whitelist' : action === 'approve' ? 'approve' : 'deny', '')
+      else if (n.kind === 'takeover') await api.decideTakeover(n.rootId, n.id, action === 'approve' ? 'allow' : 'deny', '')
       else await api.decideAnswer(n.rootId, n.id, input ?? '')
     } catch {
       await this.refreshNotices()
@@ -1870,6 +1893,8 @@ class AppStore {
   private activate(rootId: string) {
     this.activeId = rootId
     this.readCompletions(rootId)
+    /* 同步给桌面壳（桌面系统通知据此跳过「正在看」的会话的完成通知） */
+    ;(window as any).ez?.app?.setActiveSession?.(rootId)
   }
 
   /* readCompletions 把某会话的完成通知标记已读（本地移除 + 服务端置空） */
@@ -2262,6 +2287,45 @@ class AppStore {
           design: '',
           progress: [],
           verify: '',
+          forkId: ev.forkId || '',
+          resolved: false,
+          resolution: '',
+        }
+        const ti = bs.findIndex((b) => b.kind === 'tool' && b.id === id)
+        if (ti >= 0) bs.splice(ti + 1, 0, card)
+        else bs.push(card)
+        void this.refreshNotices()
+        break
+      }
+      case 'takeover.request': {
+        // 接管审批：目标终端/浏览器页面已被用户接管，AI 想接管（同意→释放用户锁，本次调用继续）
+        const d = ev.data || {}
+        const id = d.id || ''
+        let args = d.args
+        if (typeof args !== 'string') args = JSON.stringify(args ?? {})
+        const kind: 'terminal' | 'browser' = d.kind === 'browser' ? 'browser' : 'terminal'
+        const target = typeof d.target === 'string' ? d.target : ''
+        const bs = ev.forkId ? this.getFork(ev.forkId).blocks : this.blocks
+        if (!id || bs.some((b) => b.kind === 'decision' && b.id === id)) break
+        if (!bs.some((b) => b.kind === 'tool' && b.id === id)) {
+          bs.push({ kind: 'tool', uid: this.nuid(), id, name: d.name || 'term_action', args, result: '', err: '', state: 'running' })
+        }
+        const card: Block = {
+          kind: 'decision',
+          uid: this.nuid(),
+          id,
+          dtype: 'takeover',
+          name: d.name || 'term_action',
+          args,
+          question: '',
+          options: [],
+          goal: '',
+          context: '',
+          design: '',
+          progress: [],
+          verify: '',
+          takeoverKind: kind,
+          takeoverTarget: target,
           forkId: ev.forkId || '',
           resolved: false,
           resolution: '',

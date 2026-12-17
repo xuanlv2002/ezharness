@@ -142,7 +142,7 @@ func TestSlashHintsAndStatusRow(t *testing.T) {
 	m.status = &statusView{Model: "glm-5.4", ReasoningEffort: "high", ApproveMode: "off",
 		ContextTokens: 12349, ContextWindow: 102400}
 	row := m.statusRow()
-	for _, want := range []string{"glm-5.4", "高", "无审批", "12.3k/102.4k", "/tmp/ez-work"} {
+	for _, want := range []string{"glm-5.4", "高", "工具免审", "12.3k/102.4k", "/tmp/ez-work"} {
 		if !strings.Contains(row, want) {
 			t.Fatalf("状态栏缺 %q：%q", want, row)
 		}

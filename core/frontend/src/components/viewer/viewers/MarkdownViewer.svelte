@@ -9,6 +9,7 @@
   import DOMPurify from 'dompurify'
   import { store } from '../../../lib/store.svelte'
   import { fileResUrl, resolveLocalRef } from '../../../lib/respaths'
+  import { getStamp } from '../../../lib/fileStamp'
   import { clearDomFind, domFind } from '../../../lib/domfind'
   import { matchRanges } from '../../../lib/findtext'
   import type { ResTab } from '../registry'
@@ -34,6 +35,9 @@
   let findIndex = $state(0)
   let findActive = $state(false)
   let boundKey = ''
+  type TocItem = { id: string; level: number; text: string }
+  let activeId = $state('')
+  let tocOpen = $state(true)
 
   export function find(q: string, i: number): { count: number; index: number } {
     findQuery = q
@@ -70,6 +74,7 @@
     if (tab.key === boundKey) return
     boundKey = tab.key
     clearFind()
+    activeId = ''
   })
 
   /* 媒体 src 改写白名单（href 只认链接类标签） */
@@ -95,17 +100,93 @@
     }
   }
 
-  const html = $derived.by(() => {
-    if (!tab.content) return ''
+  const md = $derived.by((): { html: string; toc: TocItem[] } => {
+    if (!tab.content) return { html: '', toc: [] }
     const parsed = marked.parse(tab.content) as string
-    if (!tab.path) return DOMPurify.sanitize(parsed)
-    const hook = (node: Element, data: { attrName: string; attrValue: string }) =>
-      attrHook(tab.path!, node, data)
-    DOMPurify.addHook('uponSanitizeAttribute', hook)
-    const out = DOMPurify.sanitize(parsed)
-    DOMPurify.removeHook('uponSanitizeAttribute')
-    return out
+    let out = ''
+    if (!tab.path) {
+      out = DOMPurify.sanitize(parsed)
+    } else {
+      const hook = (node: Element, data: { attrName: string; attrValue: string }) =>
+        attrHook(tab.path!, node, data)
+      DOMPurify.addHook('uponSanitizeAttribute', hook)
+      out = DOMPurify.sanitize(parsed)
+      DOMPurify.removeHook('uponSanitizeAttribute')
+    }
+    /* 标题赋稳定 id 并收集目录（按文档顺序编号） */
+    const tpl = document.createElement('template')
+    tpl.innerHTML = out
+    const toc: TocItem[] = []
+    tpl.content.querySelectorAll('h1,h2,h3,h4,h5,h6').forEach((el, i) => {
+      const text = (el.textContent ?? '').trim()
+      if (!text) return
+      const id = `md-h-${i}`
+      el.id = id
+      toc.push({ id, level: Number(el.tagName[1]), text })
+    })
+    return { html: tpl.innerHTML, toc }
   })
+  const toc = $derived(md.toc)
+
+  /* 目录点击跳转：在正文滚动容器内把标题滚到顶部 */
+  function jumpTo(id: string): void {
+    const el = mdBodyEl?.querySelector(`#${id}`)
+    if (!el || !mdBodyEl) return
+    const top = el.getBoundingClientRect().top - mdBodyEl.getBoundingClientRect().top + mdBodyEl.scrollTop - 12
+    mdBodyEl.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    activeId = id
+  }
+
+  /* 滚动高亮：容器顶部以上最后一个标题为当前项 */
+  function syncActive(): void {
+    if (!mdBodyEl) return
+    const heads = mdBodyEl.querySelectorAll('h1,h2,h3,h4,h5,h6')
+    if (!heads.length) {
+      activeId = ''
+      return
+    }
+    const base = mdBodyEl.getBoundingClientRect().top + 24
+    let cur = heads[0].id
+    for (const h of heads) {
+      if (h.getBoundingClientRect().top <= base) cur = h.id
+      else break
+    }
+    activeId = cur
+  }
+
+  /* 内容或预览态变化后同步一次高亮（首屏第一条标题即高亮） */
+  $effect(() => {
+    const list = md.toc
+    if (!preview || !list.length) return
+    void tick().then(syncActive)
+  })
+
+  let reloading = $state(false)
+
+  /* 刷新：强制从磁盘重读当前文件（自动轮询漏掉或本地有未保存修改时的手动兜底） */
+  async function reload(): Promise<void> {
+    if (!tab.path || reloading) return
+    if (tab.content !== tab.saved && !window.confirm('有未保存的修改，刷新会丢弃这些修改，继续？')) return
+    reloading = true
+    try {
+      const r = await fetch('/api/workspace/file?path=' + encodeURIComponent(tab.path), { cache: 'no-store' })
+      if (!r.ok) {
+        tab.err = `文件读取失败（${r.status}）`
+        return
+      }
+      const text = await r.text()
+      tab.content = text
+      tab.saved = text
+      tab.diskStamp = getStamp(r)
+      tab.diskChanged = false
+      tab.err = ''
+      tab.warn = text.includes('\uFFFD') ? '文件疑似非 UTF-8 编码：显示可能乱码，保存后会转为 UTF-8' : ''
+    } catch (e) {
+      tab.err = `文件读取失败：${(e as Error).message}`
+    } finally {
+      reloading = false
+    }
+  }
 
   /* 本地文件链接点击：在资源页打开（不在 SPA 里裸跳相对地址） */
   function onPreviewClick(e: MouseEvent) {
@@ -131,14 +212,36 @@
       <button class:active={!preview} onclick={() => setPreview(false)}>原文</button>
     </div>
     {#if !preview}<span class="hint">编辑后 Ctrl+S 保存</span>{/if}
+    <div class="bar-right">
+      {#if preview && toc.length}
+        <button class="toc-toggle" class:on={tocOpen} onclick={() => (tocOpen = !tocOpen)} title={tocOpen ? '收起目录' : '展开目录'}>目录</button>
+      {/if}
+      <button class="toc-toggle" onclick={() => void reload()} disabled={reloading} title="重新从磁盘读取">刷新</button>
+    </div>
   </div>
   {#if tab.err}
     <div class="veil err">{tab.err}</div>
   {:else if tab.loading}
     <div class="veil">加载中…</div>
   {:else if preview}
-    <div class="md-body" bind:this={mdBodyEl} onclick={onPreviewClick}>
-      {@html html}
+    <div class="md-read">
+      <div class="md-body" bind:this={mdBodyEl} onclick={onPreviewClick} onscroll={syncActive}>
+        {@html md.html}
+      </div>
+      {#if tocOpen && toc.length}
+        <nav class="md-toc" aria-label="目录">
+          <div class="toc-head">目录</div>
+          {#each toc as item (item.id)}
+            <button
+              class="toc-item"
+              class:active={item.id === activeId}
+              style="padding-left:{10 + (Math.min(item.level, 4) - 1) * 12}px"
+              onclick={() => jumpTo(item.id)}
+              title={item.text}
+            >{item.text}</button>
+          {/each}
+        </nav>
+      {/if}
     </div>
   {:else}
     <div class="editor-wrap">
@@ -204,6 +307,85 @@
     font-size: var(--font-size-small);
     color: var(--faint);
   }
+  .bar-right {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .toc-toggle {
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    background: var(--bg-soft);
+    color: var(--muted);
+    padding: 2px 9px;
+    font-size: var(--font-size-small);
+    line-height: 1.4;
+    cursor: pointer;
+    transition:
+      background var(--dur-fast) var(--ease-out),
+      color var(--dur-fast) var(--ease-out);
+  }
+  .toc-toggle.on {
+    background: var(--sel-bg);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: var(--sel-shadow);
+  }
+  /* 预览 + 目录：正文占剩余宽度，目录栏在右独立滚动 */
+  .md-read {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    gap: 10px;
+  }
+  .md-read .md-body {
+    min-width: 0;
+  }
+  .md-toc {
+    flex: none;
+    width: 200px;
+    min-height: 0;
+    overflow: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 10px 6px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: var(--card);
+  }
+  .toc-head {
+    padding: 2px 8px 6px;
+    font-size: var(--font-size-small);
+    color: var(--faint);
+  }
+  .toc-item {
+    display: block;
+    width: 100%;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--muted);
+    padding: 4px 8px;
+    text-align: left;
+    font-size: var(--font-size-small);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .toc-item:hover {
+    color: var(--fg);
+    background: var(--bg-soft);
+  }
+  .toc-item.active {
+    background: var(--sel-bg);
+    color: var(--fg);
+    font-weight: 600;
+    box-shadow: var(--sel-shadow);
+  }
   .md-body,
   .editor-wrap {
     flex: 1;
@@ -232,6 +414,11 @@
   .viewer.flush .md-body,
   .viewer.flush .editor-wrap {
     border: none;
+    border-radius: 0;
+  }
+  .viewer.flush .md-toc {
+    border: none;
+    border-left: 1px solid var(--line);
     border-radius: 0;
   }
   /* 标题层级收敛：浏览器默认 h1 2em / h2 1.5em 又粗又大，长文像海报；

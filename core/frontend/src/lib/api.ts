@@ -302,6 +302,8 @@ export interface Settings {
   workDir?: string
   closeToTray?: boolean
   petEnabled?: boolean // 桌面悬浮球（desktop 壳启动时读取；关=不建窗，右键/设置页可切换）
+  desktopNotify?: boolean // 桌面通知：有新待处理请求时右下角弹系统通知
+  notifySound?: boolean // 桌面通知提示音
   maxIterations?: number // 单轮最大模型迭代次数（0/空 = 默认 64，上限 128）
   offloadThreshold?: number // 工具结果卸载阈值（字节，0 = 默认 10240；超过即卸载到文件只留摘要）
   debugMode?: boolean // 调试模式：模型完整输入写进日志（即改即生效）
@@ -314,6 +316,7 @@ export interface Settings {
 export interface ModelEntry {
   name: string
   baseUrl: string
+  suffix?: string // 语言模型路由后缀（如 /chat/completions），与 baseUrl 拼成完整请求地址
   apiKey: string
   headers?: Record<string, string>
   enabled: boolean
@@ -414,7 +417,7 @@ export interface TopicEntry {
    通知栏轮询数据源；kind=info 是完成通知，非待处理） */
 export interface NotificationGroup {
   rootId: string
-  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'cua' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
+  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'cua' | 'takeover' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
 }
 
 /* 分支面板条目（GET /api/topics 响应，含运行态合成） */
@@ -778,6 +781,10 @@ export const api = {
   /* 电脑操作确认卡：approve=接管（接管卡）/ session=同意本会话生效 / whitelist=同意并加入全局白名单 / deny=拒绝 */
   decideCua: (id: string, callId: string, action: 'approve' | 'session' | 'whitelist' | 'deny', reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/cua`, { callId, action, reason }),
+
+  /* 接管审批（目标被用户接管）：allow=同意接管（释放用户锁）/ deny=拒绝 */
+  decideTakeover: (id: string, callId: string, action: 'allow' | 'deny', reason: string) =>
+    post<{ ok: boolean }>(`/api/sessions/${id}/decisions/takeover`, { callId, action, reason }),
 
   decideMcpAuth: (id: string, callId: string, ok: boolean, reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/mcp-auth`, { callId, ok, reason }),

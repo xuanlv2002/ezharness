@@ -596,10 +596,12 @@
   .rule-wrap.tool {
     background: var(--bg-soft);
   }
+  /* 展开箭头放进行的左内边距里（绝对定位），不占水平流：合并式工具的
+     名字与普通工具同列对齐，不会右移看成上一行的子动作 */
   .info.tool {
     flex-direction: row;
     align-items: flex-start;
-    gap: 7px;
+    gap: 0;
   }
   .labels {
     display: flex;
@@ -608,19 +610,23 @@
     min-width: 0;
   }
   .expander {
-    width: 16px;
+    position: absolute;
+    left: 3px;
+    top: 9px;
+    width: 10px;
     padding: 0;
     border: none;
     background: transparent;
     color: var(--faint);
-    font-size: var(--font-size-small);
+    font-size: 10px;
     line-height: 1.5;
-    flex: none;
+    text-align: center;
   }
   .expander:hover {
     color: var(--fg);
   }
   .rule {
+    position: relative;
     display: flex;
     align-items: center;
     justify-content: space-between;

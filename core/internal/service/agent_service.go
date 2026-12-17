@@ -70,15 +70,16 @@ type AgentService struct {
 }
 
 /*
-buildProvider 按条目协议构造模型 provider：openai（/chat/completions，
-
-默认）、responses（OpenAI Responses 格式，DeepSeek/Codex 等）、
-anthropic（Claude Messages）。三协议 Options 字段对齐（BaseURL/
-APIKey/Model/Headers），anthropic 额外下发 max_tokens 默认值。
+buildProvider 按条目协议构造模型 provider：openai（chat/completions）、
+responses（OpenAI Responses 格式）、anthropic（Claude Messages）。
+三协议 Options 字段对齐（BaseURL/APIKey/Model/Headers）；下发给 provider 的
+BaseURL 是完整请求地址 = 路由前缀(BaseURL) + 路由后缀(Suffix)，provider 原样 POST
+（不拼接任何路径）；anthropic 额外下 max_tokens 默认值。
 */
 func buildProvider(m *domain.ModelEntry) provider.ModelProvider {
+	full := m.BaseURL + m.Suffix
 	opts := openai.Options{
-		BaseURL: m.BaseURL,
+		BaseURL: full,
 		APIKey:  m.APIKey,
 		Headers: m.Headers,
 		Model:   m.Name,
@@ -86,11 +87,11 @@ func buildProvider(m *domain.ModelEntry) provider.ModelProvider {
 	switch m.Protocol {
 	case domain.ProtocolResponses:
 		return openairesponses.New(openairesponses.Options{
-			BaseURL: m.BaseURL, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
+			BaseURL: full, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
 		})
 	case domain.ProtocolAnthropic:
 		return anthropic.New(anthropic.Options{
-			BaseURL: m.BaseURL, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
+			BaseURL: full, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
 		})
 	default:
 		return openai.New(opts)
@@ -191,12 +192,12 @@ func memoryUpdatedHint(t time.Time) string {
 /* Assemble 按配置装配 agent 并注入会话（主模型取 models main 启用条目）。 */
 func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	ctx := context.Background()
-	maxIters := 64 // 单轮最大模型迭代次数（设置页可配；0/负数回落默认 64，上限 128）
+	maxIters := 64 // 单轮最大模型迭代次数（设置页可配；0/负数回落默认 64，上限 512）
 	if st.MaxIterations > 0 {
 		maxIters = st.MaxIterations
 	}
-	if maxIters > 128 {
-		maxIters = 128
+	if maxIters > 512 {
+		maxIters = 512
 	}
 	/* 卸载阈值同样回落代码里的出厂值：零值设置快照不能把默认打回 ezloop 的 4096 */
 	offloadTh := st.OffloadThreshold
@@ -247,7 +248,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	sys.SetIdentityFn(func() string { return hooks.SessionIdentityBlock(s.ID) }) // 会话身份：ID+存档路径（trim 折叠后的回忆入口）
 	s.Sess.BindSys(sys, main.Name)
 
-	// 审批三档（本会话，实时读取即改即生效）：off 全放行 / strict 全审 / '' 跟随安全配置
+	// 审批三档（本会话，实时读取即改即生效）：off 工具免审（跳过通用安全审批，提问/计划/电脑操作/接管请求照常弹框）/ strict 全审 / '' 跟随安全配置
 	approver, approveCh := approve.New(func(c *types.ToolCall) bool {
 		if c.Name == "computer" {
 			return false // 电脑操作不走通用审批：由 cuagate hook 按电脑操作页允许访问规则单独判定（与控制台三档无关）
@@ -262,6 +263,9 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
+	// 接管审批：目标终端/浏览器页面已被用户接管时，AI 写操作弹独立的「接管请求」审批框
+	// （同意→释放用户锁让本次调用继续；拒绝→短路交回模型），与通用安全审批无关
+	takeoverGate, takeoverCh := hooks.NewTakeoverGate(&takeoverProbe{term: a.Term, browser: a.Browser})
 	// 电脑操作接管闸：action=active 必弹「接管电脑」确认卡，同意后本轮进入接管态（同步给 CuaService：overlay + Esc 退出接管）；
 	// 接管态内有副作用的动作按应用 exe 名判定：白名单（安全页 computer 规则）或本会话已同意 → 直接放行，否则弹应用授权卡
 	cuaGate, cuaCh := hooks.NewCuaGate(
@@ -466,6 +470,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		approver,
 		asker,
 		planner, // 计划确认排在审批之后：用户给 plan 开了审批就先弹审批，拒绝即短路，计划卡不出现
+		takeoverGate, // 接管审批：目标已被用户接管时弹接管请求框（独立于人机审批）
 	)
 	agentHooks = append(agentHooks, featureHooks...)
 	agentHooks = append(agentHooks,
@@ -514,6 +519,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		AnswerCh:  answerCh,
 		PlanCh:    planCh,
 		CuaCh:     cuaCh,
+		TakeoverCh: takeoverCh,
 		McpAuthCh: mcpAuthCh,
 		Trace:     traceHook,
 		ToolNames: toolNames,

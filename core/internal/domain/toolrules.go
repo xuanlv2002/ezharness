@@ -67,6 +67,7 @@ func DefaultToolRules() []ToolRule {
 		{Key: "browser_action:console", Level: LevelAuto},
 		{Key: "browser_action:network", Level: LevelAuto},
 		{Key: "browser_action:screenshot", Level: LevelAuto},
+		{Key: "browser_action:filmstrip", Level: LevelAuto}, // 连续多帧截图（只读观察）
 		{Key: "browser_action:upload", Level: LevelAsk},
 		/* 系统自带：两档，默认免审（save_app 会覆盖应用文件，默认审批） */
 		{Key: "task", Level: LevelAuto},
@@ -93,7 +94,7 @@ func DefaultToolRules() []ToolRule {
 		不区分具体 action。名单是应用 exe 名（cuaApp），两档：
 		  white（默认）= 名单内应用免确认卡，名单外弹确认卡；
 		  auto = 全部免确认卡。
-		会话审批三档（无审批/跟随/严格）对 computer 不生效，由 cuagate hook 单独判定。 */
+		会话审批三档（工具免审/跟随/严格）对 computer 不生效，由 cuagate hook 单独判定。 */
 		{Key: "computer", Level: LevelWhite, List: defaultCuaWhite},
 		{Key: "memory", Level: LevelAuto},      // 提案本身即待审（用户在记忆页审阅），双重审批无意义
 		{Key: "plan:new", Level: LevelAuto},    // 新方案走计划确认卡（可编辑/反馈），不再叠一层审批
@@ -205,6 +206,7 @@ var ruleDescs = map[string]string{
 	"browser_action:console":    "读取页面控制台（只读）",
 	"browser_action:network":    "读取页面网络请求（只读）",
 	"browser_action:screenshot": "截图（只读）",
+	"browser_action:filmstrip":  "连续多帧截图（只读）",
 	"browser_action:upload":     "向页面上传本机文件",
 	"task":                      "派生分身执行子任务",
 	"save_app":                  "保存快应用清单与前端",

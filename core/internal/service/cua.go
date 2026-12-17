@@ -485,22 +485,22 @@ func (s *CuaService) envBefore(req tools.CuaRequest) receiptEnv {
 
 动作后按同一个窗口句柄抓图（不重新按标题找窗口：对话框可能已关闭或标题变了）。
 */
-func (s *CuaService) diffAgainstBefore(req tools.CuaRequest, env receiptEnv) (frag string, changed bool, ok bool) {
+func (s *CuaService) diffAgainstBefore(req tools.CuaRequest, env receiptEnv) (frag string, changed bool, ok bool, tiny bool) {
 	time.Sleep(120 * time.Millisecond)
 	if !env.peekOK {
-		return "（无法离屏抓图，未做像素对比，建议 screenshot 确认）", false, false
+		return "（无法离屏抓图，未做像素对比，建议 screenshot 确认）", false, false, false
 	}
 	after, err := cua.PeekWin(env.win)
 	if err != nil {
-		return "（窗口已关闭或无法离屏抓图，未做像素对比，建议 screenshot 确认）", false, false
+		return "（窗口已关闭或无法离屏抓图，未做像素对比，建议 screenshot 确认）", false, false, false
 	}
 	ch := cua.Diff(env.before, after)
 	if !ch.SameSize {
 		// 窗口尺寸变化（新建/关闭对话框等）：不抓散张无关的前后图，只报事实
-		return fmt.Sprintf("画面尺寸变化（%dx%d → %dx%d，窗口大小或对话框变化）", env.before.Rect.Dx(), env.before.Rect.Dy(), after.Rect.Dx(), after.Rect.Dy()), true, true
+		return fmt.Sprintf("画面尺寸变化（%dx%d → %dx%d，窗口大小或对话框变化）", env.before.Rect.Dx(), env.before.Rect.Dy(), after.Rect.Dx(), after.Rect.Dy()), true, true, false
 	}
 	if !ch.Changed() {
-		return "画面无变化（0 像素变化）", false, true
+		return "画面无变化（0 像素变化）", false, true, false
 	}
 	beforePNG, e1 := cua.EncodePNG(env.before)
 	afterPNG, e2 := cua.EncodePNG(after)
@@ -512,7 +512,7 @@ func (s *CuaService) diffAgainstBefore(req tools.CuaRequest, env receiptEnv) (fr
 			paths = fmt.Sprintf("；前后图 %s | %s", p1, p2)
 		}
 	}
-	return fmt.Sprintf("画面变化 %.2f%%（%d 像素，变化区域 x=%d y=%d %dx%d）%s", ch.Ratio, ch.ChangedPixels, ch.X, ch.Y, ch.W, ch.H, paths), true, true
+	return fmt.Sprintf("画面变化 %.2f%%（%d 像素，变化区域 x=%d y=%d %dx%d）%s", ch.Ratio, ch.ChangedPixels, ch.X, ch.Y, ch.W, ch.H, paths), true, true, ch.Ratio < 0.05
 }
 
 /* hitFrag 命中测试回执：按动作前解析的窗口句柄做命中测试（动作后对话框可能已关闭）。 */
@@ -538,7 +538,7 @@ func (s *CuaService) mutate(req tools.CuaRequest, desc string, point *int2, run 
 	if err := run(); err != nil {
 		return "", err
 	}
-	frag, changed, ok := s.diffAgainstBefore(req, env)
+	frag, changed, ok, tiny := s.diffAgainstBefore(req, env)
 	parts := []string{"已" + desc}
 	if point != nil {
 		if h := hitFrag(env, point.x, point.y); h != "" {
@@ -546,8 +546,22 @@ func (s *CuaService) mutate(req tools.CuaRequest, desc string, point *int2, run 
 		}
 	}
 	parts = append(parts, "回执："+frag)
+	/* 动作后画面直接带进上下文（image_loading 请求标记）：模型不必再 screenshot/read_file
+	   反复取图——有视觉的模型下一步直接看到操作结果。 */
+	if ok && changed && s.ModelSeesImages() && env.peekOK {
+		if img, e := cua.PeekWin(env.win); e == nil {
+			if png, e2 := cua.EncodePNG(img); e2 == nil {
+				if p, e3 := s.savePNG(req.App, "receipt-after-", png); e3 == nil {
+					parts = append(parts, "\n动作后画面："+imageLoadingMarker(p, "动作后画面"))
+				}
+			}
+		}
+	}
 	if ok && !changed {
 		parts = append(parts, "\n提示：画面无变化——可能该操作本身不改变画面，或应用不响应模拟输入；请 screenshot 确认后再决定下一步。")
+	}
+	if ok && changed && tiny {
+		parts = append(parts, "\n提示：画面变化极小（<0.05%），可能只是标题栏/悬停高亮变了——操作未必生效；请对照画面确认，必要时重点一次或换用 keyboard/type。")
 	}
 	return strings.Join(parts, "；"), nil
 }

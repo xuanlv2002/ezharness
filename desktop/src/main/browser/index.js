@@ -124,6 +124,8 @@ admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调
    「用户接管后想让 AI 看看刚才发生了什么，它说不能操作」的尴尬。
    放行也不改持有者（否则接管状态被这次读悄悄翻回 AI）。 */
 const READ_ONLY_METHODS = new Set(['read', 'screenshot', 'console', 'network', 'list', 'frames'])
+/* 不受页面持有者准入限制的维护方法（释放类本就是要清掉用户接管） */
+const NO_ADMIT_METHODS = new Set(['release', 'releaseUser'])
 
 function admit(tab, owner, ownerName, method) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
@@ -155,7 +157,7 @@ function takeOverTab(id) {
   broadcastTabs(true)
 }
 
-/* releaseTab 用户释放锁：页面回到无主状态，之后谁先调用谁锁定。 */
+/* 用户释放锁：页面回到无主状态，之后谁先调用谁锁定。 */
 function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
@@ -164,11 +166,21 @@ function releaseTab(id) {
   broadcastTabs(true)
 }
 
-/* releaseOwner 某会话的一轮结束：释放它占用的页面。用户已接管的保持接管；
-   AI 新建的页面（origin=AI）归属创建它的会话，轮结束不释放（用户可点「接管」收回）。 */
+/* releaseUserTakeover 用户在「接管请求」审批框里同意后：仅清除用户接管，
+   不改变其它状态；随后 AI 的这次调用经 admit 正常拿到锁。 */
+function releaseUserTakeover(id) {
+  const tab = tabs.get(id)
+  if (!tab || !tab.holder || tab.holder.kind !== 'user') return
+  tab.holder = null
+  syncHold(tab)
+  broadcastTabs(true)
+}
+
+/* releaseOwner 某会话的一轮结束：释放它占用的全部页面（包括 AI 自己新建的标签，
+   即 origin=AI 的）。用户已接管的保持接管。 */
 function releaseOwner(owner) {
   for (const tab of tabs.values()) {
-    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner) && tab.origin !== 'AI') {
+    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
       tab.holder = null
       syncHold(tab)
     }
@@ -249,6 +261,7 @@ const paneWindows = new Set()
 function notePane(win) {
   if (!win || win.isDestroyed() || paneWindows.has(win)) return
   paneWindows.add(win)
+  trackWindowFocus(win)
   win.on('close', (e) => {
     if (e.defaultPrevented) return
     if (hostWindow === win) detachViewsFromWindow(win)
@@ -278,6 +291,53 @@ function detachView(view, keep) {
   }
 }
 
+/* ── 聊天页焦点保护 ──
+   AI 操作浏览器时（后台标签临时上屏截图 / 新建标签 / 页面导航加载渲染）
+   原生 WebContentsView 会被挂上窗口，Chromium 会在挂载后或页面加载提交时把
+   键盘焦点交给该视图——正在聊天输入框里打字的人的焦点就被抢走了。
+   这里记录每个窗口聊天页最近聚焦的时刻：视图 webContents 收到 focus 时，若聊天页
+   刚刚还在聚焦（3s 内）且页面本身没有用户操作（pointerdown/keydown 报文），
+   就把焦点还给聊天页。用户自己点进页面（有用户输入）则不抢回来。 */
+const chatFocusAt = new WeakMap()
+const trackedWindows = new WeakSet()
+
+function trackWindowFocus(win) {
+  if (!win || win.isDestroyed() || trackedWindows.has(win)) return
+  trackedWindows.add(win)
+  const wc = win.webContents
+  if (!wc || wc.isDestroyed()) return
+  wc.on('focus', () => chatFocusAt.set(win, Date.now()))
+}
+
+function restoreChatFocus(tab) {
+  if (!tab) return
+  const wins = new Set([getParentWindow(), ...paneWindows])
+  for (const w of wins) {
+    if (!w || w.isDestroyed()) continue
+    if (!w.contentView.children.includes(tab.view)) continue
+    trackWindowFocus(w)
+    const cwc = w.webContents
+    if (!cwc || cwc.isDestroyed() || cwc.isFocused()) return
+    const chatAt = chatFocusAt.get(w) || 0
+    if (Date.now() - chatAt > 3000) return
+    if (Date.now() - (tab.lastUserInput || 0) < 800) return
+    if (typeof cwc.focus === 'function') cwc.focus()
+    return
+  }
+}
+
+/* attachKeepFocus 把视图挂到窗口上并保持窗口 webContents（聊天页）的键盘焦点：
+   addChildView 会把焦点交给新挂上的原生 WebContentsView；挂之前焦点在聊天页就挂完还回去，
+   之后页面加载/渲染阶段的焦点夺走由 restoreChatFocus 处理。 */
+function attachKeepFocus(win, view) {
+  trackWindowFocus(win)
+  const wc = win.webContents
+  const hadFocus = !!wc && !wc.isDestroyed() && wc.isFocused()
+  if (hadFocus) chatFocusAt.set(win, Date.now())
+  win.contentView.addChildView(view)
+  if (hadFocus && wc.isFocused && !wc.isFocused()) wc.focus()
+}
+
 /* syncHost 收敛「宿主窗口 ↔ 激活视图」这条不变量：只有激活标签的视图挂在
    宿主上（bounds = contentRect），其余视图一律不在任何窗口上。切标签/关标签/
    换宿主都只走这一处，别在各处散着写。
@@ -297,7 +357,7 @@ function syncHost() {
   }
   if (!hostWindow.contentView.children.includes(active.view)) {
     detachView(active.view, hostWindow)
-    hostWindow.contentView.addChildView(active.view)
+    attachKeepFocus(hostWindow, active.view)
   }
   active.view.setBounds({ ...contentRect })
 }
@@ -391,6 +451,9 @@ function createTab(name, desc, origin, startURL) {
   })
   wc.on('did-start-loading', () => { tab.loading = true; broadcastTabs() })
   wc.on('did-stop-loading', () => { tab.loading = false; broadcastTabs() })
+  /* 页面加载/渲染提交时 Chromium 会把焦点交给视图：聊天页刚还聚焦就还回去 */
+  wc.on('focus', () => restoreChatFocus(tab))
+  wc.on('did-finish-load', () => setTimeout(() => restoreChatFocus(tab), 50))
   wc.on('did-navigate', (_e, target) => { tab.url = target; broadcastTabs() })
   /* SPA 的站内跳转（pushState/replaceState）不触发 did-navigate：不补这一条，
      标签标题与地址栏会停在进入站点时的那一页 */
@@ -632,7 +695,7 @@ async function withSurface(tab, fn) {
   const attached = hosts.some((w) => w.contentView.children.includes(tab.view))
   const win = getParentWindow()
   if (attached || !win || win.isDestroyed()) return fn()
-  win.contentView.addChildView(tab.view)
+  attachKeepFocus(win, tab.view)
   const size = win.getContentSize()
   tab.view.setBounds({ x: -30000, y: 0, width: size[0] || 1280, height: size[1] || 800 })
   try {
@@ -1277,6 +1340,12 @@ const executors = {
     return { result: '{}' }
   },
 
+  /* 接管审批「同意」后 core 调用：清除该标签的用户接管，让本次 AI 调用能拿锁 */
+  async releaseUser({ tabId }) {
+    releaseUserTakeover(tabId)
+    return { result: JSON.stringify({ id: tabId, released: true }) }
+  },
+
   async close({ tabId }) {
     if (!tabs.has(tabId)) return { result: JSON.stringify({ id: tabId, closed: true, note: '标签已不存在(幂等)' }) }
     closeTab(tabId)
@@ -1342,7 +1411,7 @@ function connectBridge() {
          - 用户已接管 → AI 的调用一律拒绝（直到用户释放）
          - 被别的会话占用 → 拒绝并告知是谁
          - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
-      const denied = admit(tab, owner, ownerName, req.method)
+      const denied = NO_ADMIT_METHODS.has(req.method) ? null : admit(tab, owner, ownerName, req.method)
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {
@@ -1451,6 +1520,14 @@ function registerIpc() {
   /* 用户接管/释放页面（页面浮条上的按钮） */
   ipcMain.on('ez-browser:takeover', (_e, tabId) => takeOverTab(String(tabId || '')))
   ipcMain.on('ez-browser:release', (_e, tabId) => releaseTab(String(tabId || '')))
+  /* 用户在该标签页里操作过（preload 报上来的真实输入）：焦点是用户自己给的，不要抢回聊天页 */
+  ipcMain.on('ez-browser:page-user-input', (e) => {
+    for (const tab of tabs.values()) {
+      if (tab.view.webContents !== e.sender) continue
+      tab.lastUserInput = Date.now()
+      return
+    }
+  })
   /* 页面浮条：加载完先问一次当前状态（主进程之前发的消息页面还没接住）；
      点浮条上的钮就是接管/释放——用户唯一的入口，AI 锁不会把它拦掉 */
   ipcMain.on('ez-browser:hold-sync', (e) => {

@@ -205,7 +205,7 @@ func TestCuaNeedsApprove(t *testing.T) {
 		{"白名单外需确认", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{}, "wechat.exe", true},
 		{"免审（auto）全部免确认", domain.ToolRule{Key: "computer", Level: domain.LevelAuto}, hooks.Prefs{}, "wechat.exe", false},
 		{"会话严格档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "strict"}, "notepad.exe", false},
-		{"会话无审批档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", true},
+		{"会话工具免审档不影响电脑操作", domain.ToolRule{Key: "computer", Level: domain.LevelWhite, List: []string{"notepad.exe"}}, hooks.Prefs{ApproveMode: "off"}, "wechat.exe", true},
 	}
 	for _, c := range cases {
 		a := newApproveService([]domain.ToolRule{c.rule})

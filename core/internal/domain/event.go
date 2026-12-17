@@ -141,6 +141,8 @@ func MapEvent(e event.Event) Event {
 		}
 	case "task.start", "task.end":
 		mapTaskEvent(&out, e)
+	case hooks.EventTakeoverRequest:
+		out.Data = raw(e.Data) // TakeoverRequestData{id,name,args,kind,target} 原样透传
 	case "mcp.auth.request":
 		out.Data = raw(e.Data) // AuthRequestData{id,server} 原样透传（前端弹框/通知栏）
 	default:

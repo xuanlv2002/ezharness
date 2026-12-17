@@ -198,7 +198,7 @@
   ] as const
   const APPROVE_MODES = [
     { v: '', label: '跟随安全配置', title: '按安全页的工具规则决定是否审批' },
-    { v: 'off', label: '无审批', title: '全部工具直接放行（谨慎）' },
+    { v: 'off', label: '工具免审', title: '跳过通用工具安全审批、直接放行（谨慎）；提问、计划确认、电脑操作、接管请求等交互请求照常弹框' },
     { v: 'strict', label: '严格审批', title: '每次工具调用都需批准' },
   ] as const
   const approveMode = $derived((store.status?.approveMode ?? '') as '' | 'off' | 'strict')
@@ -418,7 +418,7 @@
           {#if !store.mainModels.length}
             <p class="model-empty">main 槽暂无模型（设置 · 模型添加）</p>
           {:else}
-            {#each store.mainModels as m (m.name)}
+            {#each store.mainModels as m, i (m.name + '#' + i)}
               <button class="model-item" class:on={m.name === store.status?.model} onclick={() => { modelOpen = false; void store.activateModel(m.name) }}>
                 <span class="model-name">{m.name}</span>
                 {#if m.vision}<i class="vis" title="支持视觉输入"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg></i>{:else}<i class="vis off" title="不支持视觉输入"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z" /><circle cx="12" cy="12" r="3" /></svg></i>{/if}

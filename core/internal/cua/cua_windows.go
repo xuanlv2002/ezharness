@@ -49,6 +49,9 @@ var (
 	procSetProcessDPIAware       = user32.NewProc("SetProcessDPIAware")
 	procSendInput                = user32.NewProc("SendInput")
 	procSetCursorPos             = user32.NewProc("SetCursorPos")
+	procGetCursorPos             = user32.NewProc("GetCursorPos")
+	procAttachThreadInput        = user32.NewProc("AttachThreadInput")
+	procBringWindowToTop         = user32.NewProc("BringWindowToTop")
 	procGetDC                    = user32.NewProc("GetDC")
 	procReleaseDC                = user32.NewProc("ReleaseDC")
 	procGetWindowLongW           = user32.NewProc("GetWindowLongW")
@@ -70,6 +73,7 @@ var (
 
 	procQueryFullProcessImageNameW = kernel32.NewProc("QueryFullProcessImageNameW")
 	procOpenProcess                = kernel32.NewProc("OpenProcess")
+	procGetCurrentThreadId         = kernel32.NewProc("GetCurrentThreadId")
 )
 
 /* Supported 返回当前平台是否支持电脑操作。 */
@@ -362,6 +366,53 @@ func FindWindowLoose(app, title string) (Window, error) {
 	return *best, nil
 }
 
+/*
+	waitForeground 等目标窗口成为前台窗口（激活后 UWP 窗口要一小会儿才把焦点交到内容）。
+	超时后还用 AttachThreadInput 绕过前台锁再试一次（Windows 只允许前台进程 / 最近输入者
+	用 SetForegroundWindow 改前台）。
+*/
+func waitForeground(w Window, timeout time.Duration) bool {
+	isFg := func() bool {
+		fg, _, _ := procGetForegroundWindow.Call()
+		if fg == 0 {
+			return false
+		}
+		if fg == w.hwnd {
+			return true
+		}
+		root, _, _ := procGetAncestor.Call(fg, gaRoot)
+		return root == w.hwnd
+	}
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if isFg() {
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	fg, _, _ := procGetForegroundWindow.Call()
+	fgThread, _, _ := procGetWindowThreadProcessId.Call(fg, 0)
+	curThread, _, _ := procGetCurrentThreadId.Call()
+	attached := false
+	if fgThread != 0 && fgThread != curThread {
+		if r, _, _ := procAttachThreadInput.Call(curThread, fgThread, 1); r != 0 {
+			attached = true
+		}
+	}
+	procBringWindowToTop.Call(w.hwnd)
+	procSetForegroundWindow.Call(w.hwnd)
+	if attached {
+		procAttachThreadInput.Call(curThread, fgThread, 0)
+	}
+	for i := 0; i < 12; i++ {
+		if isFg() {
+			return true
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	return false
+}
+
 /* Activate 把窗口恢复并切到前台（返回刷新后的窗口几何）。 */
 func activate(w Window) Window {
 	if v, _, _ := procIsIconic.Call(w.hwnd); v != 0 {
@@ -370,7 +421,8 @@ func activate(w Window) Window {
 		procShowWindow.Call(w.hwnd, swShow)
 	}
 	procSetForegroundWindow.Call(w.hwnd)
-	time.Sleep(150 * time.Millisecond)
+	waitForeground(w, 300*time.Millisecond)
+	time.Sleep(60 * time.Millisecond)
 	var r rect
 	procGetWindowRect.Call(w.hwnd, uintptr(unsafe.Pointer(&r)))
 	w.X, w.Y = int(r.Left), int(r.Top)
@@ -774,7 +826,7 @@ func mouseFlags(button string) (down, up uint32, err error) {
 
 const meAbsolute = 0x8000
 
-/* sendMouseMoveAbs 向系统发送绝对坐标的鼠标移动输入事件（屏幕物理像素）。 */
+/* sendMouseMoveAbs 向系统发送绝对坐标的鼠标移动输入事件（屏幕物理像素；四舍五入避免落点偏 1px）。 */
 func sendMouseMoveAbs(x, y int) {
 	sw, _, _ := procGetSystemMetrics.Call(0)
 	sh, _, _ := procGetSystemMetrics.Call(1)
@@ -782,13 +834,45 @@ func sendMouseMoveAbs(x, y int) {
 		procSetCursorPos.Call(uintptr(x), uintptr(y))
 		return
 	}
-	dx := int32(x * 65535 / int(sw))
-	dy := int32(y * 65535 / int(sh))
+	dx := int32((x*65535 + int(sw)/2) / int(sw))
+	dy := int32((y*65535 + int(sh)/2) / int(sh))
 	var in input
 	in.typ = inputMouse
 	in.mi.dx, in.mi.dy = dx, dy
 	in.mi.flags = meMove | meAbsolute
 	procSendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+}
+
+/*
+	moveCursorTo 把光标移到屏幕物理像素 (x,y) 并确认到位：SendInput 绝对移动后查
+	GetCursorPos，没到位重发（最多 3 次），仍不到位退 SetCursorPos。光标没走到位就按下去
+	会点在旧位置上（漏点）。
+*/
+func moveCursorTo(x, y int) {
+	for i := 0; i < 3; i++ {
+		sendMouseMoveAbs(x, y)
+		time.Sleep(12 * time.Millisecond)
+		var pt point
+		r, _, _ := procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
+		if r != 0 && int(pt.X) == x && int(pt.Y) == y {
+			return
+		}
+	}
+	procSetCursorPos.Call(uintptr(x), uintptr(y))
+}
+
+/* rootAt 返回屏幕坐标 (x,y) 处最上层窗口所属的顶层窗口句柄（无则 0）。 */
+func rootAt(x, y int) uintptr {
+	ptVal := uintptr(uint32(int32(x))) | uintptr(uint32(int32(y)))<<32
+	child, _, _ := procWindowFromPoint.Call(ptVal)
+	if child == 0 {
+		return 0
+	}
+	root, _, _ := procGetAncestor.Call(child, gaRoot)
+	if root == 0 {
+		return child
+	}
+	return root
 }
 
 /* Click 在窗口截图坐标 (x,y) 处点击（button=left/right/middle，count 次）：激活窗口后 SendInput 真实点击。 */
@@ -805,11 +889,15 @@ func Click(app, title string, x, y int, button string, count int) error {
 		return err
 	}
 	w = activate(w)
-	sendMouseMoveAbs(w.X+x, w.Y+y)
-	time.Sleep(40 * time.Millisecond)
+	moveCursorTo(w.X+x, w.Y+y)
+	/* 按下前确认这一点确实落在目标窗口上：被别的窗口/弹框挡住时别默默点空 */
+	if root := rootAt(w.X+x, w.Y+y); root != 0 && root != w.hwnd {
+		return fmt.Errorf("点击位置 (%d,%d) 被别的窗口遮挡（命中的是 %q）——先处理遮挡它的窗口再试", x, y, windowText(root))
+	}
+	time.Sleep(70 * time.Millisecond) // 悬停/命中就位：UWP 按钮的 hover 与指针进入先于按下
 	for i := 0; i < count; i++ {
 		sendMouse(down, 0)
-		time.Sleep(25 * time.Millisecond)
+		time.Sleep(30 * time.Millisecond)
 		sendMouse(up, 0)
 		time.Sleep(60 * time.Millisecond)
 	}
@@ -827,7 +915,7 @@ func Drag(app, title string, x1, y1, x2, y2 int, button string) error {
 		return err
 	}
 	w = activate(w)
-	sendMouseMoveAbs(w.X+x1, w.Y+y1)
+	moveCursorTo(w.X+x1, w.Y+y1)
 	time.Sleep(60 * time.Millisecond)
 	sendMouse(down, 0)
 	time.Sleep(60 * time.Millisecond)
@@ -859,7 +947,7 @@ func Scroll(app, title string, x, y, amount int) error {
 	}
 	w = activate(w)
 	if x >= 0 && y >= 0 {
-		sendMouseMoveAbs(w.X+x, w.Y+y)
+		moveCursorTo(w.X+x, w.Y+y)
 		time.Sleep(30 * time.Millisecond)
 	}
 	for i := 0; i < amount; i++ {

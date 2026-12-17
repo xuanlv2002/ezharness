@@ -11,7 +11,8 @@ name + baseUrl + apiKey + headers）。ModelsConfig 是语言模型记录
 */
 type ModelEntry struct {
 	Name          string            `json:"name"` // 模型名（provider 侧 ID）
-	BaseURL       string            `json:"baseUrl"`
+	BaseURL       string            `json:"baseUrl"` // 语言模型：路由前缀（厂商地址，如 https://api.siliconflow.cn/v1）；多媒体生成模型：厂商 base URL
+	Suffix        string            `json:"suffix,omitempty"` // 语言模型：路由后缀（如 /chat/completions、/messages），与 BaseURL 拼成完整请求地址
 	APIKey        string            `json:"apiKey"`
 	Headers       map[string]string `json:"headers,omitempty"`       // 自定义请求头（网关鉴权、组织 ID 等）
 	Enabled       bool              `json:"enabled"`                 // 每槽至多一条启用
@@ -34,9 +35,9 @@ const (
 
 /* 协议类型常量（Protocol 字段取值；空串按 openai 处理）。 */
 const (
-	ProtocolOpenAI    = "openai"    // OpenAI Chat Completions（/chat/completions）
-	ProtocolResponses = "responses" // OpenAI Responses 格式（/responses，DeepSeek/Codex 等）
-	ProtocolAnthropic = "anthropic" // Anthropic Messages（/v1/messages）
+	ProtocolOpenAI    = "openai"    // OpenAI Chat Completions
+	ProtocolResponses = "responses" // OpenAI Responses 格式（DeepSeek/Codex 等）
+	ProtocolAnthropic = "anthropic" // Anthropic Messages
 )
 
 type ModelsConfig struct {
@@ -76,6 +77,7 @@ func DefaultModelsConfig() ModelsConfig {
 		Main: []ModelEntry{{
 			Name:          "deepseek-ai/DeepSeek-V3.2",
 			BaseURL:       "https://api.siliconflow.cn/v1",
+			Suffix:        "/chat/completions",
 			Enabled:       true,
 			ContextWindow: 128000,
 		}},
@@ -120,9 +122,11 @@ type Settings struct {
 	WorkDir          string   `json:"workDir"`              // 工作目录（terminal 默认目录；空=数据目录下 workspace/，相对=相对数据目录）
 	CloseToTray      bool     `json:"closeToTray"`          // 桌面端点关闭 = 最小化到托盘（关窗时实时读取，即改即生效）
 	PetEnabled       bool     `json:"petEnabled"`           // 桌面悬浮球开关（desktop 壳启动时读取；关=不建窗，设置页可重开）
+	DesktopNotify    bool     `json:"desktopNotify"`        // 桌面通知：有新的待处理请求/完成通知时桌面右下角弹系统通知（desktop 壳轮询读取）
+	NotifySound      bool     `json:"notifySound"`          // 桌面通知提示音（仅桌面通知开启时生效）
 	DisabledSkills   []string `json:"disabledSkills"`       // 已禁用 skill 的目录名（load_skill/状态面板实时读取，system 清单下个 session 生效）
 	DisabledCapabilities []string `json:"disabledCapabilities,omitempty"` // 已关闭的能力 id（见 internal/capability：apps/callbacks/media/memory/cua/term/browser；关闭即移除其工具/技能/指南）
-	MaxIterations    int      `json:"maxIterations"`        // 单轮对话的最大模型迭代次数（0 = 默认 64，上限 128；随 Reassemble 生效）
+	MaxIterations    int      `json:"maxIterations"`        // 单轮对话的最大模型迭代次数（0 = 默认 64，上限 512；随 Reassemble 生效）
 	DebugMode        bool     `json:"debugMode"`            // 调试模式：把每次模型请求的全量输入写进日志（modeldump 实时读取，即改即生效）
 	PinnedApps       []string `json:"pinnedApps,omitempty"` // 钉到桌面小助手的快应用名（快应用页/宠物窗轮询读取，即改即生效）
 	OffloadThreshold int      `json:"offloadThreshold"`     // 工具结果卸载阈值（字节；超过即卸载到文件只留头尾摘要，0=默认 DefaultOffloadThreshold；头尾各随阈值分档封顶 1KB；随 Reassemble 生效）
@@ -218,6 +222,8 @@ func DefaultSettings() Settings {
 		TrimPercent:      75,
 		CloseToTray:      false,
 		PetEnabled:       true,
+		DesktopNotify:    true,
+		NotifySound:      true,
 		OffloadThreshold: DefaultOffloadThreshold,
 	}
 }

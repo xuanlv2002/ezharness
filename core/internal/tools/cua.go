@@ -185,8 +185,10 @@ func CuaGuide() string {
 		"# 电脑操作 computer\n" +
 		"- 什么时候用：任务必须在用户桌面上的某个应用里完成（操作 GUI、看某个窗口的内容），且 terminal、browser、read_file 替代不了时；能用它们完成的事不要用 computer。\n" +
 		"- 接管态：先 computer action=active 弹「接管电脑」确认卡（必弹），用户同意后本轮进入接管态、屏幕显示接管提示；只读动作直接执行，有副作用的动作按应用判定：安全页「电脑操作」白名单内免确认、名单外弹应用授权卡（可仅本会话 / 加入白名单 / 拒绝）；操作完成请 action=cancel 结束接管；用户按 Esc 退出接管（等同 cancel，本轮继续）。未接管时其他 action 返回「尚未接管电脑」；被拒绝时读理由停手或换方案。\n" +
-		"- 流程：active → list_windows 拿 exe 名 → screenshot 看清画面 → 小图标/按钮优先 elements 按 role/name 定位 → 动作后看回执，有疑问再截图 → cancel；不靠估算像素盲点。输入前会自动激活目标窗口（真实鼠标键盘）。\n" +
+		"- 流程：active → list_windows 拿 exe 名 → screenshot 看清画面 → 小图标/按钮优先 elements 按 role/name 定位 → 动作后看回执（有变化时动作后画面已随回执直接进上下文，不必再 screenshot/read_file 取图），无变化或要换区域再看截图 → cancel；不靠估算像素盲点。输入前会自动激活目标窗口（真实鼠标键盘）。\n" +
+		"- 回执判定：画面变化极小（<0.05%）多半只变了标题栏/悬停高亮，操作未必生效——对照动作后画面确认，必要时重点或改用 keyboard/type；画面无变化时同样只看画面确认是否真的没反应。\n" +
 		"- 平台不支持时返回「当前不支持 compute use」，如实告知用户。\n" +
+		"- 启动应用：terminal 里 start <exe> 只认 PATH 里的程序；UWP 真实 exe 名（calculatorapp.exe 等）不在 PATH，start 它会弹「找不到文件」对话框把命令卡到超时——用 start calc / start ms-settings: / start notepad.exe 这类。\n" +
 		"- 坐标约定、回执与排错：load_skill computer-use。\n" +
 		"</tool-guide>"
 }

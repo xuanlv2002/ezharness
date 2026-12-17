@@ -71,6 +71,7 @@ type Wiring struct {
 	AnswerCh  chan<- askuser.Answer
 	PlanCh    chan<- hooks.PlanDecision
 	CuaCh     chan<- hooks.CuaDecision
+	TakeoverCh chan<- hooks.TakeoverDecision
 	McpAuthCh chan<- mcp.AuthDecision
 	ToolNames []string
 	Trace     *hooks.Trace // 调用链记录（Resume 切会话时同步切 trace）
@@ -399,6 +400,15 @@ func (s *Session) DecideCua(d hooks.CuaDecision) {
 	sendDecision(s, w.CuaCh, d, d.CallID)
 }
 
+/* DecideTakeover 回传接管审批决策（allow/deny）。 */
+func (s *Session) DecideTakeover(d hooks.TakeoverDecision) {
+	w := s.Wired()
+	if w == nil {
+		return
+	}
+	sendDecision(s, w.TakeoverCh, d, d.CallID)
+}
+
 /* DecideMcpAuth 回传 MCP 授权决策（授权完成后解除工具调用的阻塞）。 */
 func (s *Session) DecideMcpAuth(d mcp.AuthDecision) {
 	w := s.Wired()
@@ -473,7 +483,7 @@ func (s *Session) Publish(e Event) {
 	frame := Frame{Type: e.Type, Data: data}
 	s.mu.Lock()
 	if e.Type == "approve.request" || e.Type == "askuser.request" ||
-		e.Type == "plan.request" || e.Type == "cua.request" || e.Type == "mcp.auth.request" {
+		e.Type == "plan.request" || e.Type == "cua.request" || e.Type == "takeover.request" || e.Type == "mcp.auth.request" {
 		var d struct {
 			ID string `json:"id"`
 		}
@@ -715,7 +725,7 @@ func (s *Session) PendingNotices() []PendingNotice {
 	out := make([]PendingNotice, 0, len(s.pending))
 	for _, e := range s.pending {
 		switch e.Type {
-		case "approve.request", "askuser.request", "plan.request", "cua.request":
+		case "approve.request", "askuser.request", "plan.request", "cua.request", "takeover.request":
 			kind := "approve"
 			switch e.Type {
 			case "askuser.request":
@@ -724,6 +734,8 @@ func (s *Session) PendingNotices() []PendingNotice {
 				kind = "plan"
 			case "cua.request":
 				kind = "cua"
+			case "takeover.request":
+				kind = "takeover"
 			}
 			var d ToolStartData
 			if json.Unmarshal(e.Data, &d) != nil || d.ID == "" {

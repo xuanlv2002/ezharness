@@ -56,7 +56,7 @@ func TestSettingsRoundTrip(t *testing.T) {
 	st.OffloadThreshold = 9999999
 	st.GenQuotaImage = 5000
 	_ = SaveSettings(context.Background(), fsys, st)
-	if got = LoadSettings(context.Background(), fsys); got.MaxIterations != 128 || got.TrimPercent != 100 ||
+	if got = LoadSettings(context.Background(), fsys); got.MaxIterations != 512 || got.TrimPercent != 100 ||
 		got.OffloadThreshold != 1048576 || got.GenQuotaImage != 1000 {
 		t.Fatalf("越界未收敛: %+v", got)
 	}

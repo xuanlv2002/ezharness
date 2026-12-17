@@ -183,9 +183,6 @@ type TermSession struct {
 	   本轮结束（release-owner）或用户接管才释放，一次调用结束不清。 */
 	owner     string
 	ownerName string
-	/* persistent=true 表示该终端是 AI 新建的（term_tab new）：归属创建它的会话，
-	   轮结束（ReleaseOwner）不释放，直到用户接管或关闭；用户接管后清 false。 */
-	persistent bool
 }
 
 /* ── 服务 ── */
@@ -439,7 +436,6 @@ func (sess *TermSession) waitPump(s *TerminalService, cmd *pty.Cmd) {
 	close(sess.condCh) // 正在采集的 send 立刻醒（静默窗内会看到 exited）
 	sess.condCh = make(chan struct{})
 	sess.owner, sess.ownerName = "", ""
-	sess.persistent = false
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
 }
@@ -494,7 +490,6 @@ func (s *TerminalService) TakeOverTerm(id string) error {
 	sess.mu.Lock()
 	sess.takenOver = true
 	sess.owner, sess.ownerName = "", ""
-	sess.persistent = false // 用户接管的终端不再算 AI 新建归属，释放后回到无主
 	/* 唤醒正在等的 send：接管后它要立刻返回「已接管」，不能等满 10 秒 */
 	close(sess.condCh)
 	sess.condCh = make(chan struct{})
@@ -518,6 +513,28 @@ func (s *TerminalService) ReleaseTerm(id string) error {
 }
 
 /*
+	UserTaken 报告终端是否被用户接管，返回展示名（名 + id）。接管审批框用它
+	判定是否需要弹「接管请求」（用户同意后调 ReleaseTerm 清掉接管）。
+*/
+func (s *TerminalService) UserTaken(id string) (bool, string) {
+	sess, err := s.Get(id)
+	if err != nil {
+		return false, ""
+	}
+	sess.mu.Lock()
+	taken := sess.takenOver
+	label := sess.Name
+	sess.mu.Unlock()
+	if !taken {
+		return false, ""
+	}
+	if label == "" {
+		label = id
+	}
+	return true, label + " [" + id + "]"
+}
+
+/*
 ReleaseOwner 一轮结束：该会话占用的终端全部释放（谁先调用谁锁定，不记旧账）。
 
 用户已接管的终端不动——接管是用户的决定，轮结束不能替他释放。
@@ -536,8 +553,7 @@ func (s *TerminalService) ReleaseOwner(ctx context.Context, owner string) {
 	s.mu.Unlock()
 	for _, sess := range sessions {
 		sess.mu.Lock()
-		// AI 新建的终端（persistent）归属创建它的会话，轮结束不释放
-		if !sess.takenOver && sess.owner == owner && !sess.persistent {
+		if !sess.takenOver && sess.owner == owner {
 			sess.owner, sess.ownerName = "", ""
 			changed = true
 		}
@@ -597,11 +613,10 @@ func (s *TerminalService) NewTerm(ctx context.Context, name, desc string) (strin
 		sess.mu.Unlock()
 		return "", err
 	}
-	sess.persistent = true // AI 新建：直接归属本会话（跨轮保持，直到用户接管或关闭）
 	locked := *sess.info()
 	sess.mu.Unlock()
 	s.broadcast(TermFrame{Type: "terminals", Sessions: s.List()})
-	return termResultJSON(locked, "", "已创建并归属本会话（AI 接管中，用户可随时点「接管」收回）；后续用 term_action action=send 发送命令"), nil
+	return termResultJSON(locked, "", "已创建并锁定（AI 接管中，轮结束或用户接管后释放）；后续用 term_action action=send 发送命令"), nil
 }
 
 /*

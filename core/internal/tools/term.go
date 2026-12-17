@@ -118,7 +118,7 @@ func TermGuide() string {
 		"交付入口 <$supper_url>term://终端id</$supper_url>。\n" +
 		"- send 是打字（原样写入 + 回车），到 waitMs 就返回已产出的部分；结果里 atPrompt:true 表示命令跑完了（直接看结果，不要 sleep 死等）；" +
 		"之后用 read 从上次末行号 +1 接着读。\n" +
-		"- 用户接管后 send 返回「用户已接管」：停下并如实告知，不要抢回；read 仍可用。\n" +
+		"- 用户接管后 send 会先弹「接管请求」审批框：用户同意则本次调用继续（接管锁释放），拒绝则返回用户拒绝（停下如实告知，不要反复请求）；read 仍可用。\n" +
 		"- 完整手册（读日志、退出码、交互程序、装依赖前测网络等）：load_skill term。\n" +
 		"</tool-guide>"
 }
