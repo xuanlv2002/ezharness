@@ -314,6 +314,7 @@ export interface Settings {
 export interface ModelEntry {
   name: string
   baseUrl: string
+  suffix?: string // 语言模型路由后缀（如 /chat/completions），与 baseUrl 拼成完整请求地址
   apiKey: string
   headers?: Record<string, string>
   enabled: boolean

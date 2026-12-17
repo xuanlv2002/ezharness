@@ -70,15 +70,16 @@ type AgentService struct {
 }
 
 /*
-buildProvider 按条目协议构造模型 provider：openai（/chat/completions，
-
-默认）、responses（OpenAI Responses 格式，DeepSeek/Codex 等）、
-anthropic（Claude Messages）。三协议 Options 字段对齐（BaseURL/
-APIKey/Model/Headers），anthropic 额外下发 max_tokens 默认值。
+buildProvider 按条目协议构造模型 provider：openai（chat/completions）、
+responses（OpenAI Responses 格式）、anthropic（Claude Messages）。
+三协议 Options 字段对齐（BaseURL/APIKey/Model/Headers）；下发给 provider 的
+BaseURL 是完整请求地址 = 路由前缀(BaseURL) + 路由后缀(Suffix)，provider 原样 POST
+（不拼接任何路径）；anthropic 额外下 max_tokens 默认值。
 */
 func buildProvider(m *domain.ModelEntry) provider.ModelProvider {
+	full := m.BaseURL + m.Suffix
 	opts := openai.Options{
-		BaseURL: m.BaseURL,
+		BaseURL: full,
 		APIKey:  m.APIKey,
 		Headers: m.Headers,
 		Model:   m.Name,
@@ -86,11 +87,11 @@ func buildProvider(m *domain.ModelEntry) provider.ModelProvider {
 	switch m.Protocol {
 	case domain.ProtocolResponses:
 		return openairesponses.New(openairesponses.Options{
-			BaseURL: m.BaseURL, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
+			BaseURL: full, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
 		})
 	case domain.ProtocolAnthropic:
 		return anthropic.New(anthropic.Options{
-			BaseURL: m.BaseURL, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
+			BaseURL: full, APIKey: m.APIKey, Headers: m.Headers, Model: m.Name,
 		})
 	default:
 		return openai.New(opts)

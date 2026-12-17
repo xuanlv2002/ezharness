@@ -11,7 +11,8 @@ name + baseUrl + apiKey + headers）。ModelsConfig 是语言模型记录
 */
 type ModelEntry struct {
 	Name          string            `json:"name"` // 模型名（provider 侧 ID）
-	BaseURL       string            `json:"baseUrl"`
+	BaseURL       string            `json:"baseUrl"` // 语言模型：路由前缀（厂商地址，如 https://api.siliconflow.cn/v1）；多媒体生成模型：厂商 base URL
+	Suffix        string            `json:"suffix,omitempty"` // 语言模型：路由后缀（如 /chat/completions、/messages），与 BaseURL 拼成完整请求地址
 	APIKey        string            `json:"apiKey"`
 	Headers       map[string]string `json:"headers,omitempty"`       // 自定义请求头（网关鉴权、组织 ID 等）
 	Enabled       bool              `json:"enabled"`                 // 每槽至多一条启用
@@ -34,9 +35,9 @@ const (
 
 /* 协议类型常量（Protocol 字段取值；空串按 openai 处理）。 */
 const (
-	ProtocolOpenAI    = "openai"    // OpenAI Chat Completions（/chat/completions）
-	ProtocolResponses = "responses" // OpenAI Responses 格式（/responses，DeepSeek/Codex 等）
-	ProtocolAnthropic = "anthropic" // Anthropic Messages（/v1/messages）
+	ProtocolOpenAI    = "openai"    // OpenAI Chat Completions
+	ProtocolResponses = "responses" // OpenAI Responses 格式（DeepSeek/Codex 等）
+	ProtocolAnthropic = "anthropic" // Anthropic Messages
 )
 
 type ModelsConfig struct {
@@ -76,6 +77,7 @@ func DefaultModelsConfig() ModelsConfig {
 		Main: []ModelEntry{{
 			Name:          "deepseek-ai/DeepSeek-V3.2",
 			BaseURL:       "https://api.siliconflow.cn/v1",
+			Suffix:        "/chat/completions",
 			Enabled:       true,
 			ContextWindow: 128000,
 		}},

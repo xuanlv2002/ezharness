@@ -34,6 +34,20 @@
     { v: 'responses', label: 'Responses', hint: 'OpenAI Responses 请求格式' },
     { v: 'anthropic', label: 'Anthropic', hint: 'Claude messages 请求格式' },
   ] as const
+  /* 协议的路由后缀：BaseURL = 路由前缀 + 路由后缀，两字段分别保存，拼成完整地址原样发给 provider。
+     只给一个默认值（协议切换时填入后缀输入框），用户可自由改。
+     anthropic 默认只加 /messages：路由自带版本段（如 https://api.siliconflow.cn/v1）。 */
+  const PROTOCOL_SUFFIXES: Record<string, string[]> = {
+    openai: ['/chat/completions'],
+    responses: ['/responses'],
+    anthropic: ['/messages'],
+  }
+  function suffixesOf(proto: string): string[] {
+    return PROTOCOL_SUFFIXES[proto] || PROTOCOL_SUFFIXES.openai
+  }
+  const fullUrl = $derived(
+    formDraft.route.trim().replace(/\/+$/, '') + formDraft.suffix.trim(),
+  )
   let protocolOpen = $state(false)
   const protocolLabel = $derived(PROTOCOLS.find((p) => p.v === formDraft.protocol)?.label ?? formDraft.protocol)
 
@@ -47,9 +61,9 @@
 
   /* 添加弹框的厂商预设（回填模型名/端点，用户只需补 API Key） */
   const CHAT_PRESETS = [
-    { label: '智谱 GLM', name: 'glm-5.3', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', contextWindow: 1024000, vision: false, protocol: 'openai' },
-    { label: 'DeepSeek 官方', name: 'deepseek-flash', baseUrl: 'https://api.deepseek.com/v1', contextWindow: 1024000, vision: true, protocol: 'openai' },
-    { label: '硅基流动 DeepSeek', name: 'deepseek-ai/DeepSeek-V3.2', baseUrl: 'https://api.siliconflow.cn/v1', contextWindow: 128000, vision: false, protocol: 'openai' },
+    { label: '智谱 GLM', name: 'glm-5.3', route: 'https://open.bigmodel.cn/api/paas/v4', suffix: '/chat/completions', contextWindow: 1024000, vision: false, protocol: 'openai' },
+    { label: 'DeepSeek 官方', name: 'deepseek-flash', route: 'https://api.deepseek.com/v1', suffix: '/chat/completions', contextWindow: 1024000, vision: true, protocol: 'openai' },
+    { label: '硅基流动 DeepSeek', name: 'deepseek-ai/DeepSeek-V3.2', route: 'https://api.siliconflow.cn/v1', suffix: '/chat/completions', contextWindow: 128000, vision: false, protocol: 'openai' },
   ]
   let apiKeyEl: HTMLInputElement | undefined
 
@@ -301,7 +315,7 @@
   }
 
   function blankDraft() {
-    return { name: '', baseUrl: '', apiKey: '', contextWindow: 128000, protocol: 'openai', vision: false, pairs: [] as HeaderPair[] }
+    return { name: '', route: '', suffix: '/chat/completions', apiKey: '', contextWindow: 128000, protocol: 'openai', vision: false, pairs: [] as HeaderPair[] }
   }
 
   function openAdd() {
@@ -312,22 +326,39 @@
 
   function applyPreset(p: (typeof CHAT_PRESETS)[number]) {
     formDraft.name = p.name
-    formDraft.baseUrl = p.baseUrl
+    formDraft.route = p.route
+    formDraft.suffix = p.suffix
     formDraft.contextWindow = p.contextWindow
     formDraft.vision = p.vision
     formDraft.protocol = p.protocol
     apiKeyEl?.focus()
   }
 
+  function setProtocol(v: string) {
+    formDraft.protocol = v
+    formDraft.suffix = suffixesOf(v)[0]
+    protocolOpen = false
+  }
+
+  function isPresetActive(p: (typeof CHAT_PRESETS)[number]): boolean {
+    return formDraft.name === p.name && formDraft.route === p.route && formDraft.suffix === p.suffix
+  }
+
+  function fullModelUrl(m: { baseUrl?: string; suffix?: string }): string {
+    return (m.baseUrl || '') + (m.suffix || '')
+  }
+
   function openEdit(idx: number) {
     const m = cfg?.main[idx]
     if (!m) return
+    const protocol = m.protocol || 'openai'
     formDraft = {
       name: m.name,
-      baseUrl: m.baseUrl,
+      route: m.baseUrl,
+      suffix: m.suffix || suffixesOf(protocol)[0],
       apiKey: m.apiKey,
       contextWindow: m.contextWindow || 128000,
-      protocol: m.protocol || 'openai',
+      protocol,
       vision: !!m.vision,
       pairs: Object.entries(m.headers ?? {}).map(([key, value]) => ({ key, value })),
     }
@@ -339,12 +370,13 @@
     const cur = cfg?.main
     if (!cur || !form) return
     const name = formDraft.name.trim()
-    const baseUrl = formDraft.baseUrl.trim()
-    if (!name || !baseUrl) return
+    const route = formDraft.route.trim().replace(/\/+$/, '')
+    if (!name || !route) return
     const headers = pairsToRecord(formDraft.pairs)
     const entry = {
       name,
-      baseUrl,
+      baseUrl: route,
+      suffix: formDraft.suffix.trim(),
       apiKey: formDraft.apiKey.trim(),
       headers: Object.keys(headers).length ? headers : undefined,
       vision: formDraft.vision,
@@ -402,7 +434,7 @@
             <button class="dot" class:on={m.enabled && !m.disabled} onclick={() => enable(i)} title={m.enabled && !m.disabled ? '新会话默认模型（已有会话不受影响）' : '设为新会话默认模型'}></button>
             <div class="info">
               <span class="name">{m.name}</span>
-              <span class="meta">{m.disabled ? '已关闭 · ' : ''}{m.protocol && m.protocol !== 'openai' ? `【${m.protocol}】` : ''}{m.baseUrl} · {maskKey(m.apiKey)}{m.contextWindow ? ` · ${fmtTokens(m.contextWindow)} ctx` : ''}{m.vision ? ' · 视觉' : ''}{Object.keys(m.headers ?? {}).length ? ` · ${Object.keys(m.headers ?? {}).length} 个请求头` : ''}</span>
+              <span class="meta">{m.disabled ? '已关闭 · ' : ''}{m.protocol && m.protocol !== 'openai' ? `【${m.protocol}】` : ''}{fullModelUrl(m)} · {maskKey(m.apiKey)}{m.contextWindow ? ` · ${fmtTokens(m.contextWindow)} ctx` : ''}{m.vision ? ' · 视觉' : ''}{Object.keys(m.headers ?? {}).length ? ` · ${Object.keys(m.headers ?? {}).length} 个请求头` : ''}</span>
             </div>
             <div class="usage">
               <span class="tokens" title="累计用量（输入/输出/缓存命中）">↑{fmtTokens(m.inTokens || 0)} ↓{fmtTokens(m.outTokens || 0)}{m.cacheTokens ? ` ⚡${fmtTokens(m.cacheTokens)}` : ''}</span>
@@ -469,7 +501,7 @@
         <div class="ctx-quick">
           <span class="cq-label">预设</span>
           {#each CHAT_PRESETS as p (p.label)}
-            <button type="button" class:active={formDraft.name === p.name && formDraft.baseUrl === p.baseUrl} onclick={() => applyPreset(p)}>{p.label}</button>
+            <button type="button" class:active={isPresetActive(p)} onclick={() => applyPreset(p)}>{p.label}</button>
           {/each}
         </div>
       {/if}
@@ -492,17 +524,24 @@
               <div class="proto-menu">
                 {#each PROTOCOLS as p (p.v)}
                   <button type="button" class="proto-item" class:on={formDraft.protocol === p.v}
-                    onclick={() => { formDraft.protocol = p.v; protocolOpen = false }} title={p.hint}>{p.label}</button>
+                    onclick={() => setProtocol(p.v)} title={p.hint}>{p.label}</button>
                 {/each}
               </div>
             {/if}
           </div>
         </div>
       </div>
-      <label class="fld">
-        <span>API 端点</span>
-        <input type="text" placeholder="https://api.siliconflow.cn/v1" bind:value={formDraft.baseUrl} />
-      </label>
+      <div class="url-row">
+        <label class="fld grow">
+          <span>API 路由</span>
+          <input type="text" placeholder="https://api.siliconflow.cn/v1" bind:value={formDraft.route} />
+        </label>
+        <label class="fld suffix">
+          <span>路由后缀</span>
+          <input type="text" placeholder="/v1/messages" bind:value={formDraft.suffix} />
+        </label>
+      </div>
+      {#if fullUrl}<span class="url-preview">完整请求地址：{fullUrl}</span>{/if}
       <label class="fld">
         <span>API Key</span>
         <input type="password" placeholder="sk-…" bind:this={apiKeyEl} bind:value={formDraft.apiKey} />
@@ -541,7 +580,7 @@
     </div>
     <footer class="form-actions">
       <button class="add-no" onclick={() => (form = null)}>取消</button>
-      <button class="add-ok" disabled={!formDraft.name.trim() || !formDraft.baseUrl.trim()} onclick={submitForm}>
+      <button class="add-ok" disabled={!formDraft.name.trim() || !formDraft.route.trim()} onclick={submitForm}>
         {form.mode === 'add' ? '添加' : '保存'}
       </button>
     </footer>
@@ -1010,6 +1049,26 @@
     gap: 5px;
     font-size: var(--font-size-small);
     color: var(--faint);
+  }
+  .url-preview {
+    display: block;
+    margin-top: -4px;
+    font-size: var(--font-size-small);
+    color: var(--faint);
+    word-break: break-all;
+  }
+  .url-row {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+  }
+  .url-row .grow {
+    flex: 1;
+    min-width: 0;
+  }
+  .url-row .suffix {
+    flex: none;
+    width: 190px;
   }
   .hdr-list {
     display: flex;

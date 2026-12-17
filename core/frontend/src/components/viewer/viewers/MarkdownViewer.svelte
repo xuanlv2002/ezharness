@@ -9,6 +9,7 @@
   import DOMPurify from 'dompurify'
   import { store } from '../../../lib/store.svelte'
   import { fileResUrl, resolveLocalRef } from '../../../lib/respaths'
+  import { getStamp } from '../../../lib/fileStamp'
   import { clearDomFind, domFind } from '../../../lib/domfind'
   import { matchRanges } from '../../../lib/findtext'
   import type { ResTab } from '../registry'
@@ -160,6 +161,33 @@
     void tick().then(syncActive)
   })
 
+  let reloading = $state(false)
+
+  /* 刷新：强制从磁盘重读当前文件（自动轮询漏掉或本地有未保存修改时的手动兜底） */
+  async function reload(): Promise<void> {
+    if (!tab.path || reloading) return
+    if (tab.content !== tab.saved && !window.confirm('有未保存的修改，刷新会丢弃这些修改，继续？')) return
+    reloading = true
+    try {
+      const r = await fetch('/api/workspace/file?path=' + encodeURIComponent(tab.path), { cache: 'no-store' })
+      if (!r.ok) {
+        tab.err = `文件读取失败（${r.status}）`
+        return
+      }
+      const text = await r.text()
+      tab.content = text
+      tab.saved = text
+      tab.diskStamp = getStamp(r)
+      tab.diskChanged = false
+      tab.err = ''
+      tab.warn = text.includes('\uFFFD') ? '文件疑似非 UTF-8 编码：显示可能乱码，保存后会转为 UTF-8' : ''
+    } catch (e) {
+      tab.err = `文件读取失败：${(e as Error).message}`
+    } finally {
+      reloading = false
+    }
+  }
+
   /* 本地文件链接点击：在资源页打开（不在 SPA 里裸跳相对地址） */
   function onPreviewClick(e: MouseEvent) {
     const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-file-link]')
@@ -184,9 +212,12 @@
       <button class:active={!preview} onclick={() => setPreview(false)}>原文</button>
     </div>
     {#if !preview}<span class="hint">编辑后 Ctrl+S 保存</span>{/if}
-    {#if preview && toc.length}
-      <button class="toc-toggle" class:on={tocOpen} onclick={() => (tocOpen = !tocOpen)} title={tocOpen ? '收起目录' : '展开目录'}>目录</button>
-    {/if}
+    <div class="bar-right">
+      {#if preview && toc.length}
+        <button class="toc-toggle" class:on={tocOpen} onclick={() => (tocOpen = !tocOpen)} title={tocOpen ? '收起目录' : '展开目录'}>目录</button>
+      {/if}
+      <button class="toc-toggle" onclick={() => void reload()} disabled={reloading} title="重新从磁盘读取">刷新</button>
+    </div>
   </div>
   {#if tab.err}
     <div class="veil err">{tab.err}</div>
@@ -276,8 +307,13 @@
     font-size: var(--font-size-small);
     color: var(--faint);
   }
-  .toc-toggle {
+  .bar-right {
     margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .toc-toggle {
     border: 1px solid var(--line);
     border-radius: 6px;
     background: var(--bg-soft);

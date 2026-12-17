@@ -198,7 +198,7 @@
       t.term.write(snap)
     }
     if (id === current) {
-      t.fit.fit()
+      fitTerm(id)
       t.term.focus()
     }
     return {
@@ -232,10 +232,8 @@
   function switchTo(id: string) {
     current = id
     requestAnimationFrame(() => {
-      const t = terms.get(id)
-      t?.fit.fit()
-      termManager.resize(id, t?.term.cols ?? 80, t?.term.rows ?? 24)
-      t?.term.focus()
+      fitTerm(id)
+      terms.get(id)?.term.focus()
     })
   }
 
@@ -288,16 +286,29 @@
     }
   }
 
-  function fitCurrent() {
-    if (!active || !root || root.clientWidth === 0) return
-    const t = terms.get(current)
-    if (!t) return
+  /* fitTerm 按容器尺寸重排指定终端。xterm 刚 open 时渲染器可能还没测出
+     字符尺寸（proposeDimensions 拿不到有效行列），此时 fit 静默不生效，
+     终端就停在默认 24 行（看着只有半屏高）；下一帧重试直到拿到有效尺寸。 */
+  function fitTerm(id: string, retry = 0): void {
+    const t = terms.get(id)
+    if (!t || !root || root.clientWidth === 0) return
+    const dims = t.fit.proposeDimensions()
+    if (!dims || !Number.isFinite(dims.cols) || !Number.isFinite(dims.rows) || dims.cols <= 0 || dims.rows <= 0) {
+      if (retry < 20) requestAnimationFrame(() => fitTerm(id, retry + 1))
+      return
+    }
     try {
       t.fit.fit()
     } catch {
+      if (retry < 20) requestAnimationFrame(() => fitTerm(id, retry + 1))
       return
     }
-    termManager.resize(current, t.term.cols, t.term.rows)
+    termManager.resize(id, t.term.cols, t.term.rows)
+  }
+
+  function fitCurrent() {
+    if (!active || !current) return
+    fitTerm(current)
   }
 
   function connect() {
@@ -343,6 +354,8 @@
 
   onMount(() => {
     if (active) connect()
+    /* 字体加载完再 fit 一次：字符尺寸变了的话行数要跟着变 */
+    void document.fonts?.ready.then(() => fitCurrent()).catch(() => {})
     /* 后端条目头像：启动拉一次；快应用页钉选/新建/卸载后广播，跟着刷新 */
     void loadAppMeta()
     const onApps = () => void loadAppMeta()
