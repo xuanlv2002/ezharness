@@ -22,7 +22,7 @@ description: 电脑操作（computer use）完整手册——接管（active/can
 3. `screenshot`（=看清当前画面、确定坐标；`note` 写清这次看图要确认什么）；`app` 不给则截整屏（多窗口/多层对话框并存时用）。
 4. 小图标/按钮/菜单项优先 `elements` 查 UIA 元素（role/name/aid/x/y/w/h），再 `role`/`name` 定位点击（如 action=click, role=Button, name=保存），不要凭截图猜像素坐标；像素坐标只在不支持 UIA 的自绘界面用。
 5. 动作（click / type / key / scroll / drag）。
-6. 看动作回执（命中目标 + 前后像素差异）；有疑问再 screenshot 确认。
+6. 看动作回执（命中目标 + 前后像素差异）；画面有变化时**动作后画面已随回执直接进上下文**，不用再 screenshot/read_file 取图——只有回执说「画面无变化」或你需要看其他窗口/区域时才重新 screenshot。回执提示「画面变化极小（<0.05%）」时多半只变了标题栏/悬停高亮（例如点 UWP 按钮时窗口刚被激活的标题栏高亮），**操作可能没生效**：对照动作后画面确认，必要时重点一次或改用 keyboard/type。
 7. 全部做完 `cancel` 结束接管。
 
 ## 要点
@@ -31,6 +31,7 @@ description: 电脑操作（computer use）完整手册——接管（active/can
 - 输入一律是真实鼠标键盘（SendInput）：动作前会自动激活目标窗口——会切前台、动鼠标，这正是接管提示存在的原因。
 - 长文本输入：先 `clipboard_set` 写入剪贴板，再 `key ctrl+v` 粘贴，比逐字 `type` 快且稳。
 - 等窗口弹出/按钮可用/绘制完成：用 `wait_for`（condition=window / window_gone / element / stable，timeout_ms），不要用 sleep 硬等。`app` 填 list_windows 里看到的 exe 名；UWP 应用（计算器、设置、照片等）的顶层窗口常是 `applicationframehost.exe`，list_windows 的 `hosted` 字段给出真实应用 exe（如 calculatorapp.exe），两者都能当 `app` 用；给了 `window` 标题时 `app` 可省（按标题找任意窗口）。
+- 启动应用：`terminal` 里 `start <exe>` **只认 PATH 里的程序**。UWP 应用的真实 exe 名（calculatorapp.exe、SystemSettings.exe 等）不在 PATH，直接 `start calculatorapp.exe` 会弹「Windows 找不到文件」对话框把命令卡到 60s 超时——用 `start calc`（计算器）、`start ms-settings:`（设置）、`start explorer.exe shell:AppsFolder\<AppUserModelId>` 或 `start notepad.exe` 这类在 PATH 里的名字。
 - 细字号菜单或看不清的截图文字：`ocr`（对截图做文字识别，可选 lang）辅助核对。
 - 下拉菜单/弹出菜单/菜单栏下拉属于独立弹出窗口；screenshot 已把同进程弹出层叠到窗口截图上，点开后直接 screenshot 就能看到；若仍看不到，先 list_windows 确认是否出现了新窗口。
 - 每次动作带 `reason`（一句话说明这一步的目的，展示在确认卡上）；一次只做一步，确认结果后再做下一步，不要连发多个盲操作。
