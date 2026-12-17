@@ -97,5 +97,18 @@ for (const type of BLOCKED) {
   window.addEventListener(type, blockUserInput, { capture: true, passive: false })
 }
 
+/* 用户在该页面里的真实输入（pointerdown/keydown）：告诉主进程「焦点是用户自己
+   给的」，主进程的聊天页焦点保护据此不把焦点抢回聊天页。AI 脚本派发的
+event.isTrusted=false，不报。 */
+for (const type of ['pointerdown', 'keydown']) {
+  window.addEventListener(
+    type,
+    (e) => {
+      if (e.isTrusted) ipcRenderer.send('ez-browser:page-user-input')
+    },
+    { capture: true, passive: true },
+  )
+}
+
 /* 页面加载完成后问一次当前状态（主进程消息可能早于 DOM 就绪） */
 ipcRenderer.send('ez-browser:hold-sync')
