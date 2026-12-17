@@ -174,7 +174,7 @@ func validReasoningEffort(e string) bool {
 	return false
 }
 
-/* validApproveMode 校验审批档位：''（跟随安全配置）/ off（全放行）/ strict（全审）。 */
+/* validApproveMode 校验审批档位：''（跟随安全配置）/ off（工具免审，跳过通用安全审批）/ strict（全审）。 */
 func validApproveMode(m string) bool {
 	switch m {
 	case "", "off", "strict":

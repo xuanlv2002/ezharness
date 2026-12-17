@@ -198,7 +198,7 @@
   ] as const
   const APPROVE_MODES = [
     { v: '', label: '跟随安全配置', title: '按安全页的工具规则决定是否审批' },
-    { v: 'off', label: '无审批', title: '全部工具直接放行（谨慎）' },
+    { v: 'off', label: '工具免审', title: '跳过通用工具安全审批、直接放行（谨慎）；提问、计划确认、电脑操作、接管请求等交互请求照常弹框' },
     { v: 'strict', label: '严格审批', title: '每次工具调用都需批准' },
   ] as const
   const approveMode = $derived((store.status?.approveMode ?? '') as '' | 'off' | 'strict')

@@ -248,7 +248,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	sys.SetIdentityFn(func() string { return hooks.SessionIdentityBlock(s.ID) }) // 会话身份：ID+存档路径（trim 折叠后的回忆入口）
 	s.Sess.BindSys(sys, main.Name)
 
-	// 审批三档（本会话，实时读取即改即生效）：off 全放行 / strict 全审 / '' 跟随安全配置
+	// 审批三档（本会话，实时读取即改即生效）：off 工具免审（跳过通用安全审批，提问/计划/电脑操作/接管请求照常弹框）/ strict 全审 / '' 跟随安全配置
 	approver, approveCh := approve.New(func(c *types.ToolCall) bool {
 		if c.Name == "computer" {
 			return false // 电脑操作不走通用审批：由 cuagate hook 按电脑操作页允许访问规则单独判定（与控制台三档无关）

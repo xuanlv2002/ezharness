@@ -85,7 +85,7 @@ var slashCommands = []slashCmd{
 	{"session", "切换分支"},
 	{"new", "新建分支"},
 	{"compact", "归档并开新话题"},
-	{"permissions", "审批档（无审批 / 跟随安全 / 全审批）"},
+	{"permissions", "审批档（工具免审 / 跟随安全 / 全审批）"},
 	{"models", "切换模型"},
 	{"thinking", "思考强度"},
 	{"status", "会话状态"},
@@ -1059,7 +1059,7 @@ func (m *tuiModel) openSessionPicker() {
 /* approveLevels 审批档位（Shift+Tab 循环与 /permissions 共用）。 */
 var approveLevels = []pickItem{
 	{id: "", label: "跟随安全配置"},
-	{id: "off", label: "无审批（全部放行）"},
+	{id: "off", label: "工具免审（跳过安全审批）"},
 	{id: "strict", label: "全审批（逐个确认）"},
 }
 
@@ -1237,7 +1237,7 @@ func (m *tuiModel) showStatus() {
 func approveLabel(mode string) string {
 	switch mode {
 	case "off":
-		return "无审批"
+		return "工具免审"
 	case "strict":
 		return "全审批"
 	}
@@ -1609,7 +1609,7 @@ func field(label, value string) string {
 func approveShort(mode string) string {
 	switch mode {
 	case "off":
-		return "无审批"
+		return "工具免审"
 	case "strict":
 		return "全审批"
 	}
