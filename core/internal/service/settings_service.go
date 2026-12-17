@@ -89,8 +89,8 @@ func (s *SettingsService) Update(ctx context.Context, v SettingsView) error {
 		st.DebugMode = *v.DebugMode
 	}
 	if v.MaxIterations != nil {
-		if *v.MaxIterations < 0 || *v.MaxIterations > 128 {
-			return errors.New("最大迭代次数需在 0-128 之间（0 = 默认 64）")
+		if *v.MaxIterations < 0 || *v.MaxIterations > 512 {
+			return errors.New("最大迭代次数需在 0-512 之间（0 = 默认 64）")
 		}
 		st.MaxIterations = *v.MaxIterations
 	}

@@ -76,7 +76,7 @@
     checking = false
   }
 
-  /* 单轮最大迭代次数（模型工具循环上限；0 = 默认 64，上限 128，随 Reassemble 生效） */
+  /* 单轮最大迭代次数（模型工具循环上限；0 = 默认 64，上限 512，随 Reassemble 生效） */
   let iters = $state<number | ''>('')
   let origIters = $state<number | null>(null)
   let savingIters = $state(false)
@@ -252,7 +252,7 @@
   async function saveIters() {
     savingIters = true
     try {
-      const v = Math.min(Math.max(Number(iters) || 0, 0), 128)
+      const v = Math.min(Math.max(Number(iters) || 0, 0), 512)
       await api.saveSettings({ systemExtra: origExtra, maxIterations: v })
       iters = v
       origIters = v
@@ -449,8 +449,8 @@
       {savingThreshold ? '保存中…' : '保存水位'}
     </button>
     <label class="field">
-      <span title="0 = 默认 64，上限 128">单轮最大迭代次数</span>
-      <input type="number" bind:value={iters} min="0" max="128" />
+      <span title="0 = 默认 64，上限 512">单轮最大迭代次数</span>
+      <input type="number" bind:value={iters} min="0" max="512" />
     </label>
     <button
       class="primary"

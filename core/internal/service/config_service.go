@@ -138,7 +138,7 @@ func LoadSettings(ctx context.Context, fsys osfs.OS) domain.Settings {
 		out.DisabledCapabilities = list
 	}
 	if v, ok := raw["maxIterations"]; ok && json.Unmarshal(v, &i) == nil {
-		out.MaxIterations = clamp(i, 0, 128)
+		out.MaxIterations = clamp(i, 0, 512)
 	}
 	if v, ok := raw["debugMode"]; ok && json.Unmarshal(v, &b) == nil {
 		out.DebugMode = b

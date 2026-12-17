@@ -192,12 +192,12 @@ func memoryUpdatedHint(t time.Time) string {
 /* Assemble 按配置装配 agent 并注入会话（主模型取 models main 启用条目）。 */
 func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	ctx := context.Background()
-	maxIters := 64 // 单轮最大模型迭代次数（设置页可配；0/负数回落默认 64，上限 128）
+	maxIters := 64 // 单轮最大模型迭代次数（设置页可配；0/负数回落默认 64，上限 512）
 	if st.MaxIterations > 0 {
 		maxIters = st.MaxIterations
 	}
-	if maxIters > 128 {
-		maxIters = 128
+	if maxIters > 512 {
+		maxIters = 512
 	}
 	/* 卸载阈值同样回落代码里的出厂值：零值设置快照不能把默认打回 ezloop 的 4096 */
 	offloadTh := st.OffloadThreshold
