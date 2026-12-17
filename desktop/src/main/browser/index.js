@@ -124,6 +124,8 @@ admit 是页面准入：同一页面同一时刻只有一个持有者，**谁调
    「用户接管后想让 AI 看看刚才发生了什么，它说不能操作」的尴尬。
    放行也不改持有者（否则接管状态被这次读悄悄翻回 AI）。 */
 const READ_ONLY_METHODS = new Set(['read', 'screenshot', 'console', 'network', 'list', 'frames'])
+/* 不受页面持有者准入限制的维护方法（释放类本就是要清掉用户接管） */
+const NO_ADMIT_METHODS = new Set(['release', 'releaseUser'])
 
 function admit(tab, owner, ownerName, method) {
   if (!tab) return null // 新建标签等不针对具体页面的调用
@@ -155,7 +157,7 @@ function takeOverTab(id) {
   broadcastTabs(true)
 }
 
-/* releaseTab 用户释放锁：页面回到无主状态，之后谁先调用谁锁定。 */
+/* 用户释放锁：页面回到无主状态，之后谁先调用谁锁定。 */
 function releaseTab(id) {
   const tab = tabs.get(id)
   if (!tab || !tab.holder || tab.holder.kind !== 'user') return
@@ -164,11 +166,21 @@ function releaseTab(id) {
   broadcastTabs(true)
 }
 
-/* releaseOwner 某会话的一轮结束：释放它占用的页面。用户已接管的保持接管；
-   AI 新建的页面（origin=AI）归属创建它的会话，轮结束不释放（用户可点「接管」收回）。 */
+/* releaseUserTakeover 用户在「接管请求」审批框里同意后：仅清除用户接管，
+   不改变其它状态；随后 AI 的这次调用经 admit 正常拿到锁。 */
+function releaseUserTakeover(id) {
+  const tab = tabs.get(id)
+  if (!tab || !tab.holder || tab.holder.kind !== 'user') return
+  tab.holder = null
+  syncHold(tab)
+  broadcastTabs(true)
+}
+
+/* releaseOwner 某会话的一轮结束：释放它占用的全部页面（包括 AI 自己新建的标签，
+   即 origin=AI 的）。用户已接管的保持接管。 */
 function releaseOwner(owner) {
   for (const tab of tabs.values()) {
-    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner) && tab.origin !== 'AI') {
+    if (tab.holder && tab.holder.kind === 'ai' && (!owner || tab.holder.label === owner)) {
       tab.holder = null
       syncHold(tab)
     }
@@ -1277,6 +1289,12 @@ const executors = {
     return { result: '{}' }
   },
 
+  /* 接管审批「同意」后 core 调用：清除该标签的用户接管，让本次 AI 调用能拿锁 */
+  async releaseUser({ tabId }) {
+    releaseUserTakeover(tabId)
+    return { result: JSON.stringify({ id: tabId, released: true }) }
+  },
+
   async close({ tabId }) {
     if (!tabs.has(tabId)) return { result: JSON.stringify({ id: tabId, closed: true, note: '标签已不存在(幂等)' }) }
     closeTab(tabId)
@@ -1342,7 +1360,7 @@ function connectBridge() {
          - 用户已接管 → AI 的调用一律拒绝（直到用户释放）
          - 被别的会话占用 → 拒绝并告知是谁
          - 放行 → 本次调用的会话成为持有者（跨整轮保持，由 linger 释放） */
-      const denied = admit(tab, owner, ownerName, req.method)
+      const denied = NO_ADMIT_METHODS.has(req.method) ? null : admit(tab, owner, ownerName, req.method)
       if (denied) {
         reply = { id: req.id, ok: false, error: denied }
       } else {

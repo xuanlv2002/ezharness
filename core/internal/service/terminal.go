@@ -513,6 +513,28 @@ func (s *TerminalService) ReleaseTerm(id string) error {
 }
 
 /*
+	UserTaken 报告终端是否被用户接管，返回展示名（名 + id）。接管审批框用它
+	判定是否需要弹「接管请求」（用户同意后调 ReleaseTerm 清掉接管）。
+*/
+func (s *TerminalService) UserTaken(id string) (bool, string) {
+	sess, err := s.Get(id)
+	if err != nil {
+		return false, ""
+	}
+	sess.mu.Lock()
+	taken := sess.takenOver
+	label := sess.Name
+	sess.mu.Unlock()
+	if !taken {
+		return false, ""
+	}
+	if label == "" {
+		label = id
+	}
+	return true, label + " [" + id + "]"
+}
+
+/*
 ReleaseOwner 一轮结束：该会话占用的终端全部释放（谁先调用谁锁定，不记旧账）。
 
 用户已接管的终端不动——接管是用户的决定，轮结束不能替他释放。

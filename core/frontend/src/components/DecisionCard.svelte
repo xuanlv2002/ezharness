@@ -23,6 +23,10 @@
     void store.decideCua(data, action, action === 'deny' ? input : '')
     input = ''
   }
+  function takeover(action: 'allow' | 'deny') {
+    void store.decideTakeover(data, action, action === 'deny' ? input : '')
+    input = ''
+  }
   /* 点选即提交：选项文本直接作为回答回传 */
   function decideOption(label: string) {
     void store.decideAnswer(data, label)
@@ -65,6 +69,13 @@
         </svg>
       </span>
       <span class="title">{data.cuaMode === 'takeover' ? '电脑接管待确认' : '电脑操作待确认'}</span>
+    {:else if data.dtype === 'takeover'}
+      <span class="icon auth">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
+        </svg>
+      </span>
+      <span class="title">接管请求</span>
     {:else}
       <span class="icon ask">?</span>
       <span class="title">ez 想问你</span>
@@ -106,6 +117,15 @@
         {/if}
         <p class="cua-note">该应用不在白名单。选「仅本会话」：本会话内该应用下次免卡（新分支不继承）。选「加入白名单」：写入「电脑操作」页允许访问白名单，所有会话都生效。</p>
       {/if}
+    {:else if data.dtype === 'takeover'}
+      <p class="question">
+        你已接管{data.takeoverKind === 'browser' ? '浏览器页面' : '共享终端'} <b>{data.takeoverTarget || data.args}</b>。AI 想继续操作它，是否同意让它接管？
+      </p>
+      <div class="call">
+        <span class="tool-name">{data.name}</span>
+        <ToolFace name={data.name} raw={data.args} />
+      </div>
+      <p class="cua-note">同意后会释放你的接管锁，AI 的本次操作继续执行；拒绝则本次调用被拦下，并告知模型暂停操作。</p>
     {:else if data.dtype === 'mcp-auth'}
       <p class="question">
         服务 <b>{data.name}</b> 需要 OAuth 授权才能调用。点「去授权」在浏览器中完成，完成后本次调用会自动继续。
@@ -173,6 +193,24 @@
           <button class="btn ghost" onclick={() => cua('session')} title="同意本次操作；该应用在本会话内后续免确认卡（新分支不继承）">仅本会话</button>
           <button class="btn solid" onclick={() => cua('whitelist')} title="同意本次操作；并把该应用加入「电脑操作」页允许访问的白名单（全局生效）">加入白名单并同意</button>
         {/if}
+      </div>
+    {:else if data.dtype === 'takeover'}
+      <p class="hint">填写理由后按 Enter 拒绝；同意点「同意接管」</p>
+      <div class="actions">
+        <input
+          type="text"
+          placeholder="拒绝理由（可选）"
+          bind:value={input}
+          onkeydown={(e) => {
+            e.stopPropagation()
+            if (e.key === 'Enter' && !e.isComposing && input.trim()) {
+              e.preventDefault()
+              takeover('deny')
+            }
+          }}
+        />
+        <button class="btn ghost" onclick={() => takeover('deny')}>拒绝</button>
+        <button class="btn solid" onclick={() => takeover('allow')} title="同意 AI 接管（释放你的接管锁，本次调用继续）">同意接管</button>
       </div>
     {:else if data.dtype === 'mcp-auth'}
       <div class="actions right">

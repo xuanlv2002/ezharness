@@ -240,6 +240,27 @@ func (c *ChatService) DecideCua(rootID, callID, action, reason string) {
 	s.DecideCua(hooks.CuaDecision{CallID: callID, Action: action, Reason: reason})
 }
 
+/*
+	DecideTakeover 回传接管审批决策：allow → 同意接管（清掉用户锁，本次调用继续）；
+	deny → 拒绝（理由交回模型）。独立于通用安全审批，记一条决策回执。
+*/
+func (c *ChatService) DecideTakeover(rootID, callID, action, reason string) {
+	s := c.resolve(rootID)
+	if s == nil {
+		return
+	}
+	res := "已同意接管"
+	if action != hooks.TakeoverActionAllow {
+		action = hooks.TakeoverActionDeny
+		res = "已拒绝"
+		if reason != "" {
+			res = "已拒绝：" + reason
+		}
+	}
+	c.recordDecision(s, "takeover", callID, res)
+	s.DecideTakeover(hooks.TakeoverDecision{CallID: callID, Action: action, Reason: reason})
+}
+
 /* DecideMcpAuth 回传 MCP 授权决策（授权完成后解除工具调用的阻塞并重试）。 */
 func (c *ChatService) DecideMcpAuth(rootID, callID string, ok bool, reason string) {
 	s := c.resolve(rootID)

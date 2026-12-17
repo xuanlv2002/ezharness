@@ -151,7 +151,7 @@ func BrowserGuide() string {
 		"报错看 console，接口看 network。\n" +
 		"- 核样式/坐标/可见性用 eval 读 getComputedStyle/getBoundingClientRect，别靠截图猜；改过 zoom/transform 用完置空。\n" +
 		"- 首次打开/冷启动很慢：timeoutMs 给 600000，别用默认 20s 当失败。\n" +
-		"- 用户接管后写操作返回「用户已接管页面」：停下如实告知；只读操作照常可用。\n" +
+		"- 用户接管后写操作会先弹「接管请求」审批框：用户同意则本次调用继续（接管锁释放），拒绝则返回用户拒绝（停下如实告知，不要反复请求）；只读操作照常可用。\n" +
 		"- 完整手册（读文本报错退路、links 淹没、null 判空等）：load_skill browser。\n" +
 		"</tool-guide>"
 }

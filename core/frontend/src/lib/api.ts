@@ -415,7 +415,7 @@ export interface TopicEntry {
    通知栏轮询数据源；kind=info 是完成通知，非待处理） */
 export interface NotificationGroup {
   rootId: string
-  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'cua' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
+  items: { callId: string; forkId?: string; kind: 'approve' | 'ask' | 'plan' | 'cua' | 'takeover' | 'info' | 'callback' | 'mcp_auth' | 'memory'; tool: string; args?: string; ts: number }[]
 }
 
 /* 分支面板条目（GET /api/topics 响应，含运行态合成） */
@@ -779,6 +779,10 @@ export const api = {
   /* 电脑操作确认卡：approve=接管（接管卡）/ session=同意本会话生效 / whitelist=同意并加入全局白名单 / deny=拒绝 */
   decideCua: (id: string, callId: string, action: 'approve' | 'session' | 'whitelist' | 'deny', reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/cua`, { callId, action, reason }),
+
+  /* 接管审批（目标被用户接管）：allow=同意接管（释放用户锁）/ deny=拒绝 */
+  decideTakeover: (id: string, callId: string, action: 'allow' | 'deny', reason: string) =>
+    post<{ ok: boolean }>(`/api/sessions/${id}/decisions/takeover`, { callId, action, reason }),
 
   decideMcpAuth: (id: string, callId: string, ok: boolean, reason: string) =>
     post<{ ok: boolean }>(`/api/sessions/${id}/decisions/mcp-auth`, { callId, ok, reason }),

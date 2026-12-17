@@ -263,6 +263,9 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 	})
 	asker, answerCh := askuser.New()
 	planner, planCh := hooks.NewPlanConfirm()
+	// 接管审批：目标终端/浏览器页面已被用户接管时，AI 写操作弹独立的「接管请求」审批框
+	// （同意→释放用户锁让本次调用继续；拒绝→短路交回模型），与通用安全审批无关
+	takeoverGate, takeoverCh := hooks.NewTakeoverGate(&takeoverProbe{term: a.Term, browser: a.Browser})
 	// 电脑操作接管闸：action=active 必弹「接管电脑」确认卡，同意后本轮进入接管态（同步给 CuaService：overlay + Esc 退出接管）；
 	// 接管态内有副作用的动作按应用 exe 名判定：白名单（安全页 computer 规则）或本会话已同意 → 直接放行，否则弹应用授权卡
 	cuaGate, cuaCh := hooks.NewCuaGate(
@@ -467,6 +470,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		approver,
 		asker,
 		planner, // 计划确认排在审批之后：用户给 plan 开了审批就先弹审批，拒绝即短路，计划卡不出现
+		takeoverGate, // 接管审批：目标已被用户接管时弹接管请求框（独立于人机审批）
 	)
 	agentHooks = append(agentHooks, featureHooks...)
 	agentHooks = append(agentHooks,
@@ -515,6 +519,7 @@ func (a *AgentService) Assemble(s *domain.Session, st domain.Settings) {
 		AnswerCh:  answerCh,
 		PlanCh:    planCh,
 		CuaCh:     cuaCh,
+		TakeoverCh: takeoverCh,
 		McpAuthCh: mcpAuthCh,
 		Trace:     traceHook,
 		ToolNames: toolNames,

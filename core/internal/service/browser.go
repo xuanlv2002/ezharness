@@ -495,6 +495,60 @@ func (s *BrowserService) ListBrowserTabsJSON(ctx context.Context) string {
 }
 
 /*
+TabTakenByUser 报告浏览器标签是否被用户接管，返回展示名（桌面桥；无头/桥
+断开时不存在用户接管，返回 false）。接管审批框用它判定是否需要弹「接管请求」。
+*/
+func (s *BrowserService) TabTakenByUser(ctx context.Context, tabID string) (taken bool, label string) {
+	if s.hd() != nil {
+		return false, ""
+	}
+	reply, err := s.call(ctx, "list", nil, bridgeQuickTimeout)
+	if err != nil {
+		return false, ""
+	}
+	var tabs []struct {
+		ID     string `json:"id"`
+		Name   string `json:"name"`
+		Label  string `json:"label"`
+		Holder *struct {
+			Kind string `json:"kind"`
+		} `json:"holder"`
+	}
+	if json.Unmarshal([]byte(reply.Result), &tabs) != nil {
+		return false, ""
+	}
+	for _, t := range tabs {
+		if t.ID != tabID {
+			continue
+		}
+		if t.Holder == nil || t.Holder.Kind != "user" {
+			return false, ""
+		}
+		name := t.Label
+		if name == "" {
+			name = t.Name
+		}
+		if name == "" {
+			name = t.ID
+		}
+		return true, name + " [" + tabID + "]"
+	}
+	return false, ""
+}
+
+/*
+ReleaseUserTab 清除某标签的用户接管（用户在接管审批框中同意后调用，让本次
+AI 调用拿到锁）。无头后端没有用户接管，空操作。
+*/
+func (s *BrowserService) ReleaseUserTab(ctx context.Context, tabID string) error {
+	if s.hd() != nil {
+		return nil
+	}
+	_, err := s.call(ctx, "releaseUser", map[string]any{"tabId": tabID}, bridgeQuickTimeout)
+	return err
+}
+
+/*
 TabsBrief 返回开启中标签的展示名清单("name（页面标题）[tabId]",
 agent_status 快照每轮现查用;id 供模型直接 browser_action/read 与
 交付 browser:// 入口,免一次 list 发现)。桥未连接/查询失败/超时
